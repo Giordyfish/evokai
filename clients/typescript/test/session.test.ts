@@ -415,6 +415,38 @@ describe('EvokaiSession', () => {
     expect(s.state.voiceEngine).toBe('server')
   })
 
+  test('asks for the state of a call that waits for a manager until it is decided', async () => {
+    const card = { approvalId: 'p1', status: 'pending', item: 'Refund 1200 EUR' }
+    const stored = [{ id: 'm1', role: 'assistant', text: 'Sent.', events: [{ type: 'approval', ...card }], feedback: null }]
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () => json({ messages: stored, pending: null, approvals: [card], lastSeq: 2, runningTurnId: null }),
+      'GET /agent/v1/session/approvals': [
+        () => json({ items: [card] }),
+        () => json({ error: 'internal', message: 'x' }, 500),
+        () => json({ items: [{ ...card, status: 'approved', decidedBy: 'Ada' }] }),
+      ],
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, approvalsEveryMs: 5 })
+    await s.loadConversation()
+    const status = () => s.state.messages.flatMap((x) => x.parts).map((p) => (p.kind === 'approval' ? p.approval.status : ''))
+    await vi.waitFor(() => expect(status()).toContain('approved'))
+    const asked = m.calls.length
+    await new Promise((r) => setTimeout(r, 40))
+    expect(m.calls).toHaveLength(asked)
+    s.dispose()
+  })
+
+  test('approvalsEveryMs: 0 never asks', async () => {
+    const stored = [{ id: 'm1', role: 'assistant', text: '', events: [{ type: 'approval', approvalId: 'p1', status: 'pending', item: 'x' }], feedback: null }]
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () => json({ messages: stored, pending: null, lastSeq: 2, runningTurnId: null }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, approvalsEveryMs: 0 })
+    await s.loadConversation()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(m.calls).toHaveLength(1)
+  })
+
   test('confirm and answer helpers send the right bodies', async () => {
     const m = mockFetch({
       'POST /agent/v1/session/chat': [

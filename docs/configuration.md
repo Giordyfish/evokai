@@ -350,9 +350,10 @@ in a server run's answer (server to server). `inputTokens` there includes `cache
    the old one (`/v1/admin/keys`).
 2. The backend mints a **session token** for its signed-in user:
    `POST {base}/v1/session-tokens` with `{subject, agent, forwardCredential, limits?, voiceEngine?, voice?,
-   storageMode?, model?, groups?}` (each choice within the application's grants). `groups` are the user's groups or
+   storageMode?, model?, groups?, email?}` (each choice within the application's grants). `groups` are the user's groups or
    roles as the application knows them: knowledge documents with access groups are found only by sessions with one of
-   them ([knowledge](knowledge.md#access)).
+   them ([knowledge](knowledge.md#access)). `email` is their address, kept only as a keyed hash inside the token: it
+   is how a [manager's approval](security.md#a-managers-approval) knows that whoever decides is somebody else.
    `subject` is the application's own user id; `forwardCredential` is that user's token, sent to
    the application's MCP server so the agent acts as the user.
 3. The browser uses the session token for `POST {base}/v1/session/chat` (SSE), cancel, replay and

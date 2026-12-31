@@ -112,13 +112,14 @@ The call itself runs with the real values.
 ### Ask rules
 
 Borrowed from OpenCode's permissions, with one limit: a rule can only **tighten** (`evokai.guard.ask`). A rule makes a
-tool that only reads, or a call with certain arguments, wait for the person like a change, or refuses the call:
+tool that only reads, or a call with certain arguments, wait for the person like a change, sends the call to a manager,
+or refuses it:
 
 ```yaml
 - action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*)
   argument: customer_code       # optional: the argument the value is matched against (dots reach inside objects)
   resource: "VIP-*"             # a whole-value pattern over it; * (the default) is every call of the tool
-  effect: ask                   # ask, or default
+  effect: ask                   # ask, manager, refuse, or default
   id: key-accounts              # optional, shown in traces (default: <level>:<position>)
   label: {en: "Key accounts", it: "Clienti chiave"}   # why, shown to the person on the confirmation
   tags: ["team:ops"]            # optional: only for subjects with one of these tags (patterns too)
@@ -134,24 +135,27 @@ tool that only reads, or a call with certain arguments, wait for the person like
 - **Levels.** Three lists: the deployment's defaults (`EVOKAI_ASK_RULES`), the application's (the console's
   Permissions page, `PUT /v1/admin/ask-rules`, `ask_rules` under `application` in the config file) and the agent's
   (`ask_rules` in its definition, the agent editor). Each list is read on its own: a `default` that matches a call
-  cancels the rules above it, and of what is left **the strictest holds** (`refuse`, then `ask`), whatever the order.
+  cancels the rules above it, and of what is left **the strictest holds** (`refuse`, then `manager`, then `ask`),
+  whatever the order.
   Then the strictest answer of the three lists holds. A lower level (application below deployment, agent below both)
   can therefore only tighten: it never lifts or softens what a higher one asks or refuses. A list argument matches
   when one of its items does; a call without the argument does not match a pattern on it.
-- **Effects.** `ask` makes the call wait for the person. `refuse` stops it: nobody is asked and nobody can confirm it,
+- **Effects.** `ask` makes the call wait for the person. `manager` makes it wait for the person and then for
+  [somebody else](#a-managers-approval). `refuse` stops it: nobody is asked and nobody can confirm it,
   a confirmation given before the rule was written included; the agent reads which rule refused and why, and goes on
   (a [security event](#security-events) `tools.rules` is recorded, without the arguments). `default` does nothing of
   its own: it is a narrower exception that cancels a rule above it **in the same list** (ask for every `crm_*` tool,
   then `default` for `crm_ping`). None ever removes the confirmation of a tool that changes data: such a tool always asks. Refused when the rules
   are saved (400 `ask_rules`, with the rule's position and why; a `ConfigError` for the config file and
   `EVOKAI_ASK_RULES`): `allow`, `deny` or any other effect; a `default` rule that names a tool that changes data exactly
-  (no wildcard); and a `default` rule with no `ask` or `refuse` above it in its own list whose tool pattern could match the same
+  (no wildcard); and a `default` rule with no other rule above it in its own list whose tool pattern could match the same
   names, since it could only mean lifting another level. A `default` that passes this check but would still only touch
   another level's `ask` (a different argument, say) simply does nothing.
 - **Who.** Rules only add confirmations, so the usual roles apply: an operator may change an application's and an
   agent's rules.
 - **What the person sees.** The `confirm` event carries `why`, one entry per item: `{key, rule?, level?, label?}`.
-  `key` is an i18n key the clients translate (`confirm.why.rule`, `confirm.why.writes`, `confirm.why.policy`);
+  `key` is an i18n key the clients translate (`confirm.why.rule`, `confirm.why.manager`, `confirm.why.writes`,
+  `confirm.why.policy`);
   `label` is the rule's label in the application's language (else English). The open confirmation of `GET
   /v1/session/conversation` has the same `why`; Teams and Slack confirmation cards add the reason to the
   item. A label whose long values are shortened comes with `details`, the same fields in full
@@ -172,6 +176,67 @@ tool that only reads, or a call with certain arguments, wait for the person like
 - **Always on.** Ask rules apply even with the guard switched off (`EVOKAI_GUARD_ENABLED=false`) or its controls in
   `monitor`: they only add confirmations, so there is nothing to observe instead of enforce.
 
+### A manager's approval
+
+A rule with `effect: manager` sends the call to somebody else than the person who asked (`evokai.sessions.approvals`):
+
+```yaml
+- action: order_refund
+  effect: manager
+  amount: {argument: amount, op: ">", value: "500.00", currency: EUR, currency_argument: currency}
+  approvers: {roles: [owner], groups: [finance-heads]}   # optional: console roles (default operator), the application's groups
+  wait_hours: 48                                         # optional: 1 to 720 (default 168, 7 days)
+  label: {en: "Refund over 500 EUR"}
+```
+
+1. The agent proposes the call and **the person confirms it** first, as with any confirmation: they read what will be asked for.
+2. The request appears in the console's **Approvals** page, in the server API's
+   [approvals](workflows.md#approvals) and, when a channel names a conversation for them, on
+   [Slack or Teams](channels/README.md#approvals-on-slack-and-teams). The chat shows a card with its state; the agent is
+   told that the call waits and goes on.
+3. Somebody approves or rejects it, with a comment if they like. The card in the chat follows.
+4. **The person runs an approved call** with *Run now* on the card, or gives it up. It runs once, as them, with
+   exactly the arguments that were approved: the call is kept encrypted with a digest, and nothing the model writes later
+   changes it.
+
+| State | |
+|---|---|
+| `pending` | waits for a decision |
+| `approved` | the person can run it, within `wait_hours` of the decision |
+| `rejected`, `expired`, `withdrawn` | nothing runs; `withdrawn`: the person gave it up, or rewrote the question that asked for it |
+| `running` | being run |
+| `done`, `failed` | it ran; `failed`: the tool answered with an error |
+| `unknown` | the service stopped while it ran: nobody knows whether it was done, and it never runs again |
+
+- **Nobody approves their own request**, whatever their role and wherever they decide. The service compares what it
+  knows of the two people, kept only as keyed hashes: the application's own id of the person (`subject`), the `email` of
+  the [session token](configuration.md#applications-keys-and-tokens), the claims of a forwarded credential, the Slack or
+  Teams user and their address, the console login. **When nothing they have in common tells them apart the decision is
+  refused** (403 `requester_unknown`): send `email` with the session token if managers decide in the console, on Slack or
+  on Teams.
+- **Who decides.** In the console, somebody signed in with single sign-on whose role suits every `manager` rule that
+  sent the call, whichever level wrote it; a shared key, the console's assistant and programs connected to the admin MCP
+  server cannot (403 `person_required`). Through the server API the application vouches for one of its users:
+  `by: {name, subject, email?, groups?}`, with `subject` required for these requests.
+- **Checked again when it runs.** The person's session, the grants, the policy and the rules of that moment: a rule that
+  now refuses the call stops it, and a rule written since that needs another approver sends it back. An approval given
+  before is never enough by itself.
+- **Once.** A decision is taken once (409 `decided` for the second manager or the second click), and only one copy of
+  the service can take the approved call. When the turn stops before the call was sent, the approval is given back;
+  after that it is used, also when the server answers with an error.
+- **Elsewhere.** Server runs, the OpenAI-compatible API and subagents have nobody to show the request to: the tool is not offered to
+  them. A [workflow](workflows.md#security-and-limits) needs an approval step, decided by somebody the rule accepts. A
+  tool [shared with people's AI apps](data-door.md#confirmations) waits for a manager in the console.
+  [AG-UI](ag-ui.md#human-in-the-loop) carries the request and resumes with its id.
+- **How many.** A person has at most 20 requests waiting; the same call asked twice in a conversation is one request.
+- **Kept** 90 days from when it was asked for, deleted with the conversation and with the person, and in the person's export
+  (`callApprovals`). Every request, decision and run is in the audit log, without the arguments.
+
+What it does not do: it cannot know that two addresses or ids that never appear together are the same person, so give each person
+one address. The addresses of an identity provider count as true: if people can write their own there, they can write
+somebody else's. A decision is not undone when the manager loses their role before the call runs. A
+[client tool](client-tools.md) counts as done when the page received it.
+
 ### Amount limits
 
 `amount` on an ask rule compares a number of the call exactly, with decimal arithmetic and no model involved
@@ -179,7 +244,7 @@ tool that only reads, or a call with certain arguments, wait for the person like
 
 ```yaml
 - action: order_refund
-  effect: ask                   # ask, refuse, or default (an exception: small amounts of a tool that asks)
+  effect: ask                   # ask, manager, refuse, or default (an exception: small amounts of a tool that asks)
   amount:
     argument: amount            # dots reach into objects; with a list (lines.amount) every item, and their sum
     op: ">"                     # >, >=, <, <=, or between (value and to, both included)

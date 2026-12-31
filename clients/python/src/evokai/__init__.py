@@ -19,6 +19,7 @@ from evokai.errors import (
     is_expired_conversation,
 )
 from evokai.events import (
+    ApprovalEvent,
     AskEvent,
     ChartEvent,
     ChatResult,
@@ -48,11 +49,14 @@ from evokai.events import (
 from evokai.models import (
     AgentDef,
     AgentSummary,
+    AmountLimit,
     Application,
     AppPatch,
+    Approvers,
     AskRule,
     AskRulesView,
     Attachment,
+    CallApproval,
     CapConfig,
     CapPeriod,
     CapsConfig,
@@ -101,8 +105,11 @@ from evokai.speech import Speech, Transcript
 __all__ = [
     "AgentDef",
     "AgentSummary",
+    "AmountLimit",
     "AppPatch",
     "Application",
+    "ApprovalEvent",
+    "Approvers",
     "AskEvent",
     "AskRule",
     "AskRulesView",
@@ -110,6 +117,7 @@ __all__ = [
     "AsyncEvokaiServer",
     "AsyncEvokaiSession",
     "Attachment",
+    "CallApproval",
     "CapConfig",
     "CapPeriod",
     "CapShare",

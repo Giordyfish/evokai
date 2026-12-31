@@ -30,6 +30,7 @@ export const ro: LocalePack = {
     confirmReasons: {
       'confirm.why.writes': 'Aceasta modifică date',
       'confirm.why.rule': 'O regulă a acestui asistent cere confirmarea dumneavoastră',
+      'confirm.why.manager': 'După confirmarea dumneavoastră trebuie să aprobe altcineva',
       'confirm.why.policy': 'Politica de securitate cere confirmarea dumneavoastră',
     },
     rewriteErrors: {

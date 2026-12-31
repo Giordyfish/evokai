@@ -39,6 +39,16 @@ describe('ask rules in the console', () => {
     expect(toRule(toRow({ action: 'pay', effect: 'ask', amount: total }))).toEqual({ action: 'pay', effect: 'ask', amount: total })
   })
 
+  it('send a call to a manager with who approves and how long it waits', () => {
+    expect(toRule({ ...blankRow(), action: 'pay', effect: 'manager' })).toEqual({ action: 'pay', effect: 'manager' })
+    const rule = { action: 'pay', effect: 'manager' as const, approvers: { roles: ['owner' as const], groups: ['finance', 'heads'] }, wait_hours: 48 }
+    expect(toRule(toRow(rule))).toEqual(rule)
+    // Left behind by a change of effect: not sent, the service would refuse them.
+    expect(toRule({ ...toRow(rule), effect: 'ask' })).toEqual({ action: 'pay', effect: 'ask' })
+    const problem = (waitHours: string) => ruleProblems([{ ...blankRow(), action: 'pay', effect: 'manager', waitHours }], new Set()).map((x) => x.kind)
+    expect([problem(''), problem('720'), problem('0'), problem('721'), problem('1.5')]).toEqual([[], [], ['wait'], ['wait'], ['wait']])
+  })
+
   it('flag an amount the service would not read one way only', () => {
     const problem = (patch: object, effect: 'ask' | 'default' = 'ask') =>
       ruleProblems([{ ...blankRow(), action: 'pay' }, { ...blankRow(), action: 'pay', effect, amount: { ...blankAmount(), value: '10', ...patch } }], new Set()).map((x) => x.kind)

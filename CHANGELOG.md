@@ -16,6 +16,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   also be on a person's total over a day, a week or a month, which catches an amount split into several calls. A lower level
   still cannot lift what a higher one asks or refuses. Edit the rules in Permissions and in the agent editor. See
   [Amount limits](docs/security.md#amount-limits).
+- **A manager's approval in the chat.** A confirmation rule can send a call to somebody else: the person confirms it, a card in
+  the chat shows that it waits, and a manager approves or rejects it in the console's Approvals page, in the application's own
+  interface, or on Slack and Teams. Once approved the person runs it, once, with exactly the approved values, and every check is
+  made again. Nobody approves their own request: when Evokai cannot tell the two people apart, it refuses. Add the person's
+  `email` to the session token if managers decide in the console, on Slack or on Teams. See
+  [A manager's approval](docs/security.md#a-managers-approval).
 
 ## [0.23.0] - 2026-12-30
 

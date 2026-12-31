@@ -111,7 +111,7 @@ class ChannelApprovals:
         email = ""
         try:
             email, _ = await self._profile(who)
-        except Exception as e:  # without it only people of the same channel can be told apart
+        except Exception as e:  # without it nobody can tell them apart from a manager
             log.info("channel_profile_unknown", extra={"error": type(e).__name__})
         return frozenset(self.svc.approvals.identities.of(who.key, email))
 

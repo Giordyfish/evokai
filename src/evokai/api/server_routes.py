@@ -17,6 +17,7 @@ from evokai.agents.modules import (
     choose_modules,
     scan_module_texts,
 )
+from evokai.api.call_approvals import console_ids
 from evokai.api.deps import server_app, services
 from evokai.assistant.privacy import own_subject
 from evokai.audio.choice import SpeechChoice, check_speech, speech_view
@@ -286,7 +287,9 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
     if body.forwardCredential:
         claims["crd"] = True
     known = svc.approvals.identities
-    if person := known.of(body.email) | known.of_credential(body.forwardCredential):
+    # A console session (the playground) is its signed-in person's, whatever subject they test as.
+    own = (await console_ids(svc, app))[1]
+    if person := known.of(body.email) | known.of_credential(body.forwardCredential) | own:
         claims["per"] = sorted(person)
     if body.groups:
         claims["grp"] = sorted(set(body.groups))

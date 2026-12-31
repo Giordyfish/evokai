@@ -46,7 +46,7 @@ export interface VoiceText {
 /** Texts about the conversation itself: why a confirmation is asked, why a rewrite was refused. */
 export interface ChatText {
   /** Why a call waits for the person, by `ConfirmReason.key`; a rule's own label is shown when it has one. */
-  confirmReasons: { 'confirm.why.writes': string; 'confirm.why.rule': string; 'confirm.why.policy': string }
+  confirmReasons: { 'confirm.why.writes': string; 'confirm.why.rule': string; 'confirm.why.manager'?: string; 'confirm.why.policy': string }
   /** The refusals of `EvokaiSession.rewrite`, by error code (the service also sends its own message). */
   rewriteErrors: {
     rewrite_after_write: string

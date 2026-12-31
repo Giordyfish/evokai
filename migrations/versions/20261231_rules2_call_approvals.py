@@ -34,13 +34,13 @@ def upgrade() -> None:
         t.add_column(sa.Column("ran_at", TS))
         t.add_column(sa.Column("asked_at", TS))
         t.add_column(sa.Column("told_at", TS))
-        t.create_index("ix_evokai_workflow_approvals_session", ["session_id"])
+        t.create_index("ix_evokai_workflow_approvals_session_id", ["session_id"])
 
 
 def downgrade() -> None:
     op.execute(sa.text("DELETE FROM evokai_workflow_approvals WHERE kind = 'tool'"))
     with op.batch_alter_table(TABLE) as t:
-        t.drop_index("ix_evokai_workflow_approvals_session")
+        t.drop_index("ix_evokai_workflow_approvals_session_id")
         for name in (
             "told_at",
             "asked_at",

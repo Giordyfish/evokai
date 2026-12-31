@@ -1,6 +1,6 @@
 /**
  * Ask rules in the console: rows as the editor holds them, the rules as the service stores them, and the checks the
- * service makes again on save (see evokai.guard.ask). A rule only adds a confirmation.
+ * service makes again on save (see evokai.guard.ask). A rule only tightens.
  */
 import type { AskRule } from '@client/core/types'
 
@@ -33,6 +33,10 @@ export interface RuleRow {
   /** An exact comparison on a number of the call; null: none. */
   amount: AmountRow | null
   effect: Effect
+  /** With the effect `manager`: who approves, and for how long the request waits (empty: 7 days). */
+  role: 'operator' | 'owner'
+  groups: string
+  waitHours: string
   labelEn: string
   labelIt: string
   tags: string
@@ -46,6 +50,9 @@ export const blankRow = (): RuleRow => ({
   resource: '*',
   amount: null,
   effect: 'ask',
+  role: 'operator',
+  groups: '',
+  waitHours: '',
   labelEn: '',
   labelIt: '',
   tags: '',
@@ -71,6 +78,10 @@ export function toRow(r: AskRule): RuleRow {
         }
       : null,
     effect: r.effect ?? 'ask',
+    // The role or a higher one: a rule that names both is the lower one's.
+    role: r.approvers?.roles?.includes('operator') === false ? 'owner' : 'operator',
+    groups: (r.approvers?.groups ?? []).join(', '),
+    waitHours: r.wait_hours ? String(r.wait_hours) : '',
     labelEn: r.label?.en ?? '',
     labelIt: r.label?.it ?? '',
     tags: (r.tags ?? []).join(', '),
@@ -103,15 +114,18 @@ export function amountProblem(a: AmountRow, effect: Effect): AmountProblem | nul
   return null
 }
 
+const listed = (text: string): string[] =>
+  text
+    .split(',')
+    .map((x) => x.trim())
+    .filter(Boolean)
+
 /** An editor row as the rule the service stores (empty fields left out). */
 export function toRule(row: RuleRow): AskRule {
   const label: Record<string, string> = {}
   if (row.labelEn.trim()) label.en = row.labelEn.trim()
   if (row.labelIt.trim()) label.it = row.labelIt.trim()
-  const tags = row.tags
-    .split(',')
-    .map((x) => x.trim())
-    .filter(Boolean)
+  const tags = listed(row.tags)
   const argument = row.argument.trim()
   const out: AskRule = { action: row.action.trim(), effect: row.effect }
   if (row.id.trim()) out.id = row.id.trim()
@@ -122,6 +136,11 @@ export function toRule(row: RuleRow): AskRule {
   const resource = row.resource.trim() || '*'
   if (argument && resource !== '*') out.resource = resource
   if (row.amount) out.amount = toAmount(row.amount)
+  if (row.effect === 'manager') {
+    const groups = listed(row.groups)
+    if (row.role === 'owner' || groups.length) out.approvers = { roles: [row.role], groups }
+    if (row.waitHours.trim()) out.wait_hours = Number(row.waitHours.trim())
+  }
   if (Object.keys(label).length) out.label = label
   if (tags.length) out.tags = tags
   return out
@@ -148,7 +167,10 @@ export function overlap(a: string, b: string): boolean {
   return ov(0, 0)
 }
 
-export type RuleProblem = { n: number; kind: 'lifts' | 'orphan' | 'argument' | `amount.${AmountProblem}`; tool: string }
+/** Hours a request may wait: empty (the default), or a whole number up to 30 days. */
+export const validWait = (text: string): boolean => !text.trim() || (/^\d{1,3}$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= 720)
+
+export type RuleProblem = { n: number; kind: 'lifts' | 'orphan' | 'argument' | 'wait' | `amount.${AmountProblem}`; tool: string }
 
 /**
  * What the service would refuse: a `default` rule that names a tool that changes data exactly (its confirmation can
@@ -169,6 +191,7 @@ export function ruleProblems(rows: RuleRow[], mutating: ReadonlySet<string>): Ru
         out.push({ n: i + 1, kind: 'orphan', tool: action })
     }
     if (!r.argument.trim() && r.resource.trim() && r.resource.trim() !== '*') out.push({ n: i + 1, kind: 'argument', tool: action })
+    if (r.effect === 'manager' && !validWait(r.waitHours)) out.push({ n: i + 1, kind: 'wait', tool: action })
     const amount = r.amount && amountProblem(r.amount, r.effect)
     if (amount) out.push({ n: i + 1, kind: `amount.${amount}`, tool: action })
   })

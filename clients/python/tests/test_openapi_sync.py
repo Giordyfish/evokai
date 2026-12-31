@@ -84,6 +84,8 @@ REQUESTS: dict[type[BaseModel], str] = {
     models.SnapshotBody: "SnapshotBody",
     models.ConnectionStart: "ConnectionStart",
     models.AskRule: "AskRule",
+    models.AmountLimit: "AmountLimit",
+    models.Approvers: "Approvers",
 }
 
 RESPONSES: dict[type[BaseModel], str] = {
@@ -271,6 +273,7 @@ def test_routes_the_client_calls_exist() -> None:
         ("get", "/v1/admin/compliance/snapshots/diff"),
         ("get", "/v1/session"),
         ("get", "/v1/session/conversation"),
+        ("get", "/v1/session/approvals"),
         ("get", "/v1/session/events"),
         ("post", "/v1/session/chat"),
         ("post", "/v1/session/turns/{turn_id}/cancel"),

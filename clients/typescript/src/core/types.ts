@@ -270,11 +270,12 @@ export interface ClientToolEvent extends EventMeta {
   status?: 'done' | 'error'
 }
 /** The i18n key of why a call waits for the person (`confirmReasonText` turns it into a sentence). */
-export type ConfirmReasonKey = 'confirm.why.writes' | 'confirm.why.rule' | 'confirm.why.policy'
+export type ConfirmReasonKey = 'confirm.why.writes' | 'confirm.why.rule' | 'confirm.why.manager' | 'confirm.why.policy'
 /**
  * Why one call of a confirmation waits for the person: the tool changes data (`confirm.why.writes`), the security
  * policy forces it (`confirm.why.policy`), or an ask rule asked (`confirm.why.rule`, with the rule's id, its level and
- * its label in the application's language when it has one).
+ * its label in the application's language when it has one). `confirm.why.manager`: a rule sends the call to somebody
+ * else once the person confirms it (`approval` events).
  */
 export interface ConfirmReason {
   key: ConfirmReasonKey | (string & {})
@@ -289,6 +290,30 @@ export interface ConfirmField { name: string; value: string }
  * shortens, in full: show them on demand (absent when every label is whole).
  */
 export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
+/** Where a call sent to a manager stands: `approved` waits for the person to run it, `unknown` was cut off. */
+export type CallApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn' | 'running' | 'done' | 'failed' | 'unknown'
+/** A call of the conversation that a rule sent to a manager, as the person who asked sees it. */
+export interface CallApproval {
+  approvalId: string
+  status: CallApprovalStatus
+  tool?: string | null
+  /** What the call does. */
+  item: string
+  /** The fields `item` shortens, in full. */
+  details?: ConfirmField[]
+  createdAt?: string | null
+  /** Until when it can be decided, or run once approved. */
+  expiresAt?: string | null
+  decidedBy?: string
+  decidedAt?: string | null
+  comment?: string
+}
+/**
+ * A call was sent to a manager, or its state changed in this turn. Decisions are taken outside the conversation:
+ * `EvokaiSession` asks for them while one is pending (`approvals()`), and the person runs an approved call with
+ * `EvokaiSession.confirm(approvalId, true)`, or gives it up with `false`.
+ */
+export interface ApprovalEvent extends EventMeta, CallApproval { type: 'approval' }
 /**
  * Stored on the user message that answered a confirmation (history only, never streamed). `writes`: a tool that changes
  * data ran (the question can no longer be rewritten).
@@ -386,7 +411,7 @@ export interface ConnectEvent extends EventMeta { type: 'connect'; provider: Con
 
 export type EvokaiEvent =
   | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | FileEvent | AskEvent | NavigateEvent
-  | ConfirmEvent | ConfirmedEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
+  | ConfirmEvent | ConfirmedEvent | ApprovalEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
   | ConnectEvent | RewrittenEvent | ClientToolEvent
 
 export type EventType = EvokaiEvent['type']
@@ -512,7 +537,7 @@ export interface AttachmentRef {
 /**
  * A stored message. `events` is what the person was shown with it: since services with ordered parts, every event that
  * drew something (`text` with the deltas joined, `tool` with its last status, `client_tool`, `chart`, `diagram`,
- * `file`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff`, `error`) in the order it was shown, so
+ * `file`, `ask`, `navigate`, `connect`, `confirm`, `approval`, `citation`, `handoff`, `error`) in the order it was shown, so
  * `fromStored` rebuilds the conversation as it looked live. Older messages have no `text` event: their `text` goes before their events.
  */
 export interface StoredMessage {
@@ -537,6 +562,8 @@ export interface PendingConfirmation { actionId: string; items: string[]; why?: 
 export interface SessionConversation {
   messages: StoredMessage[]
   pending: PendingConfirmation | null
+  /** The calls sent to a manager, as they are now (absent from services before 0.24). */
+  approvals?: CallApproval[]
   lastSeq: number
   runningTurnId: string | null
 }
@@ -2950,6 +2977,16 @@ export interface WorkflowStepState {
 }
 export interface WorkflowApproval {
   id: string
+  /** `tool`: a call that a rule sent to a manager, from a conversation (no run: `runId` and `step` are empty). */
+  kind?: 'workflow' | 'tool'
+  /** Of a `tool` approval: the agent, the tool, where the call stands, its conversation and why it was sent. */
+  agent?: string
+  tool?: string | null
+  state?: CallApprovalStatus
+  conversationId?: string | null
+  /** Once approved: until when the person can run it. */
+  runUntil?: string | null
+  why?: string | null
   runId: string
   workflow: string
   step: string
@@ -2963,7 +3000,7 @@ export interface WorkflowApproval {
   expiresAt: string | null
   createdAt: string | null
   decidedBy: string | null
-  decidedVia: 'console' | 'api' | 'timeout' | null
+  decidedVia: 'console' | 'api' | 'slack' | 'teams' | 'timeout' | null
   comment: string | null
   decidedAt: string | null
   /** What the approver may correct (an approval step with `edit` whose agent step ran), else null. */
@@ -3029,7 +3066,13 @@ export interface WorkflowDecision {
   values?: Record<string, unknown> | string
 }
 /** A decision taken in the application's own interface, for one of its users (it vouches for their groups). */
-export interface WorkflowServerDecision extends WorkflowDecision { by: { name: string; groups?: string[] } }
+export interface WorkflowServerDecision extends WorkflowDecision {
+  /**
+   * `subject` (your own id of whoever decides) is needed for a tool call (`kind: 'tool'`), with their `email` when you
+   * have it: nobody approves their own request, so the service compares them with the person who asked.
+   */
+  by: { name: string; groups?: string[]; subject?: string; email?: string }
+}
 
 // ── connections (browser) ──────────────────────────────────────────────────────────────────────────────────────
 

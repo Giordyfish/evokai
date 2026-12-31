@@ -107,7 +107,7 @@ with EvokaiSession(EVOKAI_URL, token) as session:  # a token string or the minte
 ```
 
 - Iterating yields typed events (pydantic models): `conversation`, `text`, `say`, `tool`, `chart`, `diagram`, `ask`,
-  `navigate`, `confirm`, `rewritten`, `usage`, `speech`, `error` and `done`. Each carries `turn_id` and `seq`. A type this client
+  `navigate`, `confirm`, `approval`, `rewritten`, `usage`, `speech`, `error` and `done`. Each carries `turn_id` and `seq`. A type this client
   does not know yet arrives as `UnknownEvent` with every field in `event.data`, so a newer service never breaks you.
 - `stream.turn_id` (from the `X-Turn-Id` header), `stream.text` (the deltas so far), `stream.done` and
   `stream.until_done()` help when you do not need every event.

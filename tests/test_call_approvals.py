@@ -66,7 +66,7 @@ async def _user(env: Env, name: str, role: str = "operator", email: str | None =
 
 
 async def _as(
-    env: Env, user: Any, path: str, body: Any = None, method: str = "POST"
+    env: Env, user: Any, path: str, body: Any = None, method: str = "POST", base: str = ""
 ) -> httpx.Response:
     login = console.ConsoleLogin(
         "sso",
@@ -79,7 +79,7 @@ async def _as(
     )
     r = await env.client.request(
         method,
-        f"{ADMIN}/workflows/{path}",
+        (base or f"{ADMIN}/workflows/") + path,
         json=body,
         headers={
             "X-Evokai-Console": "1",
@@ -92,11 +92,14 @@ async def _as(
 
 
 async def _ask(
-    env: Env, args: dict[str, Any] | None = None, email: str | None = "ann@acme.example"
+    env: Env,
+    args: dict[str, Any] | None = None,
+    email: str | None = "ann@acme.example",
+    tok: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """Ann asks for a refund and confirms: the request is sent."""
     args = args or CALL
-    tok = await env.token(**({"email": email} if email else {}))
+    tok = tok or await env.token(**({"email": email} if email else {}))
     env.script.add("function:primary", [Tool("order_refund", args, "r1")])
     ev = await env.chat(tok["token"], text="Refund October")
     confirm = next(e for e in ev if e["type"] == "confirm")
@@ -289,6 +292,19 @@ async def test_the_requester_never_approves_whatever_their_role(env: Env) -> Non
     )
     assert (r.status_code, r.json()["error"]) == (403, "person_required")
     assert (await _row(env, ident)).status == "pending"
+
+
+async def test_a_request_from_the_playground_is_its_console_person_s(env: Env) -> None:
+    await _rules(env, RULE)
+    ann, boss = await _user(env, "ann", "owner"), await _user(env, "boss")
+    # Whatever subject and address they try the agent as.
+    body = {"subject": "u7", "agent": "helper", "forwardCredential": "user-token", "email": "someone@acme.example"}
+    r = await _as(env, ann, "session-tokens", body, base="/agent/v1/")
+    assert r.status_code == 200, r.text
+    _, approval, _ = await _ask(env, tok=r.json())
+    r = await _decide(env, ann, approval["approvalId"])
+    assert (r.status_code, r.json()["error"]) == (403, "own_request")
+    assert (await _decide(env, boss, approval["approvalId"])).status_code == 200
 
 
 async def test_when_nobody_can_tell_who_asked_the_console_cannot_decide(env: Env) -> None:

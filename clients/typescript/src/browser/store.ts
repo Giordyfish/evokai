@@ -5,8 +5,10 @@
  * reconnect can overlap what the stream already delivered.
  */
 import type {
+  ApprovalEvent,
   AskEvent,
   AttachmentRef,
+  CallApproval,
   CapShare,
   Chart,
   Citation,
@@ -67,6 +69,8 @@ export type Part =
   | { kind: 'navigate'; path: string }
   | { kind: 'connect'; provider: string; title: string }
   | { kind: 'confirm'; actionId: string; items: string[]; state: ConfirmState; why?: ConfirmReason[]; details?: ConfirmField[][] }
+  /** A call that waits for a manager, or how it ended: one card per call, wherever the news comes from. */
+  | { kind: 'approval'; approval: CallApproval }
   | { kind: 'error'; code: string; message: string }
 
 export interface ChatMessage {
@@ -148,6 +152,8 @@ export type Action =
   | { type: 'event'; event: EvokaiEvent }
   | { type: 'decided'; actionId: string; approve: boolean }
   | { type: 'answered'; askId: string; labels: string[] }
+  /** The calls sent to a manager as the service has them now. */
+  | { type: 'approvals'; items: CallApproval[] }
   | { type: 'feedback'; messageId: string; value: number | null }
   | { type: 'usage'; usage: UsageShares }
   | { type: 'failed'; local?: string; code: string; message: string }
@@ -239,6 +245,23 @@ export function citationOf(e: Record<string, unknown>): Citation {
   }
 }
 
+/** A call's approval without the event's own fields. */
+export function approvalOf(e: ApprovalEvent | CallApproval): CallApproval {
+  const { type: _t, seq: _s, turnId: _u, ...rest } = e as ApprovalEvent & Record<string, unknown>
+  return rest as CallApproval
+}
+
+/** The messages with the known approvals brought up to date (a card no news is about stays as it is). */
+function withApprovals(messages: ChatMessage[], items: CallApproval[]): ChatMessage[] {
+  const now = new Map(items.map((x) => [x.approvalId, x]))
+  return mapParts(messages, (p) => {
+    const next = p.kind === 'approval' ? now.get(p.approval.approvalId) : undefined
+    return next && JSON.stringify(next) !== JSON.stringify((p as { approval: CallApproval }).approval) ? { kind: 'approval', approval: next } : p
+  })
+}
+const hasApproval = (messages: ChatMessage[], id: string): boolean =>
+  messages.some((m) => m.parts.some((p) => p.kind === 'approval' && p.approval.approvalId === id))
+
 const withCitation = (list: Citation[], c: Citation): Citation[] =>
   [...list.filter((x) => x.index !== c.index), c].sort((a, b) => a.index - b.index)
 
@@ -306,6 +329,8 @@ function partUpdate(e: EvokaiEvent): ((m: ChatMessage) => ChatMessage) | null {
       })
     case 'citation':
       return addCitation(citationOf(e as unknown as Record<string, unknown>))
+    case 'approval':
+      return addPart({ kind: 'approval', approval: approvalOf(e) })
     case 'error':
       return addPart({ kind: 'error', code: e.code, message: e.message })
     default:
@@ -336,6 +361,10 @@ function applyEvent(state: SessionState, e: EvokaiEvent): SessionState {
       const s = withTurnMessage(state, turnId, partUpdate(e) as (m: ChatMessage) => ChatMessage)
       return { ...s, pendingConfirm: { actionId: e.actionId, items: e.items, ...why, ...details } }
     }
+    case 'approval':
+      // News about a call that has its card updates it where it is; a new request gets its card here.
+      if (hasApproval(state.messages, e.approvalId)) return { ...state, messages: withApprovals(state.messages, [approvalOf(e)]) }
+      return withTurnMessage(state, turnId, partUpdate(e) as (m: ChatMessage) => ChatMessage)
     case 'rewritten':
       return applyRewritten(state, e)
     case 'usage':
@@ -519,6 +548,14 @@ export function fromStored(stored: StoredMessage[], pending: PendingConfirmation
     // Before ordered parts, the text was not among the events: it goes first.
     if (m.text && !events.some((e) => e.type === 'text')) msg = { ...msg, parts: [...msg.parts, { kind: 'text', text: m.text }] }
     for (const e of events) {
+      if (e.type === 'approval') {
+        const id = e.approvalId
+        const card = [...out, msg].flatMap((x) => x.parts).find((p) => p.kind === 'approval' && p.approval.approvalId === id)
+        if (card?.kind === 'approval') {
+          card.approval = approvalOf(e)
+          continue
+        }
+      }
       const update = partUpdate(e)
       if (!update) continue
       msg = update(msg)
@@ -619,7 +656,7 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
       const c = action.conversation
       // A snapshot older than what this client already shows (a turn started or streamed meanwhile) is dropped.
       if (state.lastSeq > (c.lastSeq || 0) || state.messages.some((m) => m.local !== undefined)) return state
-      const messages = keepShownErrors(state.messages, fromStored(c.messages, c.pending))
+      const messages = withApprovals(keepShownErrors(state.messages, fromStored(c.messages, c.pending)), c.approvals ?? [])
       return {
         ...state,
         conversationId: action.conversationId ?? state.conversationId,
@@ -689,14 +726,27 @@ function reduceRaw(state: SessionState, action: Action): SessionState {
       return applyEvent(state, e)
     }
     case 'decided': {
+      // Running a call a manager approved closes a confirmation left open, like a typed message.
+      const open = state.pendingConfirm?.actionId
+      const closes = action.approve && open !== action.actionId && hasApproval(state.messages, action.actionId)
       const messages = mapParts(state.messages, (p) =>
-        p.kind === 'confirm' && p.actionId === action.actionId ? { ...p, state: action.approve ? 'approved' : 'rejected' } : p,
+        p.kind !== 'confirm'
+          ? p
+          : p.actionId === action.actionId
+            ? { ...p, state: action.approve ? 'approved' : 'rejected' }
+            : closes && p.actionId === open && p.state === 'open'
+              ? { ...p, state: 'closed' }
+              : p,
       )
-      return { ...state, messages, pendingConfirm: state.pendingConfirm?.actionId === action.actionId ? null : state.pendingConfirm }
+      return { ...state, messages, pendingConfirm: open === action.actionId || closes ? null : state.pendingConfirm }
     }
     case 'answered': {
       const messages = mapParts(state.messages, (p) => (p.kind === 'ask' && p.askId === action.askId ? { ...p, answered: action.labels } : p))
       return { ...state, messages, openAsk: state.openAsk?.askId === action.askId ? null : state.openAsk }
+    }
+    case 'approvals': {
+      const messages = withApprovals(state.messages, action.items)
+      return messages === state.messages ? state : { ...state, messages }
     }
     case 'feedback':
       return {

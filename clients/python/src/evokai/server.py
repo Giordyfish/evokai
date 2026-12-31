@@ -201,6 +201,7 @@ class EvokaiServer:
         consent: Consent | Obj | None = None,
         exit_code: str | None = None,
         groups: Sequence[str] | None = None,
+        email: str | None = None,
         memory_consent: bool | None = None,
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
@@ -223,6 +224,8 @@ class EvokaiServer:
             consent: The consent the user gave (version, accepted_at, notice_hash).
             exit_code: Kiosk sessions: a code that closes the session.
             groups: The subject's groups, for knowledge bases restricted to some groups.
+            email: The person's address, kept only as a keyed hash: it tells that whoever approves
+                a request is not the person who made it.
             memory_consent: The person's answer to long-term memory, when the application asked it
                 in its own interface (``memory_mode: ask``); False deletes what was remembered.
             modules: Prompt modules of the agent to switch on or off and fill, by name
@@ -252,6 +255,7 @@ class EvokaiServer:
                 "consent": consent,
                 "exit_code": exit_code,
                 "groups": list(groups) if groups is not None else None,
+                "email": email,
                 "memory_consent": memory_consent,
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,
@@ -887,6 +891,7 @@ class AsyncEvokaiServer:
         consent: Consent | Obj | None = None,
         exit_code: str | None = None,
         groups: Sequence[str] | None = None,
+        email: str | None = None,
         memory_consent: bool | None = None,
         modules: Mapping[str, ModuleChoice | Obj] | None = None,
         locale: str | None = None,
@@ -913,6 +918,7 @@ class AsyncEvokaiServer:
                 "consent": consent,
                 "exit_code": exit_code,
                 "groups": list(groups) if groups is not None else None,
+                "email": email,
                 "memory_consent": memory_consent,
                 "modules": dict(modules) if modules is not None else None,
                 "locale": locale,

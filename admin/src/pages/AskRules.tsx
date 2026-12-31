@@ -1,6 +1,6 @@
 /**
  * Confirmation rules (ask rules): the editor shared by the agent editor and the Permissions page, and the application's
- * panel on Permissions. A rule only tightens (it asks, or refuses); the service checks every rule again when it is saved.
+ * panel on Permissions. A rule only tightens (it asks the person, asks a manager, or refuses); the service checks every rule again when it is saved.
  */
 import { useState } from 'preact/hooks'
 import { useUnsaved } from '../unsaved'
@@ -14,8 +14,8 @@ import { Btn, Field, Panel, Seg, Switch, Tag, type Tone } from '../ui'
 import { Loads } from './common'
 import { t } from '../i18n'
 
-const EFFECTS = ['ask', 'refuse', 'default'] as const satisfies readonly Effect[]
-const TONES: Record<Effect, Tone> = { ask: 'gold', refuse: 'bad', default: '' }
+const EFFECTS = ['ask', 'manager', 'refuse', 'default'] as const satisfies readonly Effect[]
+const TONES: Record<Effect, Tone> = { ask: 'gold', manager: 'vi', refuse: 'bad', default: '' }
 
 /** The amount a rule compares: on the call, or on the person's total over a period. */
 function AmountFields({ id, a, put }: { id: string; a: AmountRow; put: (patch: Partial<AmountRow>) => void }) {
@@ -105,7 +105,7 @@ export function RulesEditor(p: {
               <Field label={t('ask.effect')} hint={t('ask.effectHint')}>
                 <Seg
                   options={EFFECTS}
-                  labels={{ ask: t('ask.effect.ask'), refuse: t('ask.effect.refuse'), default: t('ask.effect.default') }}
+                  labels={{ ask: t('ask.effect.ask'), manager: t('ask.effect.manager'), refuse: t('ask.effect.refuse'), default: t('ask.effect.default') }}
                   value={r.effect}
                   onChange={(v) => put(i, { effect: v })}
                 />
@@ -126,6 +126,24 @@ export function RulesEditor(p: {
                 </div>
               </Field>
             </div>
+            {r.effect === 'manager' ? (
+              <div class="grid g2" style="gap:0 14px">
+                <Field label={t('ask.manager.role')} hint={t('ask.manager.roleHint')}>
+                  <Seg
+                    options={['operator', 'owner'] as const}
+                    labels={{ operator: t('ask.manager.operator'), owner: t('ask.manager.owner') }}
+                    value={r.role}
+                    onChange={(v) => put(i, { role: v })}
+                  />
+                </Field>
+                <Field label={t('ask.manager.wait')} id={`${id}-wait`} hint={t('ask.manager.waitHint')}>
+                  <input id={`${id}-wait`} class="in" inputMode="numeric" maxLength={3} placeholder="168" value={r.waitHours} onInput={(e) => put(i, { waitHours: e.currentTarget.value })} />
+                </Field>
+                <Field label={t('ask.manager.groups')} id={`${id}-groups`} hint={t('ask.manager.groupsHint')}>
+                  <input id={`${id}-groups`} class="in" spellcheck={false} value={r.groups} onInput={(e) => put(i, { groups: e.currentTarget.value })} />
+                </Field>
+              </div>
+            ) : null}
             <div style="margin:2px 0 12px">
               <Switch on={r.amount !== null} label={t('ask.amount')} onChange={(on) => put(i, { amount: on ? blankAmount() : null })} />
             </div>
@@ -155,7 +173,9 @@ export function RulesEditor(p: {
               ? t('ask.orphanDefault', { n: x.n })
               : x.kind === 'argument'
                 ? t('ask.needsArgument', { n: x.n })
-                : t(`ask.problem.${x.kind.slice(7) as AmountProblem}`, { n: x.n })}
+                : x.kind === 'wait'
+                  ? t('ask.problem.wait', { n: x.n })
+                  : t(`ask.problem.${x.kind.slice(7) as AmountProblem}`, { n: x.n })}
         </p>
       ))}
       <Btn sm onClick={() => p.onChange([...p.rows, blankRow()])}>

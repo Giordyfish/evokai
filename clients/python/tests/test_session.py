@@ -506,6 +506,20 @@ def _check_json_routes(routes: dict[str, respx.Route]) -> None:
     assert sent_json(routes["bug"]) == {"description": "Stuck", "context": {"page": "/"}}
 
 
+APPROVALS = {"items": [{"approvalId": "p1", "status": "approved", "item": "Refund 1200 EUR"}]}
+
+
+async def test_the_calls_that_wait_for_a_manager(router: respx.MockRouter) -> None:
+    router.get("/v1/session/approvals").mock(
+        side_effect=[httpx.Response(200, json=APPROVALS), httpx.Response(200, json={"items": []})]
+    )
+    with _sync() as s:
+        (one,) = s.approvals()
+        assert (one.approval_id, one.status, one.decided_by) == ("p1", "approved", None)
+    async with _async() as a:
+        assert await a.approvals() == []
+
+
 def test_session_json_calls(router: respx.MockRouter) -> None:
     routes = _mock_json_routes(router)
     with _sync() as s:

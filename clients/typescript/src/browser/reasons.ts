@@ -8,7 +8,10 @@ import { localePack, type LocalePack } from '../locales'
  */
 export function confirmReasonText(why: ConfirmReason | null | undefined, pack: LocalePack = localePack('en')): string {
   if (!why) return ''
-  if (why.label) return why.label
-  const texts = (pack.chatText ?? localePack('en').chatText)?.confirmReasons as Record<string, string> | undefined
-  return texts?.[why.key] ?? ''
+  const english = localePack('en').chatText?.confirmReasons as Record<string, string> | undefined
+  const texts = (pack.chatText?.confirmReasons as Record<string, string> | undefined) ?? english
+  const text = texts?.[why.key] ?? ''
+  // What a confirmation leads to is said whatever the rule's label says.
+  if (why.key === 'confirm.why.manager') return [why.label, text || english?.[why.key]].filter(Boolean).join('. ')
+  return why.label || text
 }

@@ -121,6 +121,21 @@ export interface Strings {
   closed: string
   confirm: string
   cancel: string
+  /** A call that waits for a manager, by its status; `{who}` and `{when}` are filled in. */
+  approvalPending: string
+  approvalApproved: string
+  approvalRejected: string
+  approvalExpired: string
+  approvalWithdrawn: string
+  approvalRunning: string
+  approvalDone: string
+  approvalFailed: string
+  approvalUnknown: string
+  approvalBy: string
+  approvalUntil: string
+  approvalRun: string
+  approvalDrop: string
+  approvalSent: string
   /** Usage (shares only). */
   usageTitle: string
   usageOut: string
@@ -357,6 +372,20 @@ export const en: Strings = {
   closed: 'Request closed',
   confirm: 'Confirm',
   cancel: 'Cancel',
+  approvalPending: 'Waiting for someone to approve it',
+  approvalApproved: 'Approved: you can run it',
+  approvalRejected: 'Not approved',
+  approvalExpired: 'The request has expired',
+  approvalWithdrawn: 'Request withdrawn',
+  approvalRunning: 'Running',
+  approvalDone: 'Approved and done',
+  approvalFailed: 'Approved, but it ended with an error',
+  approvalUnknown: 'Interrupted: check whether it was done',
+  approvalBy: 'Decided by {who}',
+  approvalUntil: 'Until {when}',
+  approvalRun: 'Run now',
+  approvalDrop: 'Give up',
+  approvalSent: 'Sent for approval',
   usageTitle: 'Use of the assistant',
   usageOut: 'Monthly limit reached',
   usageToday: 'Today, you',
@@ -564,6 +593,20 @@ export const it: Strings = {
   closed: 'Richiesta chiusa',
   confirm: 'Conferma',
   cancel: 'Annulla',
+  approvalPending: 'In attesa di approvazione',
+  approvalApproved: 'Approvata: puoi eseguirla',
+  approvalRejected: 'Non approvata',
+  approvalExpired: 'La richiesta è scaduta',
+  approvalWithdrawn: 'Richiesta ritirata',
+  approvalRunning: 'In esecuzione',
+  approvalDone: 'Approvata ed eseguita',
+  approvalFailed: 'Approvata, ma è terminata con un errore',
+  approvalUnknown: 'Interrotta: verifica se è stata eseguita',
+  approvalBy: 'Decisione di {who}',
+  approvalUntil: 'Fino al {when}',
+  approvalRun: 'Esegui ora',
+  approvalDrop: 'Rinuncia',
+  approvalSent: 'Inviata per l’approvazione',
   usageTitle: 'Uso dell’assistente',
   usageOut: 'Limite del mese raggiunto',
   usageToday: 'Oggi, tu',

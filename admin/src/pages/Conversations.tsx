@@ -575,6 +575,9 @@ function Parts({ parts, seen, onTool }: { parts: EvokaiEvent[]; seen: Seen | nul
       case 'confirm':
         out.push(<Aside key={i}>{t('cv.confirmAsked', { items: (e.items ?? []).join('; ') })}</Aside>)
         break
+      case 'approval':
+        out.push(<Aside key={i}>{t('cv.approval', { item: e.item, state: t(`ap.c.${e.status}`) })}</Aside>)
+        break
       case 'confirmed':
         out.push(<Aside key={i}>{e.approve ? t('cv.confirmed') : t('cv.refused')}</Aside>)
         break

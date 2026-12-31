@@ -332,6 +332,28 @@ class ConfirmField(WireModel):
     value: str = ""
 
 
+class CallApproval(WireModel):
+    """A call of the conversation that a rule sent to a manager.
+
+    While it is ``pending`` somebody else decides; once ``approved`` the person runs it with
+    ``confirm(approval_id, True)``. ``unknown``: it was cut off while it ran.
+    """
+
+    approval_id: str
+    status: str
+    """``pending``, ``approved``, ``rejected``, ``expired``, ``withdrawn``, ``running``, ``done``,
+    ``failed`` or ``unknown``."""
+    tool: str | None = None
+    item: str = ""
+    details: list[ConfirmField] = Field(default_factory=list)
+    created_at: str | None = None
+    expires_at: str | None = None
+    """Until when it can be decided, or run once approved."""
+    decided_by: str | None = None
+    decided_at: str | None = None
+    comment: str | None = None
+
+
 class PendingConfirmation(WireModel):
     """A confirmation waiting for the user's decision.
 
@@ -528,6 +550,8 @@ class TokenRequest(WireModel):
     consent: Consent | None = None
     exit_code: str | None = None
     groups: list[str] | None = None
+    email: str | None = None
+    """The person's address: nobody approves their own request, whatever the way they decide."""
     memory_consent: bool | None = None
     """The person's answer to long-term memory, asked in the application's own interface."""
     modules: dict[str, ModuleChoice] | None = None
@@ -987,20 +1011,48 @@ class CodeDef(SnakeModel):
     enabled: bool = False
 
 
+class AmountLimit(SnakeModel):
+    """An exact comparison on a number of the call, or on the person's total with it."""
+
+    argument: str
+    op: Literal[">", ">=", "<", "<=", "between"] = ">"
+    value: str
+    """A decimal text (``"1500.00"``)."""
+    to: str | None = None
+    """The upper end of ``between``."""
+    currency: str | None = None
+    currency_argument: str | None = None
+    per: Literal["day", "week", "month"] | None = None
+    """None: the call's own amount; else what the person's calls moved in the period with it."""
+
+
+class Approvers(SnakeModel):
+    """Who may approve the calls of a ``manager`` rule."""
+
+    roles: list[Literal["operator", "owner"]] = Field(default_factory=lambda: ["operator"])
+    groups: list[str] = Field(default_factory=list)
+
+
 class AskRule(SnakeModel):
     """An ask rule: calls of ``action`` that wait for the person's confirmation.
 
     With ``argument``, only calls whose value (or URL host, with ``part="host"``) matches
-    ``resource``. Patterns are whole values with ``*`` and ``?``; in each list (deployment,
-    application, agent) the last rule that matches wins, and a call asks when any list says so.
-    ``effect`` is ``ask`` or ``default`` (cancels an ``ask`` above it in the same list) only.
+    ``resource``; with ``amount``, only those whose amount does. Patterns are whole values with
+    ``*`` and ``?``; in each list (deployment, application, agent) the last rule that matches wins,
+    and the strictest outcome of the three applies. ``effect`` is ``ask``, ``manager`` (somebody
+    else approves the call), ``refuse`` or ``default`` (cancels a rule above it in the same list).
     """
 
     action: str
     argument: str | None = None
     part: Literal["value", "host"] = "value"
     resource: str = "*"
-    effect: Literal["ask", "default"] = "ask"
+    amount: AmountLimit | None = None
+    effect: Literal["ask", "manager", "refuse", "default"] = "ask"
+    approvers: Approvers | None = None
+    """With ``manager``: who may approve (default: operators and owners of the console)."""
+    wait_hours: int | None = None
+    """With ``manager``: how long the request waits before it expires (default 7 days)."""
     id: str | None = None
     label: dict[str, str] = Field(default_factory=dict)
     """Why the person is asked, per language (``en``, ``it``)."""

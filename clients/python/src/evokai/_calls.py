@@ -23,6 +23,7 @@ from evokai.models import (
     AskRulesBody,
     AskRulesView,
     BugReport,
+    CallApproval,
     CompliancePack,
     ComplianceProfile,
     ComplianceSnapshot,
@@ -537,6 +538,14 @@ def session_info() -> Call[SessionInfo]:
 
 def session_conversation() -> Call[SessionConversation]:
     return Call("GET", "/v1/session/conversation", one(SessionConversation))
+
+
+def session_approvals() -> Call[list[CallApproval]]:
+    return Call(
+        "GET",
+        "/v1/session/approvals",
+        lambda d: [CallApproval.model_validate(x) for x in (d or {}).get("items", [])],
+    )
 
 
 def session_events(after: int) -> Call[list[Event]]:

@@ -309,7 +309,8 @@ Mounted under `EVOKAI_BASE_PATH` (`/agent` by default). OpenAPI at `{base}/opena
 | GET | `/v1/session` | session | conversation, agent, usage shares, memories and the memory state |
 | GET, PATCH, DELETE | `/v1/session/memories[/{id}]` | session | what the agents remember about the person: list, rewrite, delete |
 | POST | `/v1/session/memory-consent` | session | the person's answer (a no deletes what was remembered) |
-| GET | `/v1/session/conversation` | session | messages (with their `turnId` and [ordered parts](#what-a-reload-shows)), open confirmation, last seq, running turn |
+| GET | `/v1/session/conversation` | session | messages (with their `turnId` and [ordered parts](#what-a-reload-shows)), open confirmation, calls sent to a manager, last seq, running turn |
+| GET | `/v1/session/approvals` | session | the calls of the conversation that a rule [sent to a manager](security.md#a-managers-approval), as they are now |
 | POST | `/v1/session/chat` | session | a turn: `{text?, confirm?, rewrite?, page?, mode: text\|voice, history?, endOfSpeechAt?, resumable?}` → SSE (or JSON); `rewrite` replaces the last question ([below](#rewriting-the-last-question)) |
 | POST | `/v1/session/regenerate` | session | regenerate the last answer: `{page?, mode?, history?, resumable?}` → SSE (or JSON), 409 `not_regenerable` ([regenerating](#regenerating-the-last-answer)) |
 | POST | `/v1/session/tool-results` | session | answer a waiting custom client tool: `{callId, result \| error}` ([client tools](client-tools.md)) |

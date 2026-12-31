@@ -30,6 +30,7 @@ export const sv: LocalePack = {
     confirmReasons: {
       'confirm.why.writes': 'Det här ändrar data',
       'confirm.why.rule': 'En regel för den här assistenten ber om din bekräftelse',
+      'confirm.why.manager': 'När du har bekräftat måste någon annan godkänna det',
       'confirm.why.policy': 'Säkerhetspolicyn ber om din bekräftelse',
     },
     rewriteErrors: {
