@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -31,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from evokai.assistant import delegation
 from evokai.core.errors import Conflict
+from evokai.core.util import is_email
 from evokai.db import models as m
 from evokai.gateway import ending
 from evokai.identity import directory, made_keys, sso
@@ -53,9 +53,6 @@ MICROSOFT = (
 )
 """The issuers whose ``oid`` is the person's id in the directory: elsewhere it is a claim like
 another, which a person might write."""
-
-
-_ADDRESS = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 class Token(BaseModel):
@@ -183,7 +180,7 @@ def address_of(label: str, email: str | None) -> str | None:
         Its own, else its label when that is one; None when it has none.
     """
     said = (email or label).strip().lower()
-    return said if _ADDRESS.fullmatch(said) else None
+    return said if is_email(said) else None
 
 
 async def _last_owner(svc: Any, claims: dict[str, Any]) -> bool:

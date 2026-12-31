@@ -19,6 +19,8 @@ from typing import Any
 
 from fastapi.responses import JSONResponse
 
+from evokai.core.util import is_email
+
 USER = "urn:ietf:params:scim:schemas:core:2.0:User"
 GROUP = "urn:ietf:params:scim:schemas:core:2.0:Group"
 ENTERPRISE = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"
@@ -99,7 +101,7 @@ class User:
             Them, in lower case.
         """
         both = (self.email.strip().lower(), self.user_name.strip().lower())
-        return {x for x in both if _EMAIL.fullmatch(x)}
+        return {x for x in both if is_email(x)}
 
     def name(self) -> str:
         """The person's name, as it is shown.
@@ -109,9 +111,6 @@ class User:
         """
         whole = f"{self.given_name} {self.family_name}".strip()
         return self.display_name or self.formatted or whole or self.user_name
-
-
-_EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 def boolean(value: Any) -> bool:

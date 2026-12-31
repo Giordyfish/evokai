@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from evokai.core.util import is_email
 from evokai.tools.components.fields import _paragraphs
 
 if TYPE_CHECKING:
@@ -124,7 +125,6 @@ class Rejected(ValueError):
 
 
 _LINE = _paragraphs(MAX_VALUE)
-_EMAIL = re.compile(r"[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+")
 
 
 def _plain(v: Any) -> str:
@@ -150,7 +150,7 @@ def _text(v: Any, f: FormField) -> str:
         out = " ".join(out.split())
     if f.max_length and len(out) > f.max_length:
         raise Rejected(f"at most {f.max_length} characters")
-    if f.type == "email" and not _EMAIL.fullmatch(out):
+    if f.type == "email" and not is_email(out):
         raise Rejected("not an e-mail address")
     if f.type == "url" and not re.match(r"https?://\S+$", out):
         raise Rejected("give a whole web address (https://...)")
