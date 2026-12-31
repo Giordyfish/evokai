@@ -31,6 +31,7 @@ from evokai.identity.auth import bearer
 from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of
 from evokai.memory.store import memory_view as view
+from evokai.quality.questions import enabled as collects_questions
 from evokai.services import Services
 from evokai.sessions.follow import events_after, follow, whole_turn
 from evokai.sessions.limits import cap_state
@@ -442,6 +443,9 @@ async def feedback(message_id: str, body: Feedback, svc: Svc, s: Sess) -> dict[s
     if not await svc.store.messages.set_feedback(s.who, message_id, value):
         raise NotFound()
     await svc.store.traces.feedback(s.who, message_id, value)
+    app = await svc.store.applications.get(s.who.application_id)
+    if app is not None and collects_questions(app):
+        await svc.engine.questions.feedback(app, s.who, message_id, value == -1)
     return {"ok": True}
 
 

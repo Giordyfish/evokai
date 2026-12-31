@@ -1363,6 +1363,7 @@ class SessionRepository(_Repo):
                 m.Trace,
                 m.ReviewNote,
                 m.AnswerCheck,
+                m.UnansweredQuestion,
             ):
                 await s.execute(sa.delete(model).where(model.session_id == session_id))
             await s.execute(sa.delete(m.Session).where(m.Session.id == session_id))
@@ -3570,11 +3571,6 @@ class TraceRepository(_Repo):
                     )
                 )
                 deleted += _rowcount(r)
-                await s.execute(
-                    sa.delete(m.AnswerCheck).where(
-                        m.AnswerCheck.application_id == app_id, m.AnswerCheck.created_at <= cutoff
-                    )
-                )
         return deleted
 
 
@@ -3840,6 +3836,7 @@ async def _forget_sessions(s: Any, ids: list[str]) -> None:
         m.Trace,
         m.ReviewNote,
         m.AnswerCheck,
+        m.UnansweredQuestion,
     ):
         await s.execute(sa.delete(model).where(model.session_id.in_(ids)))
     await s.execute(sa.delete(m.Session).where(m.Session.id.in_(ids)))

@@ -1145,6 +1145,51 @@ class AnswerCheck(Base):
     )
 
 
+class QuestionGroup(Base):
+    """Unanswered questions on one subject (``evokai.quality.questions``).
+
+    The only text it has is the draft a person of the console wrote.
+    """
+
+    __tablename__ = "evokai_question_groups"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    status: Mapped[str] = mapped_column(sa.String(8), default="open")
+    """``open``, ``solved`` (a new question opens it again) or ``ignored``."""
+    decided_at: Mapped[datetime | None] = mapped_column(TS)
+    decided_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    draft: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON(none_as_null=True))
+    """A document being written to answer it: title, text, base, savedAt, savedBy."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (sa.Index("ix_evokai_question_groups_app", "application_id"),)
+
+
+class UnansweredQuestion(Base):
+    """A question the knowledge bases did not answer, masked for good (one per turn)."""
+
+    __tablename__ = "evokai_unanswered_questions"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    """The turn."""
+    application_id: Mapped[str] = mapped_column(ID)
+    group_id: Mapped[str] = mapped_column(ID)
+    session_id: Mapped[str] = mapped_column(ID)
+    subject: Mapped[str] = mapped_column(SUBJECT)
+    agent_name: Mapped[str] = mapped_column(sa.String(80), default="")
+    question: Mapped[str] = mapped_column(sa.Text)
+    subject_text: Mapped[str] = mapped_column(sa.Text)
+    """What it is about, for grouping: what the agent searched, else the question."""
+    signals: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """Why it is here: no_match, weak_match, unsupported, thumbs_down."""
+    vector: Mapped[bytes | None] = mapped_column(sa.LargeBinary)
+    vector_model: Mapped[str | None] = mapped_column(sa.String(140))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.Index("ix_evokai_unanswered_questions_app", "application_id", "created_at"),
+        sa.Index("ix_evokai_unanswered_questions_group", "group_id"),
+        sa.Index("ix_evokai_unanswered_questions_session", "session_id"),
+    )
+
+
 class KnowledgeBase(Base):
     """A knowledge base of an application: documents an agent can search (``evokai.knowledge``).
 

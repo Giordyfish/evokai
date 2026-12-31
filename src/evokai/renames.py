@@ -353,6 +353,12 @@ async def rename_agent(svc: Any, application_id: str, ref: str, name: str, by: s
             (m.EvalCase, m.EvalCase.agent_name, "eval cases", ()),
             (m.EvalRun, m.EvalRun.agent_name, "eval and red team runs", ()),
             (m.Memory, m.Memory.agent_name, "memories", ()),
+            (
+                m.UnansweredQuestion,
+                m.UnansweredQuestion.agent_name,
+                "unanswered questions",
+                (),
+            ),
             (m.ChannelRecord, m.ChannelRecord.agent, "channels", ()),
         ):
             q = sa.update(table).where(

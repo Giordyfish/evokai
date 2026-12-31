@@ -79,6 +79,7 @@ from evokai.llm.catalog import bare
 from evokai.llm.policy import agent_settings, output_cap, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
 from evokai.mcp.client import ToolResult
+from evokai.quality.questions import enabled, signal_of
 from evokai.quality.sources import Job, Search, mode_of, search_of, tool_texts
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
@@ -766,6 +767,19 @@ class AgentRunner:
             result.conversation_id = await self._store(
                 who, agent, tags, text, messages, result, guard, conversation_id
             )
+        unanswered = signal_of(result.searches, result.text)
+        if unanswered and result.conversation_id is not None and enabled(app):
+            eng.questions.note(
+                unanswered,
+                app=app,
+                agent=agent,
+                who=who,
+                guard=guard,
+                turn_id=run_id,
+                session_id=result.conversation_id,
+                question=text or "",
+                searches=result.searches,
+            )
         if (
             mode_of(agent) != "off"
             and result.searches
@@ -786,6 +800,7 @@ class AgentRunner:
                     session_id=result.conversation_id,
                     kept=result.conversation_id is not None,
                     searches=result.searches,
+                    question=text or "",
                     read=[text or "", *(str(x.get("text") or "") for x in messages or [])]
                     + [a.text for a in attachments]
                     + tool_texts(answer.all_messages(), guard),

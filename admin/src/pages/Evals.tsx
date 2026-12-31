@@ -348,21 +348,24 @@ function AgentEvals({ app, agent, q, onRun }: { app: ConsoleApplication; agent: 
   )
 }
 
-function CaseEditor({
+/** A test case being written; `start` fills a new one (a question somebody asked). */
+export function CaseEditor({
   app,
   agent,
   initial,
+  start,
   names,
   onClose,
 }: {
   app: ConsoleApplication
   agent: string
   initial: EvalCase | null
+  start?: { name: string; input: string; checks: EvalCheck[] }
   names: string[]
   onClose: (changed: boolean) => Promise<void>
 }) {
   const api = forApp(app.id)
-  const [name, setName] = useState(initial?.name ?? '')
+  const [name, setName] = useState(initial?.name ?? start?.name ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   const naming = useNaming()
   const rename = () =>
@@ -373,7 +376,7 @@ function CaseEditor({
       save: (patch) => api.admin.evals.patchCase(agent, initial.id ?? initial.name, patch),
       onDone: () => void onClose(true),
     })
-  const [turns, setTurns] = useState<TurnDraft[]>(() => draftTurns(initial))
+  const [turns, setTurns] = useState<TurnDraft[]>(() => (start ? [{ ...newTurn(), input: start.input, checks: start.checks }] : draftTurns(initial)))
   const [enabled, setEnabled] = useState(initial?.enabled ?? true)
   /** A schema check's text while it is typed, by `turn:check`. */
   const [schemaText, setSchemaText] = useState<Record<string, string>>({})

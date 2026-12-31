@@ -132,6 +132,7 @@ from evokai.observability.logging import error_class
 from evokai.observability.tracing import Span, Trace, content_mode
 from evokai.privacy import residency_allows, subject_key
 from evokai.protection import protection
+from evokai.quality.questions import Questions
 from evokai.quality.sources import PENDING, Search, SourceChecks, search_of
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import run_script as sandbox_skill_script
@@ -396,6 +397,8 @@ class TurnEngine:
         """Context compaction of conversations stored by Evokai (``evokai.engine.compaction``)."""
         self.source_checks = SourceChecks(self)
         """Whether answers are supported by what was read (``evokai.quality.sources``)."""
+        self.questions = Questions(self)
+        """The questions the knowledge bases could not answer (``evokai.quality.questions``)."""
         self.client_calls = ClientCalls()
         """Custom client tool calls waiting for the client (``evokai.engine.client_calls``)."""
         if bus is not None:
@@ -1131,6 +1134,7 @@ class TurnEngine:
                     if run.channel.log is not None:
                         turn_log, run.channel.log = run.channel.log, None
                         await turn_log.close()
+                    self.questions.turn(run, inp)
                     if checking:
                         self.source_checks.turn(run, inp)
                     await self.guard.finished(guard)

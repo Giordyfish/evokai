@@ -368,6 +368,7 @@ def test_every_table_erase_deletes_has_a_place_in_the_export() -> None:
         "Trace": "traces",
         "ReviewNote": "reviewNotes",
         "AnswerCheck": "answerChecks",
+        "UnansweredQuestion": "unansweredQuestions",
         "OAuthConnection": "connections",
         "ChannelThread": "channelThreads",
         "Session": "conversations",

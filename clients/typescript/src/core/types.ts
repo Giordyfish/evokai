@@ -763,6 +763,8 @@ export interface Application {
   redteam_min_score?: number
   /** Run the attack suite on every saved version (default true). */
   redteam_on_save?: boolean
+  /** Collect the questions the knowledge bases could not answer (default false). */
+  unanswered_questions?: boolean
   /** Shares of a cap a month-end forecast fires an alert at (75, 90, 100 by default). */
   cost_alert_thresholds?: number[]
   /** The https address that receives cost alerts (signed with the alert secret). */
@@ -995,6 +997,9 @@ export interface VersionStats {
   thumbsDown: number
   /** Thumbs up among all thumbs, in percent. */
   feedbackRatio: number | null
+  /** Answers compared with their sources (`source_check`), and their sentences no source supports, in percent. */
+  sourceChecks?: number
+  unsupportedRate?: number | null
   /** The version's part of the agent's usage in the period, in percent. */
   usageShare: number | null
   avgInputTokens: number | null
@@ -1002,6 +1007,35 @@ export interface VersionStats {
   /** Turns by reason (or status). */
   outcomes: Record<string, number>
 }
+
+// ── unanswered questions ────────────────────────────────────────────────────────────────────────────────────────
+
+export type QuestionStatus = 'open' | 'solved' | 'ignored'
+/** Why a question is there: nothing found, found but not used, an unsupported sentence, a thumbs down. */
+export type QuestionSignal = 'no_match' | 'weak_match' | 'unsupported' | 'thumbs_down'
+/** A document being written to answer a subject: never searched until it is uploaded to a base. */
+export interface QuestionDraft { title: string; text: string; base: string | null; savedAt: string; savedBy: string }
+/** Questions on one subject; `question` is the latest, with personal data masked (empty when only a draft is left). */
+export interface QuestionGroup {
+  id: string
+  status: QuestionStatus
+  question: string
+  questions: number
+  people: number
+  agents: string[]
+  signals: Partial<Record<QuestionSignal, number>>
+  firstAt: string
+  lastAt: string
+  /** Asked again after it was marked solved. */
+  askedAgain: boolean
+  decidedAt: string | null
+  decidedBy: string | null
+  draft: QuestionDraft | null
+}
+export interface QuestionGroupDetail extends QuestionGroup {
+  items: Array<{ id: string; question: string; agent: string; signals: QuestionSignal[]; at: string; conversationId: string }>
+}
+
 export interface VersionComparison { agent: string; items: VersionStats[]; from: string; to: string }
 export interface Health { database: string; voiceEnabled: boolean; modelAllow: string[]; version: string }
 export type ConsoleRole = 'viewer' | 'operator' | 'owner'

@@ -43,6 +43,9 @@ import type {
   ChatMode,
   EvalCase,
   EvalCaseBody,
+  QuestionGroup,
+  QuestionGroupDetail,
+  QuestionStatus,
   RedTeamAttack,
   RedTeamRunDetail,
   RedTeamRuns,
@@ -527,6 +530,20 @@ export class EvokaiServer {
       /** Each version of an agent over a period (default the last 30 days): latency, errors, guard, thumbs, usage share. */
       versions: (agent: string, q: { from?: Date | string; to?: Date | string } = {}): Promise<VersionComparison> =>
         this.adminCall<VersionComparison>(`/agents/${enc(agent)}/version-stats`, { query: { from: iso(q.from), to: iso(q.to) } }),
+    },
+    /** The questions the knowledge bases could not answer, by subject (`unanswered_questions` of the application). */
+    questions: {
+      list: (q: { status?: QuestionStatus } = {}): Promise<{ enabled: boolean; items: QuestionGroup[] }> =>
+        this.adminCall('/questions', { query: { status: q.status } }),
+      get: (id: string): Promise<QuestionGroupDetail> => this.adminCall<QuestionGroupDetail>(`/questions/${enc(id)}`),
+      setStatus: (id: string, status: QuestionStatus): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}`, { method: 'PATCH', body: { status } }).then(() => undefined),
+      delete: (id: string): Promise<void> => this.adminCall<unknown>(`/questions/${enc(id)}`, { method: 'DELETE' }).then(() => undefined),
+      /** Keep a document being written; upload it with `knowledge.upload` when it is ready. */
+      putDraft: (id: string, body: { title: string; text: string; base?: string | null }): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'PUT', body }).then(() => undefined),
+      deleteDraft: (id: string): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'DELETE' }).then(() => undefined),
     },
     /** Test cases per agent, runs that compare two versions, their history (shares and counts only). */
     evals: {

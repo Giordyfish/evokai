@@ -97,3 +97,52 @@ like `monitor`.
 ### In the evals
 
 The check `sources` compares the answer of a case with what the tools returned in it (see [evals](evals.md#a-case)).
+
+## Unanswered questions
+
+The questions the knowledge bases could not answer, grouped by subject, with how many people asked and when. Off by
+default; an owner turns it on in **Limits**, or with the application's settings:
+
+```yaml
+applications:
+  - slug: bookshop
+    unanswered_questions: true
+```
+
+A question is collected from then on, never from conversations that are already over, for one of four reasons:
+
+| Reason | When |
+| --- | --- |
+| `no_match` | Every search of the turn found nothing. |
+| `weak_match` | Passages were found and the answer cites none of them. |
+| `unsupported` | The [check above](#is-the-answer-supported-by-its-sources) found a sentence no source supports. It needs `source_check`. |
+| `thumbs_down` | The person gave the answer a thumbs down. Taking it back removes the reason. |
+
+Greetings, thanks and one-word messages are left out. So are evals, the console assistant, conversations kept in external
+storage, and server runs without a conversation.
+
+### What is kept
+
+The question (its first 500 characters) and what the agent searched for, with **known identifiers masked for good**, whatever `pii.history`
+says; when the data protection could not check the text, nothing is kept. The console never shows who asked: it links the
+conversation, which opens on its own page, with that page's rules. A question goes with its conversation, with the
+person's data when they are erased, and after `conversation_ttl_days`; it is part of the person's export.
+
+### How they are grouped
+
+With the embedding model of the application's knowledge bases, when the [data protection](data-protection.md) allows it;
+the masked question is what is sent. Without one, by the words the questions share. Neither is exact: two subjects can end
+up together, or one in two groups. The latest 2,000 questions are compared.
+
+### What to do with one
+
+In **Conversations > Unanswered** (`/v1/admin/questions`), a viewer reads; an operator can:
+
+- mark a subject **solved**: a new question on it opens it again and says so;
+- **ignore** it: new questions are counted, and it stays ignored;
+- make a **[test case](evals.md)** of one of its agents, with what the right answer must contain;
+- write a **document**: a draft is kept with the subject and no agent reads it; publishing uploads it to a knowledge base
+  and marks the subject solved;
+- delete it; the conversations stay.
+
+Every change is audited, without the texts.

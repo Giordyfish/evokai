@@ -15,6 +15,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   `monitor` records it for the console, `show` also marks the sentences in the chat, and says so when an answer could not be
   checked. The answer is never changed or delayed. Off by default (`source_check`). The evals have it too (`sources`). See
   [Quality of the answers](docs/quality.md).
+- **Unanswered questions.** The questions the knowledge bases could not answer, grouped by subject: nothing found, found but
+  not used, a sentence no source supports, a thumbs down. The console shows how many people asked and when, and lets you mark
+  a subject solved or ignored, open the conversations, make a test case, or write the missing document. Personal data is
+  masked before anything is kept. Off by default (`unanswered_questions`). See
+  [Unanswered questions](docs/quality.md#unanswered-questions).
+- The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
 
 ## [0.23.0] - 2026-12-30
 

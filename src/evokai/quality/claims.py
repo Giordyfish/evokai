@@ -110,6 +110,15 @@ _NOT_FOUND = re.compile(
 )
 
 
+def is_greeting(text: str) -> bool:
+    """Whether a text is only a greeting, thanks or an assent.
+
+    Returns:
+        True when it is.
+    """
+    return _GREETING.match(text) is not None
+
+
 def claims_nothing(plain: str) -> bool:
     """Whether a sentence surely states nothing the sources could support.
 
@@ -122,7 +131,7 @@ def claims_nothing(plain: str) -> bool:
         return True
     if any(c.isdigit() for c in plain):
         return False
-    if plain.endswith(":") or _GREETING.match(plain):
+    if plain.endswith(":") or is_greeting(plain):
         return True
     return len(plain.split()) <= 30 and bool(_OFFER.search(plain) or _NOT_FOUND.search(plain))
 

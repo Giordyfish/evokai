@@ -1169,6 +1169,7 @@ async def export(svc: Svc, a: Admin) -> dict[str, str]:
         ("stt_filter", d.get("stt_filter")),
         ("speech_redaction", d.get("speech_redaction")),
         ("eval_on_save", d.get("eval_on_save")),
+        ("unanswered_questions", d.get("unanswered_questions")),
         ("max_output_tokens", d.get("max_output_tokens")),
         ("wait_phrases", d.get("wait_phrases") or None),
     )

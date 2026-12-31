@@ -40,6 +40,7 @@ from evokai.llm.catalog import bare
 from evokai.llm.policy import agent_settings, enforce_settings, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
 from evokai.observability.logging import error_class
+from evokai.quality import questions
 from evokai.quality.judge import Evidence, Report, check
 from evokai.sessions.limits import cap_state
 
@@ -97,6 +98,7 @@ class Job:
     kept: bool = False
     """The conversation is stored by Evokai: so may be its unsupported sentences."""
     searches: list[Search] = field(default_factory=list)
+    question: str = ""
     messages: Any = None
     """Reads the conversation's latest messages (its tool results are sources too)."""
     read: list[str] = field(default_factory=list)
@@ -189,6 +191,7 @@ class SourceChecks:
                 message_id=last[1] if last else None,
                 kept=run.storage == "evokai",
                 searches=run.searches,
+                question=inp.text or "",
                 messages=run.threads,
                 read=read,
                 background=[run.guard.instructions or ""],
@@ -401,6 +404,18 @@ class SourceChecks:
             model=bare(model) if model else "",
             latency_ms=ms,
         )
+        if report.unsupported and job.kept and job.session_id and questions.enabled(job.app):
+            e.questions.note(
+                "unsupported",
+                app=job.app,
+                agent=job.agent,
+                who=job.who,
+                guard=job.guard,
+                turn_id=job.turn_id,
+                session_id=job.session_id,
+                question=job.question,
+                searches=job.searches,
+            )
         if job.show:
             text = json.dumps(shown, ensure_ascii=False)
             await e.shared.set(self._key(job.turn_id), e.keyring.encrypt(text), RESULT_TTL)

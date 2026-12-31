@@ -3,21 +3,35 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
+from sqlalchemy.orm import defer
 
-from evokai.core.util import utcnow
+from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
+from evokai.inheritance import column_of
 
 if TYPE_CHECKING:
     from evokai.db.repositories import Who
 
 
+@dataclass(frozen=True)
+class AskedTurn:
+    """A turn of a stored conversation, with what the person asked."""
+
+    turn_id: str
+    session_id: str
+    agent: str
+    version: str
+    text: str
+
+
 class QualityRepository:
-    """The outcomes of the source checks."""
+    """The outcomes of the source checks and the unanswered questions."""
 
     def __init__(self, db: Database) -> None:
         """Bind to a database."""
@@ -81,7 +95,7 @@ class QualityRepository:
             return {r.id: r for r in (await s.execute(q)).scalars()}
 
     async def check_totals(
-        self, application_id: str, agent: str, since: datetime
+        self, application_id: str, agent: str, start: datetime, end: datetime
     ) -> dict[str, dict[str, int]]:
         """How the answers of each version of an agent went.
 
@@ -100,10 +114,263 @@ class QualityRepository:
                 sa.func.sum(c.unsupported),
                 sa.func.sum(sa.case((c.unsupported > 0, 1), else_=0)),
             )
-            .where(c.application_id == application_id, c.agent_name == agent, c.created_at >= since)
+            .where(
+                c.application_id == application_id,
+                c.agent_name == agent,
+                c.created_at >= start,
+                c.created_at < end,
+            )
             .group_by(c.agent_version)
         )
         names = ("answers", "notChecked", "claims", "supported", "unsupported", "withUnsupported")
         async with self.db.read() as s:
             rows = (await s.execute(q)).all()
         return {r[0]: dict(zip(names, (int(x or 0) for x in r[1:]), strict=True)) for r in rows}
+
+    # Unanswered questions
+
+    async def known(
+        self, application_id: str, limit: int
+    ) -> list[tuple[str, str, bytes | None, str | None]]:
+        """The latest questions of an application, for grouping a new one.
+
+        Returns:
+            (group, text, vector, its model), newest first.
+        """
+        q_ = m.UnansweredQuestion
+        async with self.db.read() as s:
+            rows = await s.execute(
+                sa
+                .select(q_.group_id, q_.subject_text, q_.vector, q_.vector_model)
+                .where(q_.application_id == application_id)
+                .order_by(q_.created_at.desc())
+                .limit(limit)
+            )
+            return [(r[0], r[1], r[2], r[3]) for r in rows.all()]
+
+    async def add_signal(self, application_id: str, turn_id: str, signal: str) -> str | None:
+        """Add a reason to a question already kept.
+
+        Returns:
+            Its group, or None when the turn has no question here.
+        """
+        async with self.db.session() as s:
+            row = await s.get(m.UnansweredQuestion, turn_id)
+            if row is None or row.application_id != application_id:
+                return None
+            if signal not in (row.signals or []):
+                row.signals = [*(row.signals or []), signal]
+            return row.group_id
+
+    async def drop_signal(self, application_id: str, turn_id: str, signal: str) -> None:
+        """Take a reason away; a question left without one goes, and its group with the last."""
+        async with self.db.session() as s:
+            row = await s.get(m.UnansweredQuestion, turn_id)
+            if row is None or row.application_id != application_id:
+                return
+            left = [x for x in row.signals or [] if x != signal]
+            if left:
+                row.signals = left
+                return
+            await s.delete(row)
+            await s.flush()
+            await _drop_empty_groups(s, application_id)
+
+    async def add_question(self, who: Who, group_id: str | None, **fields: Any) -> str | None:
+        """Keep a question in a group, or in a new one (``group_id`` None).
+
+        A group that was marked solved opens again. A conversation deleted meanwhile keeps
+        nothing.
+
+        Returns:
+            The group.
+        """
+        now = utcnow()
+        async with self.db.session() as s:
+            alive = sa.select(m.Session.id).where(
+                m.Session.id == fields["session_id"],
+                m.Session.application_id == who.application_id,
+                m.Session.subject == who.subject,
+            )
+            if (await s.execute(alive)).scalar_one_or_none() is None:
+                return None
+            group = await s.get(m.QuestionGroup, group_id) if group_id else None
+            if group is None:
+                group = m.QuestionGroup(
+                    id=new_id(), application_id=who.application_id, status="open", created_at=now
+                )
+                s.add(group)
+            elif group.status == "solved":
+                group.status = "open"
+            s.add(
+                m.UnansweredQuestion(
+                    application_id=who.application_id,
+                    subject=who.subject,
+                    group_id=group.id,
+                    created_at=now,
+                    **fields,
+                )
+            )
+            return group.id
+
+    async def question_of(self, who: Who, message_id: str) -> AskedTurn | None:
+        """The question an answer of a person was given to.
+
+        Returns:
+            The turn, or None (not their message, or no question in its turn).
+        """
+        async with self.db.read() as s:
+            mine = (m.Message.application_id == who.application_id) & (
+                m.Message.subject == who.subject
+            )
+            answer = (
+                await s.execute(
+                    sa.select(m.Message).where(
+                        m.Message.id == message_id, mine, m.Message.role == "assistant"
+                    )
+                )
+            ).scalar_one_or_none()
+            if answer is None or not answer.turn_id:
+                return None
+            rows = await s.execute(
+                sa
+                .select(m.Message.text)
+                .where(
+                    mine,
+                    m.Message.session_id == answer.session_id,
+                    m.Message.turn_id == answer.turn_id,
+                    m.Message.role == "user",
+                )
+                .order_by(m.Message.position)
+            )
+            text = next((t for t in rows.scalars() if t and t.strip()), None)
+            session = await s.get(m.Session, answer.session_id)
+            if text is None or session is None:
+                return None
+            trace = await s.get(m.Trace, answer.turn_id)
+            return AskedTurn(
+                answer.turn_id,
+                answer.session_id,
+                trace.agent_name if trace is not None else session.agent_name,
+                trace.agent_version if trace is not None else session.agent_version,
+                text,
+            )
+
+    async def question_groups(
+        self, application_id: str, status: str | None = None
+    ) -> list[tuple[m.QuestionGroup, list[m.UnansweredQuestion]]]:
+        """The groups with their questions, the most asked first.
+
+        Returns:
+            (group, questions newest first).
+        """
+        g, q_ = m.QuestionGroup, m.UnansweredQuestion
+        async with self.db.read() as s:
+            q = sa.select(g).where(g.application_id == application_id)
+            if status is not None:
+                q = q.where(g.status == status)
+            groups = {x.id: x for x in (await s.execute(q)).scalars()}
+            rows = await s.execute(
+                sa
+                .select(q_)
+                .options(defer(q_.vector))
+                .where(q_.application_id == application_id)
+                .order_by(q_.created_at.desc())
+            )
+            by: dict[str, list[m.UnansweredQuestion]] = {}
+            for r in rows.scalars():
+                if r.group_id in groups:
+                    by.setdefault(r.group_id, []).append(r)
+        # A group without questions left is there for the draft somebody is writing.
+        out = [(g_, by.get(k, [])) for k, g_ in groups.items() if k in by or g_.draft]
+        out.sort(
+            key=lambda x: (
+                len({r.subject for r in x[1]}),
+                x[1][0].created_at if x[1] else x[0].created_at,
+            ),
+            reverse=True,
+        )
+        return out
+
+    async def set_group_status(
+        self, application_id: str, group_id: str, status: str, by: str
+    ) -> str | None:
+        """Mark a group solved or ignored, or open it again.
+
+        Returns:
+            The status it had, or None when there is no such group.
+        """
+        async with self.db.session() as s:
+            group = await s.get(m.QuestionGroup, group_id)
+            if group is None or group.application_id != application_id:
+                return None
+            before, group.status = group.status, status
+            group.decided_at = None if status == "open" else utcnow()
+            group.decided_by = "" if status == "open" else by[:200]
+            return before
+
+    async def set_draft(
+        self, application_id: str, group_id: str, draft: dict[str, Any] | None
+    ) -> bool:
+        """Keep the document somebody is writing for a group, or drop it (None).
+
+        Returns:
+            Whether there is such a group.
+        """
+        async with self.db.session() as s:
+            group = await s.get(m.QuestionGroup, group_id)
+            if group is None or group.application_id != application_id:
+                return False
+            group.draft = draft
+            await s.flush()
+            if draft is None:
+                await _drop_empty_groups(s, application_id)
+            return True
+
+    async def delete_group(self, application_id: str, group_id: str) -> int | None:
+        """Delete a group with its questions.
+
+        Returns:
+            How many questions it had, or None when there is no such group.
+        """
+        async with self.db.session() as s:
+            group = await s.get(m.QuestionGroup, group_id)
+            if group is None or group.application_id != application_id:
+                return None
+            r = await s.execute(
+                sa.delete(m.UnansweredQuestion).where(m.UnansweredQuestion.group_id == group_id)
+            )
+            await s.delete(group)
+            return int(getattr(r, "rowcount", 0) or 0)
+
+    async def purge(self, now: datetime | None = None) -> int:
+        """Delete checks and questions older than their application's ``conversation_ttl_days``.
+
+        Groups no question is left in go too.
+
+        Returns:
+            How many checks and questions were deleted.
+        """
+        now, deleted = now or utcnow(), 0
+        async with self.db.session() as s:
+            apps = await s.execute(sa.select(m.Application.id, m.Application.conversation_ttl_days))
+            for app_id, own in apps.all():
+                ttl = column_of("conversation_ttl_days", own)
+                for table in (m.AnswerCheck, m.UnansweredQuestion) if ttl else ():
+                    r = await s.execute(
+                        sa.delete(table).where(
+                            table.application_id == app_id,
+                            table.created_at <= now - timedelta(days=int(ttl)),
+                        )
+                    )
+                    deleted += int(getattr(r, "rowcount", 0) or 0)
+            await _drop_empty_groups(s)
+        return deleted
+
+
+async def _drop_empty_groups(s: Any, application_id: str | None = None) -> None:
+    g, q_ = m.QuestionGroup, m.UnansweredQuestion
+    q = sa.delete(g).where(~sa.exists().where(q_.group_id == g.id), g.draft.is_(None))
+    if application_id is not None:
+        q = q.where(g.application_id == application_id)
+    await s.execute(q.execution_options(synchronize_session=False))

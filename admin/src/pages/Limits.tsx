@@ -58,7 +58,7 @@ export function Limits({ app }: { app: ConsoleApplication }) {
                   onView={inherits.set}
                   up={up}
                   readOnly={app.role !== 'owner'}
-                  ids={['conversation_ttl_days', 'cost_alert_thresholds', 'eval_on_save']}
+                  ids={['conversation_ttl_days', 'cost_alert_thresholds', 'eval_on_save', 'unanswered_questions']}
                   title={t('limits.inherits')}
                   label={t('limits.inherits')}
                   onSaved={() => void c.reloadApps()}

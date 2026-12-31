@@ -253,8 +253,9 @@ async def version_stats(
     Returns:
         items per version (newest first): version, active, createdAt, turns, medianMs, p95Ms,
         medianFirstTokenMs, errorRate, toolCalls, toolErrorRate, guardTurns, guardRate,
-        thumbsUp, thumbsDown, feedbackRatio, usageShare, avgInputTokens, avgOutputTokens,
-        outcomes; and from, to.
+        thumbsUp, thumbsDown, feedbackRatio, sourceChecks (answers whose sources were checked),
+        unsupportedRate (sentences no source supports, in percent), usageShare, avgInputTokens,
+        avgOutputTokens, outcomes; and from, to.
 
     Raises:
         NotFound: No such agent.
@@ -266,6 +267,7 @@ async def version_stats(
     end = end or utcnow() + timedelta(seconds=1)
     start = start or end - timedelta(days=30)
     rows = await svc.store.traces.for_versions(app.id, name, start, end)
+    checks = await svc.store.quality.check_totals(app.id, name, start, end)
     total_cost = sum(r.cost_micro_usd for r in rows) or 0
     by: dict[str, list[Any]] = {}
     for r in rows:
@@ -284,6 +286,8 @@ async def version_stats(
             key = r.reason or r.status
             outcomes[key] = outcomes.get(key, 0) + 1
         rec = known.get(version)
+        checked = checks.get(version, {})
+        unsupported = checked.get("unsupported", 0)
         items.append({
             "version": version,
             "active": bool(rec and rec.active),
@@ -302,6 +306,8 @@ async def version_stats(
             "thumbsUp": up,
             "thumbsDown": down,
             "feedbackRatio": _rate(up, up + down),
+            "sourceChecks": checked.get("answers", 0) - checked.get("notChecked", 0),
+            "unsupportedRate": _rate(unsupported, unsupported + checked.get("supported", 0)),
             "usageShare": _rate(sum(r.cost_micro_usd for r in rs), total_cost),
             "avgInputTokens": round(sum(r.input_tokens for r in rs) / n) if n else None,
             "avgOutputTokens": round(sum(r.output_tokens for r in rs) / n) if n else None,

@@ -148,6 +148,9 @@ class AppPatch(BaseModel):
     """The least security score a version needs (80 by default)."""
     redteam_on_save: bool | None = None
     """Run the red team suite when a new version is saved (default true)."""
+    unanswered_questions: bool | None = None
+    """Collect the questions the knowledge bases could not answer (default false;
+    ``evokai.quality.questions``)."""
     cost_alert_thresholds: list[Annotated[int, Field(ge=1, le=200)]] | None = Field(
         default=None, max_length=6
     )
@@ -190,11 +193,13 @@ QUALITY_KEYS = (
     "redteam_gate",
     "redteam_min_score",
     "redteam_on_save",
+    "unanswered_questions",
     "cost_alert_thresholds",
     "cost_alert_webhook",
     "cost_alert_secret",
 )
-"""Memory, red team and cost alert settings, kept in the application's defaults."""
+"""Memory, red team, unanswered questions and cost alert settings, kept in the application's
+defaults."""
 
 DEFAULT_KEYS = frozenset({
     *EVAL_KEYS,
@@ -307,6 +312,7 @@ async def get_application(svc: Svc, a: Admin) -> dict[str, Any]:
         "waitPhrasesDefault": _wait_phrases_default(svc.settings),
         "memory_mode": (app.defaults or {}).get("memory_mode", "on"),
         "memory_ttl_days": (app.defaults or {}).get("memory_ttl_days"),
+        "unanswered_questions": (app.defaults or {}).get("unanswered_questions", False),
         "redteam_gate": (app.defaults or {}).get("redteam_gate", "off"),
         "redteam_min_score": (app.defaults or {}).get("redteam_min_score", 80),
         "redteam_on_save": (app.defaults or {}).get("redteam_on_save", True),
