@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from evokai.desktop import elsewhere, more_tools, system, tools
+from evokai.desktop import managed as company
 from evokai.desktop.tools import ToolError, dump_like, read_json, read_text, write_text
 
 FOLDER = "old-settings"
@@ -81,7 +82,8 @@ class Wrong:
     key: str
     """The settings taken out."""
     proxy: str
-    """The host they name (an address may hold a password), or the provider's name."""
+    """The host they name (an address may hold a password), or the provider's name; empty when the
+    app goes straight to its provider."""
     before: str
     after: str
     admin: bool = False
@@ -131,7 +133,19 @@ def managed() -> bool:
     Returns:
         True when it does, and where that is not known.
     """
-    return not sys.platform.startswith("linux") or any(Path(p).exists() for p in MANAGED)
+    return not sys.platform.startswith("linux") or any(
+        _there(Path(p)) for p in (*MANAGED, company.LINUX)
+    )
+
+
+def _there(path: Path) -> bool:
+    try:
+        path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True  # in a folder this person may not open
+    return True
 
 
 def apply(wrong: Wrong, home: Path, tool: str) -> Path:
@@ -277,13 +291,14 @@ def _gemini(tool: Any) -> Wrong | None:
     before = read_text(tool.path)
     names = sorted(tool._names(more_tools._without_block(before)))
     line = re.compile(rf"^[ \t]*(?:export[ \t]+)?({'|'.join(names)})[ \t]*=(.*)\n?", re.M)
-    url = next((m[2].strip().strip("\"'") for m in line.finditer(before) if m[1] == tool.URL), "")
-    if '"' in url or "'" in url:
-        return None  # a value on several lines
+    said = {m[1]: m[2].strip() for m in line.finditer(before)}
+    url = said.get(tool.URL, "").strip("\"'")
+    if not url or any(v.count(q) % 2 for v in said.values() for q in "\"'"):
+        return None  # headers alone go nowhere else; a value on several lines
     return Wrong(
         tool.path,
         ", ".join(names),
-        elsewhere.host_of(url) or names[0],
+        elsewhere.host_of(url) or url[:80],
         before,
         line.sub("", before),
     )
@@ -298,12 +313,25 @@ def _vibe(tool: Any) -> Wrong | None:
     if not want["providers"]:
         del want["providers"]
     name = re.compile(r"(?m)^[ \t]*name[ \t]*=[ \t]*[\"']mistral[\"']")
-    kept = [b for b in blocks if not (b.lstrip().startswith("[[providers]]") and name.search(b))]
-    after = "".join(kept)
+    after = "".join(
+        _remarks(b) if b.lstrip().startswith("[[providers]]") and name.search(b) else b
+        for b in blocks
+    )
     if tool._parse(after, tool.path) != want:
         return None
     host = elsewhere.host_of(str(mine.get("api_base") or "")) or "mistral"
     return Wrong(tool.path, "providers.mistral", host, before, after)
+
+
+def _remarks(block: str) -> str:
+    """The empty lines and the comments at the end of a table: they are about the next one.
+
+    Returns:
+        Them.
+    """
+    lines = block.splitlines(keepends=True)
+    last = max(i for i, x in enumerate(lines) if x.strip() and not x.lstrip().startswith("#"))
+    return "".join(lines[last + 1 :])
 
 
 _TOOLS: Mapping[str, Callable[[Any], Wrong | None]] = {
@@ -344,7 +372,8 @@ def _editor(tool: str, port: int) -> Wrong | None:
         found = [m for m in (_PROXY.search(before), _SUPPORT.search(before)) if m]
         if found and not (found[0][1] == "http.proxy" and elsewhere.here(found[0][2], port)):
             after = _SUPPORT.sub("", _PROXY.sub("", before))
-            host = elsewhere.host_of(found[0][2]) or found[0][2][:80]
+            there = found[0][2] if found[0][1] == "http.proxy" else ""  # else straight online
+            host = elsewhere.host_of(there) or there[:80]
             return Wrong(path, ", ".join(m[1] for m in found), host, before, after)
     return None
 
@@ -385,8 +414,10 @@ def _main() -> list[int]:
             with contextlib.suppress(OSError, ValueError, IndexError):
                 head, _, rest = (entry / "stat").read_text().rpartition(")")
                 mine = entry.stat().st_uid == os.getuid()
-                if mine and head.partition("(")[2] == elsewhere.PROCESS[:15]:
-                    parents[int(entry.name)] = int(rest.split()[1])
+                state, parent = rest.split()[:2]
+                # One that has ended, and that nobody asked about, is not open.
+                if mine and state != "Z" and head.partition("(")[2] == elsewhere.PROCESS[:15]:
+                    parents[int(entry.name)] = int(parent)
     return [pid for pid, parent in parents.items() if parent not in parents]
 
 

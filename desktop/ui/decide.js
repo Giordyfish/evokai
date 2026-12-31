@@ -70,18 +70,23 @@ at('lasting').hidden = !q.lasting
 at('hide').hidden = !q.canHide
 at('left').style.setProperty('--for', `${q.seconds}s`)
 // What the person wrote, and what stands in its place: the number after the kind is the message's own.
-const row = (text, reads) => {
+// Where nothing can be hidden, only what was written.
+const row = (text, reads, more) => {
   const li = document.createElement('li')
   const part = (tag, textContent) => li.append(Object.assign(document.createElement(tag), { textContent }))
   if (reads) for (const [tag, said] of [['span', text], ['i', '→'], ['span', reads]]) part(tag, said)
-  else Object.assign(li, { textContent: text, className: 'more' })
+  else if (more) Object.assign(li, { textContent: text, className: 'more' })
+  else {
+    part('span', text)
+    li.className = 'only'
+  }
   at('items').append(li)
 }
-for (const it of q.items) row(it.text, `[${it.type.toUpperCase()}_····]`)
-if (q.more) row(fill(say.more, { n: q.more }))
+for (const it of q.items) row(it.text, q.canHide && `[${it.type.toUpperCase()}_····]`)
+if (q.more) row(fill(say.more, { n: q.more }), '', true)
 at('swap').hidden = !q.items.length
 at('wrote').textContent = say.wrote
-at('reads').textContent = say.reads
+at('reads').textContent = q.canHide ? say.reads : ''
 document.documentElement.className = window.SOLID ? 'solid' : ''
 at('wizard').addEventListener('mousedown', () => {
   location.href = 'evokai-do:drag'

@@ -42,6 +42,7 @@ describe('one row for each AI', () => {
     expect(at([tool('claude_code')], [chat('claude', { bypass: { why: 'company', key: '', where: '', proxy: '' } })])).toBe('protect')
     expect(at([tool('gemini_cli', { state: 'login' })])).toBe('pass')
     expect(at([tool('codex', { choice: 'block' })])).toBe('block')
+    expect(at([tool('opencode', { state: 'nokey', choice: 'pass' })])).toBe('pass')
     expect(goesPast(families(view([tool('codex', { state: 'other', choice: 'pass' })], []))[0]!.places[0]!)).toBe(false)
   })
 })

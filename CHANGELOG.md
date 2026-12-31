@@ -24,7 +24,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **Evokai asks again at every message.** Without *Remember the choice for this data*, a choice made in the window is
   about that message: until now it held for ten minutes, also for the next messages with the same value.
 - **The values put back in an answer have a lock**, in Claude Code, in Codex and in the chats, so that they do not look like
-  the AI's own words. Never in code; a switch turns it off (`gateway.locks`).
+  the AI's own words. Never in code blocks; a switch turns it off (`gateway.locks`).
 - **The mark says where the data was** when you did not write it: in the tool's notes, in a file, in a command's output.
 
 ### Fixed

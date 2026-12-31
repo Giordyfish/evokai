@@ -44,6 +44,14 @@ def _restore() -> masking.Restore:
         (f"<a title='x {TOKEN}'>", False),
         (json.dumps({"to": f"for {TOKEN}"}), False),
         (json.dumps([f"for {TOKEN}"]), False),
+        (f'Send this:\n{{ "a": 1, "to": "{TOKEN}" }}', False),
+        (f'Send this:\n{{\n  "id": {TOKEN}\n}}', False),
+        (f"export A='{TOKEN}'", False),
+        (f'<a\nhref="{TOKEN}">', False),
+        (f"Run `mail -s x\n  {TOKEN}` now", False),
+        (f"Run `mail -s x\n  y` now, {TOKEN}", True),
+        (f"A lone ` here.\n\nThen {TOKEN}", True),
+        (f"mailto:bob@example.org,{TOKEN}", False),
     ],
 )
 def test_a_lock_goes_where_a_person_reads(said: str, *, locked: bool) -> None:

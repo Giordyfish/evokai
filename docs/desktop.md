@@ -308,7 +308,7 @@ is set up. *Protection* then says so on that AI's row, does not count it as prot
 
 1. it shows the file, the setting and the address the app goes to, and does nothing until you agree;
 2. it keeps a copy of the file in `old-settings`, in Evokai's folder, and takes out that setting alone;
-3. it connects the app again and looks whether it now goes through Evokai. If the file would end up saying anything else, or
+3. it connects the app again and looks whether it now goes through Evokai: another file that sends it elsewhere is shown next. If the file would end up saying anything else, or
    somebody changed it meanwhile, it is left as it was.
 
 A file of the administrator's needs the computer's password, asked by the system's own window (`pkexec`, Linux only: on

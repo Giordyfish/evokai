@@ -66,6 +66,7 @@ export type Standing = 'fix' | 'protect' | 'pass' | 'block'
 /** What the head of the list counts an AI as: one with a place that is open is open. */
 export function standing(f: Family): Standing {
   const mine = f.places.filter((p) => chooses(p) || goesPast(p))
+  if (!mine.length) return f.places.every((p) => p.tool.choice === 'block') ? 'block' : 'pass'
   if (mine.some((p) => goesPast(p) && (p.chat || !['login', 'nokey'].includes(p.tool.state)))) return 'fix'
   if (mine.some((p) => p.tool.choice === 'pass' || goesPast(p))) return 'pass'
   return mine.every((p) => p.tool.choice === 'block') ? 'block' : 'protect'

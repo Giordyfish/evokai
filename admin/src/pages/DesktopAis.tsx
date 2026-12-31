@@ -44,7 +44,7 @@ export function YourAis({ v, hiding, mayPause, busy, put, set }: Props) {
   const count = { protect: 0, pass: 0, block: 0, fix: 0 }
   for (const f of all) count[standing(f)] += 1
   const said = (['protect', 'pass', 'block', 'fix'] as const).filter((k) => count[k]).map((k) => tn(`dk.sum.${k}`, count[k]))
-  const open = all.flatMap((f) => f.places).filter((p) => chooses(p) && p.tool.choice !== 'protect')
+  const open = all.flatMap((f) => f.places).filter((p) => chooses(p) && p.tool.choice === 'pass')
   const choose = (places: Place[], choice: DesktopChoice, what: string) => {
     const tools = Object.fromEntries(places.filter(chooses).map((p) => [p.id, choice]))
     if (Object.keys(tools).length) void put('/tools', { tools }, what)
@@ -95,7 +95,7 @@ export function YourAis({ v, hiding, mayPause, busy, put, set }: Props) {
           {...wrong}
           onClose={() => setWrong(null)}
           onDone={(x) => {
-            setFixed({ ...fixed, [wrong.place.id]: x.copy })
+            setFixed({ ...fixed, [wrong.place.id]: [fixed[wrong.place.id], x.copy].filter(Boolean).join(', ') })
             setWrong(null)
             set(x.protection)
           }}
@@ -135,6 +135,7 @@ function says(p: Place, { v, company, hiding }: Pick<RowProps, 'v' | 'company' |
   if (company && refused) return { tone: 'warn', past: false, text: t(`dk.co.no.${refused}`, { company: company.name }) }
   if (p.chat) {
     const b = p.tool.bypass
+    if (b && b.why === 'setting' && !b.proxy && p.tool.choice !== 'pass' && !v.paused) return { tone: 'warn', past, text: t('dk.fix.straight', { name }) }
     if (b && p.tool.choice !== 'pass' && !v.paused) return { tone: b.why === 'company' ? '' : 'warn', past, text: t(`dk.chats.by.${b.why}`, { ...b, name }) }
     if (v.paused) return { tone: '', past: false, text: t('dk.st.paused') }
     return { tone: p.tool.choice === 'protect' ? 'ok' : '', past: false, text: t(`dk.chats.st.${p.tool.choice}`) }
@@ -200,14 +201,14 @@ function Row(p: RowProps) {
         const chat = x.chat && x.tool.choice === 'protect' && !v.paused ? x.tool : null
         return (
           <>
-            {fixed[x.id] && !fix ? (
+            {fixed[x.id] ? (
               <p key={`${x.id}:done`} class="dkfix done" role="status">
-                <span>{t('dk.fix.done', { copy: fixed[x.id]! })}</span>
+                <span>{t(fix ? 'dk.fix.more' : 'dk.fix.done', { copy: fixed[x.id]! })}</span>
               </p>
             ) : null}
             {fix ? (
               <div key={`${x.id}:fix`} class="dkfix">
-                <span>{t('dk.fix.line', { name: placeName(x), proxy: fix.proxy })}</span>
+                <span>{fix.proxy ? t('dk.fix.line', { name: placeName(x), proxy: fix.proxy }) : t('dk.fix.straight', { name: placeName(x) })}</span>
                 <Btn sm label={t('dk.fix.of', { name: x.tool.name })} onClick={() => p.onFix(x, fix)}>
                   {t('dk.fix')}
                 </Btn>
@@ -285,7 +286,7 @@ function Fixing({ place, fix, onClose, onDone }: { place: Place; fix: DesktopFix
         </dd>
         <dt>{t('dk.fix.to')}</dt>
         <dd>
-          <code>{fix.proxy}</code>
+          {fix.proxy ? <code>{fix.proxy}</code> : t('dk.fix.provider')}
         </dd>
       </dl>
       <p>{t('dk.fix.how')}</p>

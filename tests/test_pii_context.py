@@ -283,6 +283,8 @@ def test_the_time_of_a_programs_log_is_not_a_phone() -> None:
         ("la password è girasole", "girasole"),
         ("the passcode is Wrong-77-door", "Wrong-77-door"),
         ("password: tramonto88", "tramonto88"),
+        ("the password is " + "always" + "!2024x", "always" + "!2024x"),
+        ("la password è " + "sempre" + ".Forza9", "sempre" + ".Forza9"),
     ],
 )
 def test_what_is_said_of_a_password_is_not_one(text: str, hidden: str | None) -> None:

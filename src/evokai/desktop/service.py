@@ -476,8 +476,10 @@ class Desktop:
         log.info("desktop_setting_removed", extra={"tool": tool, "keys": wrong.key})
         self.problems.pop(tool, None)
         await self.apply()
-        if await self._wrong(tool) is not None:
-            raise Conflict("The setting is still there.", code="not_changed")
+        # Another file may send it elsewhere too: the page shows that one next, as it did this one.
+        again = await self._wrong(tool)
+        if again is not None and (again.path, again.key) == (wrong.path, wrong.key):
+            raise Conflict(f"Another program wrote it again. A copy is in {copy}", code="came_back")
         return str(copy)
 
     async def reopen(self) -> None:

@@ -41,6 +41,10 @@ describe('the window that asks', () => {
     expect(rows).toEqual([['a', '→', '[EMAIL_····]'], ['b', '→', '[SECRET_····]'], ['and 2 more']])
   })
 
+  it('promises nothing where nothing can be hidden', () => {
+    expect(open({ ...hiding, canHide: false, more: 0 }).rows).toEqual([['a'], ['b']])
+  })
+
   it('offers a blocked tool back', () => {
     const asked = { control: 'gateway.tool', language: 'it' }
     expect(open(asked)).toMatchObject({ title: 'Hai bloccato Claude Code. Lo riattivo?', send: 'Riattiva e invia', stop: 'Lascia bloccato', hide: null })

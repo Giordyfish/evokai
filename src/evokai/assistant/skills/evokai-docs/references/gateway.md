@@ -301,7 +301,7 @@ gets the real value. The provider never sees it.
   the console (action `tokenized`, mode `enforce`, the kinds and counts, no values). `gateway.notice` in the policy is
   `on` (the default) or `off`; `full` and `mark`, the levels before 0.23, are read as `on`.
 - **A value put back has a lock.** While the line is on, in the chats and in Codex a value Evokai put back in the text of an
-  answer has 🔒 before it, so that it does not look like the AI's own word. Never in code, commands or links, and the lock is
+  answer has 🔒 before it, so that it does not look like the AI's own word. Never in code blocks, tool calls, links or data (a command written in plain prose may get one), and the lock is
   taken out of the history like the line. `gateway.locks` is `on` (the default) or `off`. Claude Code draws its own
   ([Evokai Desktop](desktop.md)).
 - **The model is told.** A request that holds placeholders carries a short instruction beside the tool's own: Evokai put them

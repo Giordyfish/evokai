@@ -89,7 +89,7 @@ _NOT_SAID_OF_IT = (
     r"|richiest[ao]|salvat[ao]|nascost[ao]|cambiat[ao]|quell[ao]|quest[ao]|troppo|sempre|nell[ao]"
     r"|been|being|required|needed|wrong|incorrect|expired|invalid|missing|stored|saved"
     r"|hidden|changed|still|also|only|that|this|used|never|always|asked|empty|optional)"
-    r"(?=[\s.,;:?!)]|\Z))"
+    r"(?=[.,;:?!)]*(?:\s|\Z)))"
 )
 """What a sentence says of a password («is wrong», «è scaduta») is not the password."""
 """A separator that must be written: without it «password dimenticata» would hide a word."""

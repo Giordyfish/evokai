@@ -218,3 +218,47 @@ def test_the_toml_is_still_the_persons(tmp_path: Path) -> None:
     del want["model_provider"]
     assert tomllib.loads(wrong.after) == want
     assert os.fspath(tool.path) == wrong.view()["where"]
+
+
+def test_what_is_left_alone(tmp_path: Path) -> None:
+    """Headers alone send nothing elsewhere, and a value on two lines would be cut in half."""
+    tool = _tool("gemini_cli", tmp_path)
+    tool.path.parent.mkdir(parents=True, exist_ok=True)
+    tool.path.write_text("GEMINI_CLI_CUSTOM_HEADERS=X-B: 2\n")
+    assert repair._gemini(tool) is None
+    two = f'GOOGLE_GEMINI_BASE_URL={OLD}\nGEMINI_CLI_CUSTOM_HEADERS="X-A: 1\nX-B: 2"\n'
+    tool.path.write_text(two)
+    assert repair._gemini(tool) is None
+
+
+def test_the_comments_of_the_next_table_stay(tmp_path: Path) -> None:
+    tool = _tool("vibe", tmp_path)
+    tool.path.parent.mkdir(parents=True, exist_ok=True)
+    tool.path.write_text(VIBE.replace("[ui]", "# how it looks\n[ui]"))
+    wrong = repair._vibe(tool)
+    assert wrong is not None and "\n# how it looks\n[ui]" in wrong.after
+
+
+def test_an_editor_that_skips_the_proxy(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(repair, "_config", lambda: tmp_path)
+    path = tmp_path / "Cursor" / "User" / "settings.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{\n  "a": 1,\n  "http.proxySupport": "off"\n}\n')
+    wrong = repair.find("cursor")
+    assert wrong is not None and (wrong.key, wrong.proxy) == ("http.proxySupport", "")
+
+
+def test_a_folder_nobody_may_open_counts_as_a_company(tmp_path: Path, monkeypatch: Any) -> None:
+    marker = tmp_path / "evokai.json"
+    monkeypatch.setattr(repair.sys, "platform", "linux")
+    monkeypatch.setattr(repair, "MANAGED", ())
+    monkeypatch.setattr(repair.company, "LINUX", marker)
+    assert not repair.managed()
+    marker.write_text("{}")
+    assert repair.managed()
+    marker.unlink()
+    shut = tmp_path / "shut"
+    shut.mkdir(mode=0)
+    monkeypatch.setattr(repair, "MANAGED", (str(shut / "sssd.conf"),))
+    assert repair.managed() or os.getuid() == 0
+    shut.chmod(0o700)

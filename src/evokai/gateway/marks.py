@@ -38,8 +38,8 @@ LOCK = f"{HIDDEN}{_JOIN} "
 _DATA = re.compile(r"[{<]|\[[\s\"\[{\d]")
 _FENCE = re.compile(r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})")
 _CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-_GLUED = re.compile(r"(?:[\w:/=@&?#%+.\\$-]|\]\([^)\s]*|<[^>]*|://\S*)$")
-"""An address, or a longer word: the value is a part of it."""
+_GLUED = re.compile(r"(?:[\w:/=@&?#%+.\\$\"'-]|\]\([^)\s]*|<[^>]*|(?:://|mailto:)\S*)$")
+"""An address, a text in quotes, a longer word: the value is a part of it."""
 _WITHIN = re.compile(rf"\n*{_UNDER}{_JOIN}(?:[^\n{_JOIN}]*{_JOIN})?")
 _BELOW = re.compile(rf"\n\n{_UNDER}(?:{HIDDEN} (?:[^\n]* → [A-Z][A-Z0-9_]*_[0-9a-f]+|\+\d+)\n?)+")
 """What 0.23 wrote at the end of a message."""
@@ -223,6 +223,7 @@ class Locks:
         self._first = ""
         self._line = ""
         self._fence = ""
+        self._open = ""
 
     def see(self, text: str) -> None:
         """Take the next piece of the text, as the model wrote it."""
@@ -246,7 +247,8 @@ class Locks:
             or self._fence
             or _FENCE.match(line)
             or line.startswith(("    ", "\t"))
-            or "`" in _CODE.sub("", line)
+            or line.lstrip().startswith(("{", '"', "<"))
+            or "`" in _CODE.sub("", self._open + line)
             or _GLUED.search(line)
         )
         return "" if inside else LOCK
@@ -255,6 +257,9 @@ class Locks:
         found = _FENCE.match(line)
         if not self._fence:
             self._fence = found[1] if found else ""
+            # Code between backticks may go on in the next line, not in the next paragraph.
+            rest = _CODE.sub("", self._open + line) if line.strip() and not found else ""
+            self._open = rest[at:] if (at := rest.find("`")) >= 0 else ""
         elif found and found[1].startswith(self._fence) and not line[found.end() :].strip():
             self._fence = ""
 
