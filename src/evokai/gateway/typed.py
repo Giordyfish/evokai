@@ -32,6 +32,7 @@ _TAG = re.compile(r"<([a-z]+(?:[-_][a-z]+)+)>")
 _ADDED = (
     "# AGENTS.md instructions",
     "[Request interrupted by user",
+    "<skill>",  # Codex: the skill a message names, after it
     # What is left of a long conversation: Claude Code's words, and Codex's.
     "This session is being continued from a previous conversation",
     "Another language model started to solve this problem",

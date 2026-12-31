@@ -382,6 +382,27 @@ async def test_what_came_before_a_cancelled_message_stays(how: str) -> None:
     assert left == [build, summary, more]
 
 
+async def test_a_message_that_names_a_skill_of_codex_goes() -> None:
+    def item(text: str) -> dict[str, Any]:
+        said = [{"type": "input_text", "text": text}]
+        return {"type": "message", "role": "user", "content": said}
+
+    no, yes, more = item("no $draw"), item("yes"), item("more")
+    skill = item("<skill>\n<name>draw</name>\nHow to draw\n</skill>")
+    first, second = ({"input": [no, skill]}, False), ({"input": [no, skill, yes]}, False)
+    assert await _after(second[0], first, how="responses") == [skill, yes]
+    left = await _after({"input": [no, skill, yes, more]}, first, second, how="responses")
+    assert left == [skill, more]
+    assert await _after(first[0], first, how="responses") == [no, skill]
+
+
+async def test_two_messages_that_waited_go_together() -> None:
+    first, second, more = _t("first"), _t("second"), _t("more")
+    cancelled = (_one(first, second), False)
+    left = await _after(_one(first, second, more), cancelled, heard=("first", "second"))
+    assert left == [_user(more)]
+
+
 async def test_the_summary_of_claude_code_stays() -> None:
     """It is in one message with what the person writes next."""
     summary = _t("This session is being continued from a previous conversation that ran out. S")

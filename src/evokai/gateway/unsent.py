@@ -164,9 +164,9 @@ def _start(last: list[Part], begins: Callable[[str], bool]) -> int:
         The index of its first part: its row's, or later in a row that holds several messages.
     """
     start = next(n for n, p in enumerate(last) if p.row == last[-1].row)
-    sure = [n for n, p in enumerate(last) if n > start and p.text and begins(p.text)]
+    sure = [n for n, p in enumerate(last) if n >= start and p.text and begins(p.text)]
     if sure:
-        start = sure[-1]
+        start = sure[0]
         while start and not last[start - 1].text and last[start - 1].row == last[start].row:
             start -= 1  # a picture before its words
     return start
