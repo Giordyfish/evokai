@@ -2486,6 +2486,26 @@ export interface ConsoleUser {
   createdAt: string
   lastLoginAt: string | null
 }
+/** The company's directory, as deployment owners see it (SCIM 2.0). */
+export interface DirectoryView {
+  /** The address the directory is given. */
+  url: string
+  /** Its tokens, never their secret; `endsAt` and `lastUsedAt` in epoch seconds. */
+  tokens: { id: string; prefix: string; groups: boolean; by: string; createdAt: string; endsAt: number | null; lastUsedAt: number | null }[]
+  /** Only people of the directory may sign in with single sign-on. */
+  only: boolean
+  people: number
+  inactive: number
+  groups: number
+  /** Deactivated, but the last way into the console: the console alone was left to them. */
+  kept: { id: string; name: string; userName: string }[]
+  /** Console users of single sign-on the directory does not know. */
+  unlinked: number
+}
+export interface DirectoryPeople {
+  items: { id: string; name: string; userName: string; email: string; active: boolean; kept: boolean; groups: string[]; console: boolean; gateways: number }[]
+  total: number
+}
 /** A change: who, when, what, the state before and after (secrets masked, subjects hashed). */
 export interface AuditEntry {
   id: string

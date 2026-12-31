@@ -616,6 +616,8 @@ def _vad_analyzer(rate: int, params: Any) -> Any:
     return SileroVADAnalyzer(sample_rate=rate, params=params)
 
 
+USER_CHECK_SECONDS = 5.0
+"""How often a stream opened from the console looks whether its person may still be there."""
 STOP_DRAIN_SECONDS = 5.0
 """After ``stop`` ends an open utterance on a realtime engine with commits, how long the socket
 waits for its ``final`` before it closes the engine."""
@@ -735,6 +737,8 @@ async def _stream(
     deadline = loop.time() + min(allowed, for_token)
     late = "expired" if for_token < allowed else "too_long"
     idle_at = loop.time() + st.transcribe_stream_idle_seconds
+    user = s.claims.console_user
+    check_at = loop.time() + USER_CHECK_SECONDS
     await ws.send_json({"type": "ready", "engine": engine})
     try:
         while True:
@@ -745,6 +749,11 @@ async def _stream(
             if now >= idle_at:
                 ended = "idle"
                 break
+            if user and now >= check_at:
+                check_at = now + USER_CHECK_SECONDS
+                if not await svc.auth.user_active(user):
+                    ended = "expired"
+                    break
             try:
                 msg = await asyncio.wait_for(ws.receive(), min(deadline, idle_at) - now)
             except TimeoutError:

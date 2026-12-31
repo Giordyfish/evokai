@@ -28,14 +28,14 @@ from evokai.core.util import utcnow
 from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import desktops, force, mcp_servers, profiles, rules
+from evokai.gateway import desktops, ending, force, mcp_servers, profiles, rules
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway import rules as rules_
 from evokai.gateway.checks import ProviderId, initial_policy
 from evokai.gateway.force import ControlId
 from evokai.gateway.tools import TOOLS, ToolId, tool_of
 from evokai.guard import SecurityPolicy
-from evokai.identity import console
+from evokai.identity import console, provisioning
 from evokai.identity.auth import bearer
 from evokai.identity.models import GatewayPerson
 from evokai.identity.roles import authorize
@@ -519,6 +519,7 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
             "This e-mail already has a live gateway key: a person belongs to one gateway.",
             code="email_taken",
         )
+    await provisioning.may_join(svc, email)
     key = generate_gateway_key()
     key_id = await svc.store.applications.add_key(
         a.gateway.id, key.kind, key.prefix, key.secret_hash, body.label.strip(), email
@@ -531,6 +532,8 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
         target=f"evk_gw_{key.prefix}",
         after={"label": body.label.strip(), **({"email": email} if email else {})},
     )
+    if email:
+        await provisioning.joined(svc, key_id, email)
     return {"id": key_id, "label": body.label.strip(), "email": email, "key": key.value}
 
 
@@ -584,7 +587,10 @@ async def change_person(
                 "This e-mail already has a live gateway key: a person belongs to one gateway.",
                 code="email_taken",
             )
+        await provisioning.may_join(svc, email)
     await svc.store.applications.update_key(row.id, label=label, email=email)
+    if email != row.email:
+        await provisioning.joined(svc, row.id, email)
     before, after = rules.of_person(row.rules).stored(), None
     if body.rules is not None:
         after = body.rules.stored()
@@ -628,11 +634,8 @@ async def revoke_person(key_id: str, svc: Svc, a: Gw, request: Request) -> dict[
     row = await svc.store.applications.key(key_id)
     if row is None or row.kind != GATEWAY_KIND or row.application_id != a.gateway.id:
         raise NotFound("Unknown key.", code="unknown_key")
-    if not await svc.store.applications.revoke_key(a.gateway.id, key_id):
+    if not await ending.revoke(svc, row):
         raise NotFound("Unknown key.", code="unknown_key")
-    await svc.store.door.remove(gateway_id=a.gateway.id, key_id=key_id)
-    await svc.gateway.choices.forget(key_id)
-    await svc.auth.forget_cached_keys()
     await audit.record(
         request,
         a.login,

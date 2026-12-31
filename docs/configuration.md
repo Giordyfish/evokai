@@ -692,6 +692,9 @@ before, until it expires: lower the lifetime for a shorter window, or disable th
 once. Admin keys and the
 operator key keep working, so a wrong provider never locks the console.
 
+The company's directory can say who leaves, and end every access of theirs at once: see
+[the company's directory](directory.md).
+
 ### Audit log
 
 Every change through the console or the admin and server APIs is written to `evokai_audit_log`: when, who

@@ -17,6 +17,7 @@ from evokai.core.security import GATEWAY_KIND
 from evokai.db import models as m
 from evokai.gateway import explain, model_rules, profiles
 from evokai.gateway.tools import ToolId
+from evokai.identity import provisioning
 from evokai.identity.models import GatewayPerson
 from evokai.services import Services
 
@@ -93,6 +94,7 @@ async def replace(body: Change, svc: Svc, a: Gw, request: Request) -> dict[str, 
     settings[profiles.SETTING] = [p.stored() for p in body.items]
     await svc.store.applications.update(gw.id, by=a.login.actor, gateway=settings)
     svc.gateway.forget(gw.id)
+    await provisioning.share_groups(svc, gateway_id=gw.id)
     await audit.record(
         request,
         a.login,

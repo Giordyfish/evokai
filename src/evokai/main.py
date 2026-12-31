@@ -34,6 +34,7 @@ from evokai.api import (
     console_routes,
     cost_routes,
     data_door_routes,
+    directory_routes,
     eval_routes,
     file_routes,
     gateway_admin_routes,
@@ -52,6 +53,7 @@ from evokai.api import (
     proxy_routes,
     redteam_routes,
     run_routes,
+    scim_routes,
     search_routes,
     security_routes,
     server_routes,
@@ -438,6 +440,9 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         updates_routes.router,
     ):
         root.include_router(r)
+    if not settings.desktop:  # a company's directory provisions a server, never one computer
+        root.include_router(directory_routes.router)
+        root.include_router(scim_routes.router)
     if settings.desktop:
         from evokai.api import desktop_routes
 

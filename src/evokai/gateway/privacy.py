@@ -163,6 +163,7 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         gateway, people (their keys, never the secret), requests, securityEvents, computers
         (with Evokai Desktop), mcpServers (of their AI tools), computerKeys (of those
         joined by signing in, never the secret),
+        companyDirectory (what the company's directory says of them),
         dataConnections, dataRequests, proxyIdentities (never the credential's digest).
     """
     async with db.session() as s:
@@ -196,6 +197,11 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         v = m.DesktopMcpServer
         q = sa.select(v).where(_mine(v, gateway.id, p)).order_by(v.first_seen)
         servers = (await s.execute(q)).scalars().all()
+        u, dg, dm = m.DirectoryUser, m.DirectoryGroup, m.DirectoryMember
+        ids = [k.directory_id for k in p.keys if k.directory_id]
+        theirs = (await s.execute(sa.select(u).where(u.id.in_(ids)))).scalars().all()
+        q = sa.select(dm.user_id, dg.name).join(dg, dg.id == dm.group_id).where(dm.user_id.in_(ids))
+        in_groups = (await s.execute(q.order_by(dg.name))).all()
     return {
         "gateway": gateway.slug,
         "people": [
@@ -211,6 +217,17 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
                 "directory": k.directory or {},
             }
             for k in p.keys
+        ],
+        "companyDirectory": [
+            {
+                "externalId": x.external_id,
+                **(x.profile or {}),
+                "active": x.active,
+                "groups": [name for user_id, name in in_groups if user_id == x.id],
+                "createdAt": _iso(x.created_at),
+                "updatedAt": _iso(x.updated_at),
+            }
+            for x in theirs
         ],
         "requests": [
             {
@@ -335,7 +352,10 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
                 sa.update(k).where(mine, k.revoked_at.is_(None)).values(revoked_at=utcnow())
             )
             res = await s.execute(
-                sa.update(k).where(mine).values(label=ERASED_LABEL, email=None, directory=None)
+                sa
+                .update(k)
+                .where(mine)
+                .values(label=ERASED_LABEL, email=None, directory=None, directory_id=None)
             )
             people = int(getattr(res, "rowcount", 0) or 0)
             await s.execute(sa.delete(c).where(c.key_id.in_(p.key_ids)))

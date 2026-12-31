@@ -26,7 +26,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from mitmproxy import certs
 
-from evokai.gateway import scan, wire
+from evokai.gateway import ending, scan, wire
 from evokai.gateway.proxy import ca, catalogue, identity
 from evokai.gateway.proxy.adapters import Answer, FormatUnknown, Request, Rewrite
 from evokai.gateway.proxy.adapters import anthropic as a_anthropic
@@ -1026,6 +1026,38 @@ async def test_end_to_end_claude_code_identity_usage_and_refusal(tmp_path: Path)
             ("blocked", 0, 0),
             ("forwarded", 142, 7),
         ]
+
+
+async def test_end_to_end_a_revoked_key_ends_the_answer_being_streamed(tmp_path: Path) -> None:
+    async with stack(tmp_path) as s, s.client() as pc:
+        svc = s.gate.env.svc
+        svc.gateway = s.gate.proxy.gws  # one instance does both here
+        auth = {"user-agent": fx.CLI_UA, "authorization": f"Bearer {fx.ACCESS_TOKEN}"}
+        await pc.get("https://api.anthropic.com/api/oauth/profile", headers=auth)
+        s.up.delay = 0.4
+        got = b""
+        key = None
+        with contextlib.suppress(httpx.HTTPError):
+            async with pc.stream(
+                "POST",
+                "https://api.anthropic.com/v1/messages",
+                json=fx.messages_body("hello"),
+                headers=auth,
+            ) as r:
+                assert r.status_code == 200
+                async for chunk in r.aiter_raw():
+                    got += chunk
+                    if key is None:
+                        (held,) = svc.gateway.running._held
+                        key = await svc.store.applications.key(held)
+                        assert await ending.revoke(svc, key)
+        whole = b"".join(fx.ANTHROPIC_SSE)
+        assert key is not None and got and whole.startswith(got) and len(got) < len(whole)
+        for _ in range(100):  # the engine hears of the closed connection a moment later
+            if not svc.gateway.running._held:
+                break
+            await asyncio.sleep(0.02)
+        assert not svc.gateway.running._held  # and nothing is kept of it
 
 
 async def test_end_to_end_a_token_refresh_identifies_the_cli(tmp_path: Path) -> None:

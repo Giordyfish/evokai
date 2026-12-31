@@ -14,6 +14,7 @@ import { setTitle, useLoad } from '../state'
 import { Btn, Field, Hero, Panel, Switch, Tag } from '../ui'
 import { AuditLog } from './Audit'
 import { Loads } from './common'
+import { Directory } from './Directory'
 import { t } from '../i18n'
 
 const EXAMPLE_ROLES = [
@@ -42,6 +43,9 @@ export function Access() {
         <Loads load={load} what={t('what.signInProvider')}>
           {(v) => <Provider key={JSON.stringify(v)} view={v} onSaved={(x) => load.set(x)} />}
         </Loads>
+        <div style="margin-top:16px">
+          <Directory />
+        </div>
       </div>
       <div style="margin-top:16px">
         <AuditLog app={null} filename="evokai-audit.csv" />

@@ -33,6 +33,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   person's; who has two gets both, and the first in the list wins where they disagree. Locks and minimums hold over them.
   *What applies*, on each person's row, shows every value and where it comes from. A rule on models can name a profile. None at
   first. See [profiles](docs/gateway.md#profiles).
+- **The company's directory** (SCIM 2.0): Microsoft Entra ID or Okta can say who works in the company and in which groups. When a
+  person leaves, their console logins, their gateway keys, their computers with Evokai Desktop and what is running all end at
+  once on every instance, and signing in again does not bring them back. The directory gives nobody a role, matches a console
+  user by the provider's id or a verified e-mail only, and cannot lock out the last owner. Its groups give the profiles of a
+  gateway, without waiting for a sign-in. Its own token, shown once and replaceable, opens nothing else. Off until an owner
+  connects it on *Access*. Built on the public documentation, not yet tried with a real directory. See
+  [the company's directory](docs/directory.md).
+- A gateway key that is revoked now also stops the answer being streamed to that person, on every instance.
 - **Models in trouble, all the way**: not only a throttled or failing model rests, but the endpoint and key its models share, when
   the provider refuses the key, the quota is over or several of its models fail together; a call refused for the key now goes on
   with the next model of the chain. After the rest one call tries again, on all the instances together, before the others

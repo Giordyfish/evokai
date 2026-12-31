@@ -31,6 +31,7 @@ from evokai.gateway import (
     actions,
     chat_formats,
     checks,
+    ending,
     force,
     gemini,
     instructions,
@@ -166,6 +167,8 @@ class GatewayService:
         self.judge: Callable[[str, str, str, str], Awaitable[str]] | None = None
         """Who asks the supervisor's model, instead of the deployment's catalog (Evokai
         Desktop)."""
+        self.running = ending.Running(getattr(svc, "bus", None))
+        """The answers being streamed, which end with the key they were asked with."""
         self.choices = force.Choices(svc)
         """What people chose for the values that stopped a message of theirs."""
         self.asker: Callable[[force.Question], Awaitable[force.Reply]] | None = None
@@ -460,7 +463,8 @@ class GatewayService:
                 surface=surface,
             )
 
-        return Relay(answer, usage, done, transform)
+        hold = functools.partial(self.running.hold, person.key_id)
+        return Relay(answer, usage, done, transform, hold)
 
     async def _elsewhere(
         self,

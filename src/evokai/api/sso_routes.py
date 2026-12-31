@@ -25,7 +25,7 @@ from evokai.api.deps import admin_app, operator, services
 from evokai.core import changes
 from evokai.core.errors import BadRequest, NotFound
 from evokai.db import models as m
-from evokai.identity import console, sso
+from evokai.identity import console, provisioning, sso
 from evokai.identity.models import AppPrincipal
 from evokai.services import Services
 
@@ -168,11 +168,19 @@ async def sso_callback(
             response.delete_cookie(FLOW_COOKIE, path=f"{_base(svc)}/v1/console/sso")
             return response
         who = sso.identity(cfg, claims)
+        person = await provisioning.admit(svc, claims, console=True)
         user = await svc.store.console_users.signed_in(
-            who.issuer, who.sub, who.email, who.name, who.roles
+            who.issuer,
+            who.sub,
+            who.email,
+            who.name,
+            who.roles,
+            object_id=provisioning.object_id(claims),
+            verified_email=provisioning.verified_email(claims),
         )
         if user.disabled:
             raise sso.SsoError("disabled")
+        await provisioning.signed_in(svc, user, person)
     except sso.SsoError as e:
         log.warning("sso_refused", extra={"code": e.code, "detail": e.detail})
         action = "console.login_failed" if door is None else "data.login_failed"

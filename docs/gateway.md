@@ -381,7 +381,8 @@ Microsoft Entra ID sends the group's object id. Upper and lower case do not matt
 with their work account, to a gateway's pages or to join with Evokai Desktop; **a change in the directory, or a group you add to
 a profile, counts from their next sign-in**. A person who only uses their gateway key never signs in: name them by hand. Entra
 does not list the groups of who is in more than 200: such a sign-in changes nothing, and is logged
-(`directory_groups_not_listed`). Only the groups that a profile of the gateway names are kept about a person.
+(`directory_groups_not_listed`). Only the groups that a profile of the gateway names are kept about a person. When the
+[company's directory](directory.md#groups) sends its groups, those count instead, by name or external id, and a change counts at once.
 
 **Two profiles.** Who has more than one gets them all. Where two say something about the same thing, the one that comes
 **first in the list** wins, whether it was given by hand or by a group; what only one says, holds. Controls, tools and MCP

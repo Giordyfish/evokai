@@ -35,6 +35,8 @@ application uses e-mail addresses as subjects, those are personal data in every 
 | Which messages a workflow has seen and what was done to them (a forward, a draft), so that nothing is done twice | `evokai_mail_actions` | a `mail` trigger reads a message; a mailbox tool forwards one or saves a draft | about 400 days | none readable: a hash of the message and, for a forward, of the address; the provider's id of the draft |
 | Connections: a person's OAuth tokens for Microsoft 365 or Google Workspace, the account and the scopes | `evokai_oauth_connections` | the person connects a provider | until they disconnect, the application revokes all, nobody uses it for `EVOKAI_CONNECTION_IDLE_DAYS` (90 days), or the person is erased; tokens encrypted (Fernet) | subject, the account (an e-mail), the tokens |
 | Channel threads: which conversation an e-mail thread, Teams conversation or Slack thread belongs to, and where to reply | `evokai_channel_threads` | a person writes over a channel | until the channel is deleted or the person erased | subject (an e-mail subject is a keyed hash), the reply reference (Teams conversation id, Slack channel); thread ids only as hashes |
+| People and groups of the [company's directory](directory.md): user name, external id, names, work e-mail, active or not, the groups | `evokai_directory_users`, `evokai_directory_groups`, `evokai_directory_members` | the directory sends them, once an owner connects it | until the directory deletes the person (then only the external id and a keyed hash of the addresses, which keep them out) or an owner forgets the directory | as listed |
+| Console users: provider's id, e-mail, name, roles of the last sign-in; Microsoft's object id and the verified e-mail, to match the directory | `evokai_console_users` | a person signs in to the console with single sign-on | kept | as listed |
 | Console audit log | `evokai_audit_log` | a console or admin change | `audit_ttl_days` (default 400) | who made the change (an e-mail for SSO users); a subject only as a keyed hash |
 | Gateway people: a person's gateway key with its label (a name or an e-mail) and the e-mail the gateway proxy maps accounts by | `evokai_api_keys` (`gateway` keys) | an operator adds a person to a [gateway](gateway.md) | until the person is [erased](#gateway-people) (a revoked key keeps its label for the audit log) | the label, the e-mail, and of the groups of their directory only those a [profile](gateway.md#profiles) names |
 | Gateway requests: who (the key and its label at the time), provider, model, tokens, sizes, timings, outcome; never content | `evokai_gateway_requests` | every request through a gateway | the gateway's `security_event_ttl_days` (else `EVOKAI_SECURITY_EVENT_TTL_DAYS`) | the person's label |
@@ -88,6 +90,7 @@ curl -X POST $BASE/v1/privacy/revoke-sessions -H "Authorization: Bearer $SERVER_
   the person stops working immediately. Their running turns on the instance that serves the erase are stopped
   first, and the deletion runs a second time after the first, so a turn that was still storing its last rows (on
   another instance, or slower than the wait of a few seconds) leaves nothing behind. Running it again is harmless.
+  The directory's own record of the person stays while the directory sends it: delete them there.
 - **Gateway people** are not application subjects: they have [their own export and erase](#gateway-people), on the
   gateway.
 - Knowledge bases are the application's documents, not a person's data: erase leaves them. An application that puts
@@ -117,7 +120,7 @@ curl -X POST $BASE/v1/admin/gateways/dev/privacy/erase  -H "Authorization: Beare
   apps they connected to the [shared data](data-door.md) and the calls that waited for a confirmation, and the
   proxy's identity bindings of their e-mail (provider, e-mail, account and organisation ids, dates; never the
   credential's digest). An account the proxy let through unidentified on the gateway (`unidentified <e-mail>`) is
-  found by its e-mail. Also their own rules, the directory groups kept for their profiles, their computers with Evokai Desktop and the MCP servers of the AI tools there.
+  found by its e-mail. Also their own rules, the directory groups kept for their profiles, what the [company's directory](directory.md) says of them, their computers with Evokai Desktop and the MCP servers of the AI tools there.
 - **Erase**: their keys on the gateway are revoked (their requests are refused at once) and lose their label and
   e-mail; their request rows keep tokens, model and outcome under a random `erased:` pseudonym, so the gateway's
   totals stay right; their connected apps, waiting calls and MCP servers are deleted; the gateway's security events lose the person; the proxy's identity bindings of their e-mail

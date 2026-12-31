@@ -359,6 +359,8 @@ class ProxyService:
 
     async def changed(self, body: dict[str, Any]) -> None:
         """Read the settings again when another instance changed them (``evokai.core.changes``)."""
+        if body["what"] == "keys":
+            self._people.clear()
         if body["what"] in {"proxy", "gateway", "modules"}:
             await self.refresh()
 
@@ -569,6 +571,8 @@ class ProxyService:
             Who (without a gateway when no default gateway is set).
         """
         gw = None
+        if b and b.email and await self.svc.auth.left(b.email):
+            return Who(None, None, identified=False, binding=b)  # not even as somebody unknown
         if self.settings.default_gateway:
             gw = await self.gws.gateway(self.settings.default_gateway)
         if gw is None:

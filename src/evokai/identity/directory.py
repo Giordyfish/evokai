@@ -2,7 +2,8 @@
 
 They give a person the profiles of their role or department (``evokai.gateway.profiles``). The
 sign-in with the work account says them each time a person signs in to a gateway's pages or joins
-with Evokai Desktop: in between, a change in the directory is not seen.
+with Evokai Desktop: in between, a change in the directory is not seen, unless the directory
+provisions its groups (``evokai.identity.provisioning``).
 
 Only the groups a profile of the person's gateway names are kept: the others say things about a
 person nobody here needs.
@@ -49,10 +50,24 @@ def kept(gw: m.Application, groups: list[str]) -> list[str]:
     return [g[:300] for g in dict.fromkeys(groups) if profiles.known(g) in named][:MAX_GROUPS]
 
 
+def said(groups: list[str], source: str) -> dict[str, Any]:
+    """What is kept of a person's groups (``ApiKey.directory``).
+
+    Returns:
+        The groups, who said them and when.
+    """
+    return {"groups": groups, "from": source, "at": utcnow().isoformat()}
+
+
 async def signed_in(
     svc: Any, cfg: SsoConfig, claims: dict[str, Any], key: m.ApiKey, gw: m.Application
 ) -> None:
-    """Remember the groups of somebody who just signed in with their work account."""
+    """Remember the groups of somebody who just signed in with their work account.
+
+    Not for a person whose groups the directory provisions: it says them, also between sign-ins.
+    """
+    if key.directory_id is not None and await svc.store.directory.has_groups():
+        return
     groups = of_claims(cfg, claims)
     if groups is None:
         log.warning("directory_groups_not_listed", extra={"gateway": gw.slug})
@@ -69,8 +84,7 @@ async def remember(svc: Any, key_id: str, groups: list[str], source: str) -> Non
         svc: Services.
         key_id: Their gateway key.
         groups: The groups (``kept``).
-        source: Who said them: ``sign_in``.
+        source: Who said them: ``sign_in``, or ``scim`` (``evokai.identity.provisioning``).
     """
-    said = {"groups": groups, "from": source, "at": utcnow().isoformat()}
-    await svc.store.applications.place_key(key_id, said)
+    await svc.store.applications.place_key(key_id, said(groups, source))
     await svc.auth.forget_cached_keys()

@@ -41,7 +41,7 @@ from evokai.db import models as m
 from evokai.gateway import checks, force
 from evokai.gateway.desktops import company
 from evokai.gateway.tools import NAMES
-from evokai.identity import directory, sso
+from evokai.identity import directory, provisioning, sso
 from evokai.identity.models import GatewayPerson
 
 if TYPE_CHECKING:
@@ -431,8 +431,13 @@ class Pages:
         found = await self._person(keys[0].id) if keys else None
         if found is None:
             raise sso.SsoError("unknown_person")
-        person = found[0]
-        await directory.signed_in(self.svc, cfg, claims, keys[0], found[1])
+        person, key = found[0], keys[0]
+        row = await provisioning.admit(self.svc, claims, console=False)
+        if row is not None and key.directory_id != row.id:
+            await self.svc.store.directory.link_key(key.id, row.id)
+            key.directory_id = row.id
+            await provisioning.share_groups(self.svc, user_ids=[row.id])
+        await directory.signed_in(self.svc, cfg, claims, key, found[1])
         response = RedirectResponse(self._next(goto), 303)
         self._sign(request, response, person.key_id, email)
         await audit.record(
@@ -1173,6 +1178,8 @@ _REASONS = frozenset({
         "several_people",
         "email_unverified",
         "not_allowed",
+        "not_in_directory",
+        "left",
         "mfa_required",
         "state",
         "provider",

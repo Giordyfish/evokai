@@ -2873,10 +2873,38 @@ class AuditRepository(_Repo):
 class ConsoleUserRepository(_Repo):
     """People who signed in to the console with single sign-on."""
 
+    async def by_subject(self, issuer: str, sub: str) -> m.ConsoleUser | None:
+        """Who a provider's id is.
+
+        Returns:
+            The user, or None when they never signed in.
+        """
+        u = m.ConsoleUser
+        async with self.db.session() as s:
+            q = sa.select(u).where(u.issuer == issuer, u.sub == sub)
+            return (await s.execute(q)).scalar_one_or_none()
+
     async def signed_in(
-        self, issuer: str, sub: str, email: str, name: str, roles: dict[str, str]
+        self,
+        issuer: str,
+        sub: str,
+        email: str,
+        name: str,
+        roles: dict[str, str],
+        *,
+        object_id: str | None = None,
+        verified_email: str | None = None,
     ) -> m.ConsoleUser:
         """Record a sign-in (creating the user the first time).
+
+        Args:
+            issuer: The provider.
+            sub: Who they are for it.
+            email: Their e-mail, verified or not.
+            name: Their name.
+            roles: The roles of this sign-in.
+            object_id: Microsoft's id of the person, when it says one.
+            verified_email: The e-mail, when the provider says it is verified.
 
         Returns:
             The user.
@@ -2890,6 +2918,7 @@ class ConsoleUserRepository(_Repo):
                 user = m.ConsoleUser(id=new_id(), issuer=issuer, sub=sub, created_at=utcnow())
                 s.add(user)
             user.email, user.name, user.roles = email[:320], name[:200], roles
+            user.object_id, user.verified_email = object_id, verified_email
             user.last_login_at = utcnow()
             await s.flush()
             s.expunge(user)
@@ -3664,6 +3693,9 @@ class Store:
         self.audit = AuditRepository(db)
         self.console_users = ConsoleUserRepository(db)
         self.console_settings = ConsoleSettingRepository(db)
+        from evokai.identity.directory_store import DirectoryRepository
+
+        self.directory = DirectoryRepository(db)
         self.console_preferences = ConsolePreferenceRepository(db)
         self.policies = PolicyRepository(db)
         self.evals = EvalRepository(db)

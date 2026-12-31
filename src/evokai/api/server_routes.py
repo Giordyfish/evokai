@@ -29,6 +29,7 @@ from evokai.core.util import new_id, utcnow
 from evokai.db.repositories import DEFAULT_TITLE, Who
 from evokai.grants import Grants, NotGranted, grants_of
 from evokai.i18n import is_language_tag
+from evokai.identity import provisioning
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import locked_by
 from evokai.llm.catalog import bare
@@ -281,6 +282,9 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         claims["sps"] = body.speech.stt
     if body.forwardCredential:
         claims["crd"] = True
+    if app.console and app.key_id.startswith("sso:"):
+        claims["usr"] = app.key_id.removeprefix("sso:")
+        writes.append(provisioning.opened(svc, claims["usr"], conversation_id))
     if body.groups:
         claims["grp"] = sorted(set(body.groups))
     token, exp, jti = svc.keyring.mint(claims, body.ttlSeconds)

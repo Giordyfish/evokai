@@ -134,6 +134,33 @@ def parse_desktop_key(value: str) -> tuple[str, str] | None:
     return parts[2], parts[3]
 
 
+SCIM_KEY = "scim"
+"""The kind in the token of a company's directory (``evk_scim_...``, ``evokai.api.scim_routes``)."""
+
+
+def generate_scim_token() -> NewKey:
+    """Create the token a company's directory provisions people with.
+
+    Returns:
+        The token (``evk_scim_<prefix>_<secret>``), to be shown once.
+    """
+    prefix = secrets.token_hex(6)
+    value = secrets.token_urlsafe(32)
+    return NewKey(f"evk_{SCIM_KEY}_{prefix}_{value}", SCIM_KEY, prefix, hash_secret(value))
+
+
+def parse_scim_token(value: str) -> tuple[str, str] | None:
+    """Split a directory's token into prefix and secret.
+
+    Returns:
+        (prefix, secret), or None if it is not one.
+    """
+    parts = value.strip().split("_", 3)
+    if len(parts) != 4 or parts[0] != "evk" or parts[1] != SCIM_KEY or not parts[3]:
+        return None
+    return parts[2], parts[3]
+
+
 def parse_key(value: str) -> tuple[str, str, str] | None:
     """Split a key into kind, prefix and secret.
 
@@ -218,6 +245,8 @@ class SessionClaims:
     """Where the conversation lives (``evokai`` or ``external``); None = the application's mode."""
     issued_at: float = 0
     """When the token was minted (a revocation of the subject refuses tokens issued before it)."""
+    console_user: str | None = None
+    """The console user who opened it (the playground): it ends with their console access."""
     groups: list[str] = field(default_factory=list)
     """The subject's groups or roles, as the application vouches for them: knowledge documents
     with access groups are found only when one of them matches."""
@@ -513,6 +542,7 @@ class Keyring:
             tags=[str(t) for t in p.get("tags") or []],
             limits=_limits(p.get("lim")),
             has_credential=bool(p.get("crd")),
+            console_user=str(p["usr"]) if p.get("usr") else None,
             model=str(p["mdl"]) if p.get("mdl") else None,
             voice=str(p["voc"]) if p.get("voc") else None,
             voice_engine="server" if p.get("ven") == "server" else "browser",

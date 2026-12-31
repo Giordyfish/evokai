@@ -40,6 +40,16 @@ class AppPrincipal:
 
 
 @dataclass(frozen=True)
+class Directory:
+    """A company's directory, authenticated with its token (``evokai.api.scim_routes``)."""
+
+    token_id: str
+    prefix: str
+    groups: bool
+    """Whether it may provision groups too."""
+
+
+@dataclass(frozen=True)
 class GatewayPerson:
     """A person authenticated on a gateway with their gateway key (``evokai.gateway``)."""
 
