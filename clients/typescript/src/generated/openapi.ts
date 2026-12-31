@@ -991,6 +991,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify App Audit
+         * @description Check the hash chain of the application's audit log.
+         *
+         *     ``expect`` is a ``head`` noted at an earlier check: it must still be in the chain.
+         *
+         *     Returns:
+         *         ok, how many entries were checked, the head, and where the chain breaks (``problems``).
+         */
+        get: operations["verify_app_audit_agent_v1_admin_audit_verify_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/bug-reports": {
         parameters: {
             query?: never;
@@ -2568,7 +2593,9 @@ export interface paths {
          * @description MCP servers (secrets never leave the service).
          *
          *     Returns:
-         *         items; ``folders`` are what a mailbox connector lets a workflow watch, else null.
+         *         items; ``folders`` are what a mailbox connector lets a workflow watch, else null;
+         *         ``toolsWaiting`` counts the tools with a version that waits for approval.
+         *         ``toolChanges`` is the mode of the control ``tools.changes`` for the application.
          */
         get: operations["list_mcp_agent_v1_admin_mcp_servers_get"];
         put?: never;
@@ -2634,7 +2661,8 @@ export interface paths {
          *     The result is written down (status, latency and tools) for the console and the grants.
          *
          *     Returns:
-         *         ok, latencyMs, tools (name, description, readOnly, destructive) or error.
+         *         ok, latencyMs, tools (name, description, readOnly, destructive), held (the names of
+         *         those that wait for approval, with ``tools.changes`` enforced) or error.
          *
          *     Raises:
          *         NotFound: No such server.
@@ -2673,6 +2701,84 @@ export interface paths {
          *         NotFound: Unknown server.
          */
         patch: operations["patch_mcp_agent_v1_admin_mcp_servers__ref__patch"];
+        trace?: never;
+    };
+    "/agent/v1/admin/mcp-servers/{ref}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Mcp Tool Versions
+         * @description The versions of an MCP server's tools: the approved ones, and those that wait.
+         *
+         *     Filled only while the control ``tools.changes`` is on (404 for an unknown server).
+         *
+         *     Returns:
+         *         mode (of the control, for the application) and items: ``tool``, ``approved`` (the version
+         *         approved now or null), ``before`` (the definition the waiting ones are compared with) and
+         *         ``waiting``, newest first, each with ``fingerprint``, ``definition``, ``changed`` (what
+         *         differs) and ``findings`` (rules of the hidden-instructions check).
+         */
+        get: operations["mcp_tool_versions_agent_v1_admin_mcp_servers__ref__tools_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/mcp-servers/{ref}/tools/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve Mcp Tools
+         * @description Approve exact versions of an MCP server's tools: all of them, or none.
+         *
+         *     Each takes the place of the version approved until now. Only a person: refused through the
+         *     admin MCP server and to the console assistant.
+         *
+         *     Returns:
+         *         ok (404 for an unknown server; 400 for two versions of a tool, or one with findings that
+         *         nobody acknowledged, ``tool_findings``; 409 ``tool_changed`` when a version is gone).
+         */
+        post: operations["approve_mcp_tools_agent_v1_admin_mcp_servers__ref__tools_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/mcp-servers/{ref}/tools/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Hold Mcp Tools
+         * @description Take the approval of versions back: they wait again.
+         *
+         *     Returns:
+         *         ok (404 for an unknown server; 409 ``tool_changed`` when a version is gone).
+         */
+        post: operations["hold_mcp_tools_agent_v1_admin_mcp_servers__ref__tools_hold_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/agent/v1/admin/policy/copy": {
@@ -3200,6 +3306,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/rule-sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Rule Sets
+         * @description The ready-made sets and what each one needs filled in.
+         *
+         *     Returns:
+         *         items (id, fields).
+         */
+        get: operations["list_rule_sets_agent_v1_admin_rule_sets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/rule-sets/{set_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Rule Set
+         * @description Apply a set as it was previewed: a new version of the policy, and the rules after the others.
+         *
+         *     Returns:
+         *         applied (whether anything changed), modes, settings and rules (how many of each).
+         *
+         *     Raises:
+         *         Conflict: The policy, the rules or the values are not those of the preview (409
+         *             ``changed``); a policy test fails (409 ``policy_tests_failed``) without ``force``.
+         *         BadRequest: The application would have too many rules.
+         */
+        post: operations["apply_rule_set_agent_v1_admin_rule_sets__set_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/rule-sets/{set_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Rule Set
+         * @description What a set would change. Nothing is saved.
+         *
+         *     Returns:
+         *         base (to apply exactly this), modes and settings (``from``, ``to``), rules (each with the
+         *         application's ``tools`` it is about), kept (ids already there), agents (those whose own
+         *         policy is looser than the set, with the controls) and changes (whether anything would).
+         */
+        post: operations["preview_rule_set_agent_v1_admin_rule_sets__set_id__preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/security": {
         parameters: {
             query?: never;
@@ -3230,6 +3412,65 @@ export interface paths {
          */
         put: operations["put_security_agent_v1_admin_security_put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/security/alerts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Alerts
+         * @description The application's alert rules, where alerts go, and the last ones with their deliveries.
+         *
+         *     Returns:
+         *         settings (rules, webhook), hasSecret, destinations (kind and name of each) and items.
+         */
+        get: operations["get_alerts_agent_v1_admin_security_alerts_get"];
+        /**
+         * Put Alerts
+         * @description Replace the alert rules and the webhook. No rule and no webhook: nothing is sent.
+         *
+         *     Returns:
+         *         The same view as the read.
+         *
+         *     Raises:
+         *         BadRequest: A webhook outside ``EVOKAI_ALERT_WEBHOOK_ALLOW`` or without a secret.
+         */
+        put: operations["put_alerts_agent_v1_admin_security_alerts_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/security/alerts/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Alerts
+         * @description Send a test message to every saved destination now.
+         *
+         *     Returns:
+         *         items: kind, name, ok and status of each.
+         *
+         *     Raises:
+         *         BadRequest: There is no destination.
+         */
+        post: operations["test_alerts_agent_v1_admin_security_alerts_test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3746,7 +3987,9 @@ export interface paths {
          * Decide
          * @description Approve or reject in the console; the run goes on.
          *
-         *     The approval step names the console roles that may decide.
+         *     The approval step names the console roles that may decide. For a tool call that a rule sent to
+         *     a manager the rule does, and only a person signed in with single sign-on, who is not the one
+         *     who asked, decides.
          *
          *     Returns:
          *         The decided approval.
@@ -4337,6 +4580,29 @@ export interface paths {
          *         BadRequest: An unknown application slug.
          */
         get: operations["deployment_audit_agent_v1_console_audit_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/console/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify Audit
+         * @description Check every hash chain of the audit log: the deployment's and each application's.
+         *
+         *     Returns:
+         *         ok, and items (one report for each chain, with the application's slug).
+         */
+        get: operations["verify_audit_agent_v1_console_audit_verify_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -5501,6 +5767,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/session/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Session Approvals
+         * @description The calls of this conversation that wait for a manager, and what was decided, oldest first.
+         *
+         *     An approved one is run by the person with a turn that confirms it
+         *     (``confirm: {actionId: <approvalId>, approve: true}``); ``approve: false`` gives a request up.
+         *
+         *     Returns:
+         *         ``items``: approvalId, status (``pending``, ``approved``, ``rejected``, ``expired``,
+         *         ``withdrawn``, ``running``, ``done``, ``failed`` or ``unknown``), item, details, createdAt,
+         *         expiresAt, decidedBy, decidedAt and comment.
+         */
+        get: operations["session_approvals_agent_v1_session_approvals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/session/attachments/{attachment_id}": {
         parameters: {
             query?: never;
@@ -6238,7 +6532,8 @@ export interface paths {
          * Server Decide
          * @description Approve or reject for one of the application's users; the run goes on.
          *
-         *     The application vouches for the user's groups.
+         *     The application vouches for the user's groups. For a tool call that a rule sent to a manager it
+         *     also says who the user is (``by.subject``): the person who asked never decides.
          *
          *     Returns:
          *         The decided approval.
@@ -6625,6 +6920,85 @@ export interface components {
             safety_component?: boolean;
         };
         /**
+         * AlertRule
+         * @description When security events become a message.
+         */
+        AlertRule: {
+            /** Controls */
+            controls?: string[];
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled?: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Quiet Minutes
+             * @default 60
+             */
+            quiet_minutes?: number;
+            /**
+             * Severity
+             * @default medium
+             * @enum {string}
+             */
+            severity?: "low" | "medium" | "high";
+            /**
+             * Stopped Only
+             * @default false
+             */
+            stopped_only?: boolean;
+            /**
+             * Threshold
+             * @default 1
+             */
+            threshold?: number;
+            /**
+             * Window Minutes
+             * @default 10
+             */
+            window_minutes?: number;
+        };
+        /**
+         * AlertsBody
+         * @description The alert settings as written.
+         */
+        AlertsBody: {
+            /** Rules */
+            rules?: components["schemas"]["AlertRule"][];
+            /** Secret */
+            secret?: string | null;
+            /** Webhook */
+            webhook?: string | null;
+        };
+        /**
+         * AmountLimit
+         * @description What an ask rule compares: an amount of the call, or the person's total with it.
+         */
+        AmountLimit: {
+            /** Argument */
+            argument: string;
+            /** Currency */
+            currency?: string | null;
+            /** Currency Argument */
+            currency_argument?: string | null;
+            /**
+             * Op
+             * @default >
+             * @enum {string}
+             */
+            op?: ">" | ">=" | "<" | "<=" | "between";
+            /** Per */
+            per?: ("day" | "week" | "month") | null;
+            /** To */
+            to?: string | null;
+            /** Value */
+            value: string;
+        };
+        /**
          * Answer
          * @description The WebRTC answer.
          */
@@ -6718,12 +7092,41 @@ export interface components {
             wait_phrases?: components["schemas"]["WaitPhrasesDef"] | null;
         };
         /**
+         * Apply
+         * @description What was previewed, to be applied.
+         */
+        Apply: {
+            /** Base */
+            base: string;
+            /**
+             * Force
+             * @default false
+             */
+            force?: boolean;
+            /** Values */
+            values?: {
+                [key: string]: string;
+            };
+        };
+        /**
+         * Approvers
+         * @description Who may approve the calls of a rule.
+         */
+        Approvers: {
+            /** Groups */
+            groups?: string[];
+            /** Roles */
+            roles?: ("operator" | "owner")[];
+        };
+        /**
          * AskRule
          * @description One rule (see the module).
          */
         AskRule: {
             /** Action */
             action: string;
+            amount?: components["schemas"]["AmountLimit"] | null;
+            approvers?: components["schemas"]["Approvers"] | null;
             /** Argument */
             argument?: string | null;
             /**
@@ -6731,7 +7134,7 @@ export interface components {
              * @default ask
              * @enum {string}
              */
-            effect?: "ask" | "default";
+            effect?: "ask" | "manager" | "refuse" | "default";
             /** Id */
             id?: string | null;
             /** Label */
@@ -6751,6 +7154,8 @@ export interface components {
             resource?: string;
             /** Tags */
             tags?: string[];
+            /** Wait Hours */
+            wait_hours?: number | null;
         };
         /**
          * AskRulesBody
@@ -7435,10 +7840,14 @@ export interface components {
          * @description The application's user who decided, as the application vouches for them.
          */
         Decider: {
+            /** Email */
+            email?: string | null;
             /** Groups */
             groups?: string[];
             /** Name */
             name: string;
+            /** Subject */
+            subject?: string | null;
         };
         /**
          * DecisionBody
@@ -8513,6 +8922,16 @@ export interface components {
             version?: 1 | 2;
         };
         /**
+         * Preview
+         * @description The fields filled in (the set's own values for those left out).
+         */
+        Preview: {
+            /** Values */
+            values?: {
+                [key: string]: string;
+            };
+        };
+        /**
          * PreviewBody
          * @description Sample values for a prompt preview, and optionally an unsaved draft to preview instead.
          */
@@ -9424,6 +9843,8 @@ export interface components {
             consent?: components["schemas"]["Consent"] | null;
             /** Conversationid */
             conversationId?: string | null;
+            /** Email */
+            email?: string | null;
             /** Exitcode */
             exitCode?: string | null;
             /** Forwardcredential */
@@ -9544,6 +9965,29 @@ export interface components {
          */
         ToolUseBlock: {
             toolUse: components["schemas"]["ToolUse"];
+        };
+        /**
+         * ToolVersionRef
+         * @description An exact version of a tool of an MCP server.
+         */
+        ToolVersionRef: {
+            /**
+             * Acknowledged
+             * @default false
+             */
+            acknowledged?: boolean;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Tool */
+            tool: string;
+        };
+        /**
+         * ToolVersions
+         * @description The versions a person approves, or no longer approves.
+         */
+        ToolVersions: {
+            /** Items */
+            items: components["schemas"]["ToolVersionRef"][];
         };
         /**
          * TourProgress
@@ -11120,6 +11564,39 @@ export interface operations {
                 to?: string | null;
                 before?: string | null;
                 limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_app_audit_agent_v1_admin_audit_verify_get: {
+        parameters: {
+            query?: {
+                expect?: string | null;
             };
             header?: never;
             path?: never;
@@ -13593,6 +14070,113 @@ export interface operations {
             };
         };
     };
+    mcp_tool_versions_agent_v1_admin_mcp_servers__ref__tools_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_mcp_tools_agent_v1_admin_mcp_servers__ref__tools_approve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolVersions"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    hold_mcp_tools_agent_v1_admin_mcp_servers__ref__tools_hold_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolVersions"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     app_copy_agent_v1_admin_policy_copy_post: {
         parameters: {
             query?: never;
@@ -14271,6 +14855,102 @@ export interface operations {
             };
         };
     };
+    list_rule_sets_agent_v1_admin_rule_sets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    apply_rule_set_agent_v1_admin_rule_sets__set_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Apply"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_rule_set_agent_v1_admin_rule_sets__set_id__preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                set_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_security_agent_v1_admin_security_get: {
         parameters: {
             query?: never;
@@ -14327,6 +15007,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_alerts_agent_v1_admin_security_alerts_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    put_alerts_agent_v1_admin_security_alerts_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_alerts_agent_v1_admin_security_alerts_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -15922,6 +16681,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_audit_agent_v1_console_audit_verify_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -17536,6 +18317,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    session_approvals_agent_v1_session_approvals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };

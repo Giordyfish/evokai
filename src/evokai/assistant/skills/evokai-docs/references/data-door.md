@@ -125,7 +125,9 @@ the exact values, the person and the app, and the AI receives a request id and t
 - The values cannot change afterwards. The request runs once, and expires after 15 minutes.
 - When the confirmation comes, everything is checked again: the person's key, the gateway, what is shared.
 - A call that waits for the person can be confirmed only by them. One that waits for a manager can be confirmed only
-  in the console, by a signed-in operator or owner: an API key cannot.
+  in the console, by a signed-in operator or owner: an API key cannot. A rule that
+  [sends the call to a manager](security.md#a-managers-approval) makes it wait for one whatever the sharing owner chose,
+  and the manager must be one that rule accepts, not the person who asked.
 - The AI reads the outcome with the tool `check_request`. The result is handed over once and kept 15 minutes at most.
 
 ## What the rules do to an answer

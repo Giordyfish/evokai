@@ -190,6 +190,9 @@ opens whole in the console.
   `POST /v1/workflows/approvals/{id}` and `{decision: "approve" | "reject", comment, by: {name, groups}}`. When the step
   names `approvers.groups`, the user must be in one of them (403 `not_approver`); the application vouches for the
   groups as it vouches for its users.
+- The same page and the same routes hold the tool calls that a rule
+  [sends to a manager](security.md#a-managers-approval) from a conversation: `kind` is `tool` (`workflow` for a step),
+  with `agent`, `tool`, `state`, `conversationId`, `runUntil` and `why`. Deciding one needs `by.subject`.
 - A decision is taken once (409 `decided` afterwards), audited (`workflow.approval.decide`, with who and how), and the
   run goes on at once. When the time runs out, `on_timeout` applies, recorded as decided by `timeout`.
 - A rejection ends the run as `rejected` (`on_reject: end`, the default), or lets a condition read
@@ -314,6 +317,9 @@ run did, and confirmations and approvals that wait in the database.
   definition marks it `safe: true` **and** the application is granted `workflows.autonomous` (off by default; an
   approval decided by its timeout counts as autonomous too). Servers that act as a signed-in user (`forward_user`)
   cannot be used: a workflow has no user, so give it a server with `auth: secret` or a connector.
+- A tool step on a call that a rule [sends to a manager](security.md#a-managers-approval) needs its own approval step,
+  decided by somebody that rule accepts and who is not the run's subject nor the one who started it. `safe`,
+  `workflows.autonomous` and a decision by timeout do not lift it.
 - `notify` calls only https or http addresses on a domain of `EVOKAI_WORKFLOW_NOTIFY_ALLOW` (empty: notify is off),
   resolved to public addresses only and pinned to the checked one, with no redirects and no cookies, as knowledge
   fetching does. With `secret_env` the body is signed like inbound webhooks, and `Idempotency-Key` is the step's key.
