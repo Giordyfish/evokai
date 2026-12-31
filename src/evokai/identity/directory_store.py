@@ -362,6 +362,7 @@ class DirectoryRepository:
                     row.name, row.name_key = name, name.casefold()
                 if external_id is not None:
                     row.external_id = external_id or None
+                    row.external_key = external_id.strip().casefold() or None
                 row.updated_at = now
                 await s.flush()
                 s.expunge(row)
@@ -422,6 +423,32 @@ class DirectoryRepository:
         async with self.db.session() as s:
             q = sa.select(g).join(w, w.group_id == g.id).where(w.user_id == user_id)
             return list((await s.execute(q.order_by(g.name_key))).scalars().all())
+
+    async def ids_like(self, names: list[str]) -> dict[str, set[str]]:
+        """The groups whose external id reads like one of these names.
+
+        Returns:
+            The name in lower case, to the ids of the groups.
+        """
+        keys = sorted({x.strip().casefold() for x in names})
+        out: dict[str, set[str]] = {}
+        async with self.db.session() as s:
+            for i in range(0, len(keys), CHUNK):
+                q = sa.select(g).where(g.external_key.in_(keys[i : i + CHUNK]))
+                for row in (await s.execute(q)).scalars():
+                    out.setdefault(str(row.external_key), set()).add(row.id)
+        return out
+
+    async def called(self, names: list[str]) -> list[str]:
+        """The people of the groups with these names.
+
+        Returns:
+            Their ids.
+        """
+        keys = sorted({x.strip().casefold() for x in names if x})
+        async with self.db.session() as s:
+            q = sa.select(w.user_id).join(g, g.id == w.group_id).where(g.name_key.in_(keys))
+            return list((await s.execute(q.distinct())).scalars().all())
 
     async def has_groups(self) -> bool:
         """Whether the directory provisions groups.

@@ -1,8 +1,9 @@
 # The company's directory (SCIM)
 
 A company's directory, such as Microsoft Entra ID or Okta, can tell Evokai who works there, over SCIM 2.0 (RFC 7643 and
-7644). When a person leaves, it deactivates them and everything they have in Evokai ends at once, on every instance. It is
-off until a deployment owner connects one, on the console's **Access** page.
+7644). When a person leaves, it deactivates them, and their sign-ins, their gateway keys and their computers end at once, on
+every instance; the [keys of applications](#the-keys-they-made) they made do not, and an owner is told which they are. It is off
+until a deployment owner connects one, on the console's **Access** page.
 
 The requests this server answers are those the public documentation of Entra ID and Okta describes, and the tests send
 them as documented. **No real directory was connected while building it**: try it with a few people first.
@@ -18,8 +19,8 @@ On *Access*, *Company directory (SCIM)*, **Connect** makes a token and shows it 
 
 The token opens these addresses and nothing else, and these addresses accept nothing else, not even the operator key. Only
 its hash is kept. It can cover people and groups, or people only. **Replace the token** makes a new one, while the old one
-goes on for 24 hours or ends at once. A token may make 3,000 requests a minute; an address that sends 30 wrong tokens in a
-minute waits for the next one.
+goes on for 24 hours or ends at once. A token may make 3,000 requests a minute. After 30 wrong tokens in a minute from an address
+the next wrong ones are answered with 429; the right token always works, also from behind the same proxy.
 
 ### Microsoft Entra ID
 
@@ -64,6 +65,19 @@ person leaves a mark without a name or an e-mail (their external id and a keyed 
 
 An application's own people are not touched: they sign in to the application, not to Evokai.
 
+### The keys they made
+
+Server and admin keys belong to an application, and a service in production may use them: **they keep working when the person who
+made them leaves**. That person has read them, and may still have them. So each key keeps who made it, and:
+
+- the audit entry of the deactivation (`directory.user_deactivate`) lists the live ones by their public prefix (`keysMade`; the
+  first 50, `keysMadeCount` is how many they are), with those made by an admin key of theirs;
+- on *Access*, **Console users** says how many each person made. A deployment owner opens them, sees when each was last used, and
+  revokes the ones to replace.
+
+For a key made before Evokai kept its author the audit log is asked once, at the upgrade. When it does not say, or the e-mail
+it names is of two console users, the author is not known, and *Access* says how many such keys there are.
+
 ## What the directory cannot do
 
 - **Give a role.** Roles come from the sign-in and its [role rules](configuration.md#single-sign-on); roles and groups the directory
@@ -83,7 +97,7 @@ from their next sign-in. It cannot be turned on before the directory has sent so
 ## Groups
 
 The groups of the directory give the [profiles](gateway.md#profiles) of a gateway: name a group in a profile by its name or its
-external id. Once the directory sends groups, for its people they count **instead of** those of the sign-in, and a change counts at
+external id. A group whose name is another group's external id does not count by that name. Once the directory sends groups, for its people they count **instead of** those of the sign-in, and a change counts at
 once, also for who never signs in. Groups inside groups are not opened: Entra ID and Okta send people only.
 
 ## What is supported

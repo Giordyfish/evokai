@@ -2486,6 +2486,28 @@ export interface ConsoleUser {
   createdAt: string
   lastLoginAt: string | null
 }
+/** How many keys of applications the console users made that still work. */
+export interface KeysMade {
+  /** Console user id to how many, only who made some. */
+  users: Record<string, number>
+  /** Live keys nobody knows the author of. */
+  unknown: number
+}
+/** The keys of applications a console user made that still work. */
+export interface UserKeys {
+  items: {
+    id: string
+    application: string
+    kind: 'srv' | 'adm'
+    prefix: string
+    label: string
+    description: string
+    createdAt: string
+    lastUsedAt: string | null
+  }[]
+  /** People's personal gateway keys they made: each is its person's. */
+  gateway: number
+}
 /** Why a person has something or not: the rule, who set it, and its name. */
 export interface PersonReason {
   rule: string

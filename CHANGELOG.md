@@ -36,7 +36,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **The company's directory** (SCIM 2.0): Microsoft Entra ID or Okta can say who works in the company and in which groups. When a
   person leaves, their console logins, their gateway keys, their computers with Evokai Desktop and what is running all end at
   once on every instance, and signing in again does not bring them back. The directory gives nobody a role, matches a console
-  user by the provider's id or a verified e-mail only, and cannot lock out the last owner. Its groups give the profiles of a
+  user by the provider's id or a verified e-mail only, and cannot lock out the last owner. The keys of applications they made
+  keep working, so that no service stops: every key now has its author, and *Access* and the audit log say which are still live. Its groups give the profiles of a
   gateway, without waiting for a sign-in. Its own token, shown once and replaceable, opens nothing else. Off until an owner
   connects it on *Access*. Built on the public documentation, not yet tried with a real directory. See
   [the company's directory](docs/directory.md).

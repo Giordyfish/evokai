@@ -122,6 +122,8 @@ class ApiKey(Base):
     """What the company's directory says of a gateway person (``evokai.identity.directory``)."""
     directory_id: Mapped[str | None] = mapped_column(ID)
     """The person of the directory this gateway person is (``DirectoryUser``), once known."""
+    author: Mapped[str | None] = mapped_column(sa.String(80), index=True)
+    """Who made it (``evokai.identity.made_keys``); None: not known."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS)
@@ -1007,6 +1009,8 @@ class DirectoryGroup(Base):
     name: Mapped[str] = mapped_column(sa.String(300))
     name_key: Mapped[str] = mapped_column(sa.String(300), unique=True)
     """The name in lower case."""
+    external_key: Mapped[str | None] = mapped_column(sa.String(300), index=True)
+    """The external id in lower case."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
 

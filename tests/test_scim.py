@@ -377,8 +377,9 @@ async def test_too_many_requests_and_too_many_guesses(
     good, d.token = d.token, "evk_scim_abc_def"
     for _ in range(scim_routes.MAX_FAILED):
         await d.ask("GET", "/Users", status=401)
-    d.token = good
     await d.ask("GET", "/Users", status=429)
+    d.token = good  # behind the same address: a deactivation still arrives
+    await d.ask("GET", "/Users")
 
 
 async def test_only_deployment_owners_connect_a_directory(sd: Directory, idp: FakeIdp) -> None:  # ruff: ignore[redefined-while-unused]
@@ -706,6 +707,155 @@ async def test_the_directorys_groups_give_the_profiles(gate: Gate) -> None:
     assert await names() == ["Design"]
     await d.ask("DELETE", f"/Groups/{group['id']}", status=204)
     assert await names() == []
+
+
+async def test_members_are_never_emptied_by_mistake(d: Directory) -> None:
+    ada, bob = await d.user(ADA), await d.user(BOB)
+    group = await d.group("Studio", ada["id"], bob["id"])
+    where = f"/Groups/{group['id']}"
+
+    async def members() -> set[str]:
+        return {m["value"] for m in (await d.ask("GET", where)).get("members", [])}
+
+    both = {ada["id"], bob["id"]}
+    for path in ('members[display eq "Anna"]', 'members[value eq ""]'):
+        said = await d.patch(where, {"op": "remove", "path": path}, status=400)
+        assert said["scimType"] == "invalidFilter", path
+        assert await members() == both
+    await d.patch(where, {"op": "remove", "path": "members", "value": []}, status=204)
+    assert await members() == both
+    one = f'members[value eq "{bob["id"]}"]'
+    await d.patch(where, {"op": "remove", "path": one}, status=204)
+    assert await members() == {ada["id"]}
+    await d.patch(where, {"op": "remove", "path": "members"}, status=204)
+    assert await members() == set()
+
+
+async def _profiles(d: Directory, gate: Gate, *groups: str) -> Any:
+    """Profiles by group, and a way to read the ones the person has."""
+    items = [{"id": f"p{i}", "name": g, "groups": [g]} for i, g in enumerate(groups)]
+    r = await d.c.put(f"{GW}/{gate.id}/profiles", json={"items": items}, headers=d.op)
+    assert r.status_code == 200, r.text
+
+    async def names() -> list[str]:
+        r = await d.c.get(f"{GW}/{gate.id}/people", headers=d.op)
+        return next(p["profiles"] for p in r.json()["items"] if p["id"] == gate.key_id)
+
+    return names
+
+
+async def test_a_groups_name_is_not_another_groups_id(gate: Gate) -> None:
+    d = await Directory(gate.env, OPERATOR_KEY).connect()
+    await _known(gate, ADA)
+    ada = await d.user(ADA)
+    names = await _profiles(d, gate, "ext-Admins")
+    await d.group("EXT-admins", ada["id"])
+    assert await names() == ["ext-Admins"]  # nobody else's id: a name like any other
+    admins = await d.group("Admins")
+    assert await names() == []
+    move = {"op": "Replace", "path": "externalId", "value": "other"}
+    await d.patch(f"/Groups/{admins['id']}", move, status=204)
+    assert await names() == ["ext-Admins"]
+    await d.patch(f"/Groups/{admins['id']}", {**move, "value": "ext-Admins"}, status=204)
+    assert await names() == []
+    await d.ask("DELETE", f"/Groups/{admins['id']}", status=204)
+    assert await names() == ["ext-Admins"]
+
+
+async def test_two_changes_at_once_leave_no_old_group(
+    gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    d = await Directory(gate.env, OPERATOR_KEY).connect()
+    await _known(gate, ADA)
+    ada = await d.user(ADA)
+    names = await _profiles(d, gate, "One", "Two")
+    one = await d.group("One", ada["id"])
+    apps = gate.env.svc.store.applications
+    place, between = apps.place_key, [True]
+
+    async def slow(key_id: str, said: Any) -> Any:
+        if between and between.pop():  # the other change lands between the read and the write
+            gone = {"op": "Remove", "path": "members", "value": [{"value": ada["id"]}]}
+            await d.patch(f"/Groups/{one['id']}", gone, status=204)
+        return await place(key_id, said)
+
+    monkeypatch.setattr(apps, "place_key", slow)
+    await d.group("Two", ada["id"])
+    assert await names() == ["Two"]
+
+
+async def test_the_keys_somebody_made_are_told_and_stay(sd: Directory, idp: FakeIdp) -> None:  # ruff: ignore[redefined-while-unused]
+    apps = sd.env.svc.store.applications
+    ada = await sd.user(ADA)
+    await _sign_in(sd.env, idp, _person(ADA, ["evokai-owners"]))
+    app = {**CONSOLE, "X-Evokai-Application": sd.env.app_id}
+    r = await sd.c.post("/agent/v1/admin/keys", json={"kind": "adm", "label": "ci"}, headers=app)
+    assert r.status_code == 200, r.text
+    made = r.json()
+    # What that key makes is theirs too, and stays theirs once the key itself is revoked.
+    by_key = {"Authorization": f"Bearer {made['key']}"}
+    r = await sd.c.post("/agent/v1/admin/keys", json={"kind": "srv", "label": "x"}, headers=by_key)
+    assert r.status_code == 200, r.text
+    second, second_id = r.json()["key"].split("_")[2], r.json()["id"]
+    (user,) = await sd.env.svc.store.console_users.all()
+    where = f"/agent/v1/console/users/{user.id}/keys"
+    sd.c.cookies.clear()
+    said = (await sd.c.get(where, headers=sd.op)).json()
+    assert {k["label"] for k in said["items"]} == {"ci", "x"} and "secret" not in json.dumps(said)
+    first = next(k for k in said["items"] if k["label"] == "ci")
+    assert (await sd.c.delete(f"{where}/{first['id']}", headers=sd.op)).status_code == 200
+    assert (await sd.c.get("/agent/v1/admin/keys", headers=by_key)).status_code == 401
+
+    await sd.off(ada["id"])
+    off = next(x for x in await sd.actions() if x.action == "directory.user_deactivate")
+    assert off.after["keysMade"] == [f"evk_srv_{second}"] and off.after["keysMadeCount"] == 1
+    assert (await apps.key(second_id)).revoked_at is None  # an owner decides
+    r = await sd.c.get("/agent/v1/console/keys-made", headers=sd.op)
+    assert r.json()["users"] == {user.id: 1}
+    (left,) = (await sd.c.get(where, headers=sd.op)).json()["items"]
+    assert (await sd.c.delete(f"{where}/{left['id']}", headers=sd.op)).status_code == 200
+    assert (await sd.c.delete(f"{where}/{left['id']}", headers=sd.op)).status_code == 404
+    assert (await apps.key(second_id)).revoked_at is not None
+    assert "key.revoke" in {x.action for x in await sd.actions()}
+
+
+async def test_only_a_deployment_owner_sees_who_made_keys(sd: Directory, idp: FakeIdp) -> None:  # ruff: ignore[redefined-while-unused]
+    await _sign_in(sd.env, idp, _person(ADA, ["test-ops"]))
+    (user,) = await sd.env.svc.store.console_users.all()
+    adm = {"Authorization": f"Bearer {sd.env.admin_key}"}
+    for method, path in (
+        ("GET", "keys-made"),
+        ("GET", f"users/{user.id}/keys"),
+        ("DELETE", f"users/{user.id}/keys/x"),
+    ):
+        for headers in (CONSOLE, adm, {}):
+            r = await sd.c.request(method, f"/agent/v1/console/{path}", headers=headers)
+            assert r.status_code in {401, 403}, (method, path, headers)
+    r = await sd.c.get("/agent/v1/console/users/nobody/keys", headers=sd.op)
+    assert r.status_code == 404
+
+
+async def test_a_label_that_is_an_address_counts_as_one(gate: Gate) -> None:
+    d = await Directory(gate.env, OPERATOR_KEY).connect()
+    ada = await d.user(ADA)
+    await d.off(ada["id"])
+    people = f"{GW}/{gate.id}/people"
+    r = await d.c.post(people, json={"label": ADA.upper()}, headers=d.op)
+    assert r.status_code >= 400
+    r = await d.c.post(people, json={"label": "Somebody"}, headers=d.op)
+    assert r.status_code == 201, r.text
+    r = await d.c.patch(f"{people}/{r.json()['id']}", json={"label": ADA}, headers=d.op)
+    assert r.status_code >= 400
+    # One who may join is linked by their label, and stays so when it becomes a plain name.
+    bob = await d.user(BOB)
+    r = await d.c.post(people, json={"label": BOB}, headers=d.op)
+    assert r.status_code == 201, r.text
+    key_id = r.json()["id"]
+    r = await d.c.patch(f"{people}/{key_id}", json={"label": "Bob"}, headers=d.op)
+    assert r.status_code == 200, r.text
+    assert (await gate.env.svc.store.applications.key(key_id)).directory_id == bob["id"]
+    await d.off(bob["id"])
+    assert (await gate.env.svc.store.applications.key(key_id)).revoked_at is not None
 
 
 async def test_a_persons_export_has_what_the_directory_says(gate: Gate) -> None:

@@ -4953,7 +4953,7 @@ export const en = {
   // the company's directory
   'what.directory': 'the company\'s directory',
   'dir.title': 'Company directory (SCIM)',
-  'dir.sub': 'Your directory, such as Microsoft Entra ID or Okta, tells Evokai who works with you. When someone leaves, their console sign-ins, their gateway keys and Evokai Desktop end at once.',
+  'dir.sub': 'Your directory, such as Microsoft Entra ID or Okta, tells Evokai who works with you. When someone leaves, their console sign-ins, their gateway keys and Evokai Desktop end at once. The keys of applications they made keep working: they are listed under Console users.',
   'dir.on': 'Connected',
   'dir.connect': 'Connect',
   'dir.replace': 'Replace the token',
@@ -5078,6 +5078,19 @@ export const en = {
   'pv.role.here': 'Role given here',
   'pv.nothing': 'Sees no application.',
   'pv.asOf': 'The roles are those of the last sign-in, {when}.',
+  // Keys a console user made
+  'made.count': { one: '{n} key made', other: '{n} keys made' },
+  'made.title': 'Keys {name} made',
+  'made.sub': 'Server and admin keys of the applications. They keep working when this person leaves, so that no service stops: revoke the ones this person may still have.',
+  'made.key': 'Key',
+  'made.application': 'Application',
+  'made.kind.srv': 'Server key',
+  'made.kind.adm': 'Admin key',
+  'made.never': 'Never',
+  'made.sure': 'Revoke, what uses it stops',
+  'made.none': 'No live key of an application.',
+  'made.gateway': { one: 'They also made {n} personal gateway key for somebody: it is in the gateway.', other: 'They also made {n} personal gateway keys for others: they are in the gateways.' },
+  'made.unknown': { one: '{n} live key of an application has no known author: it was made before Evokai kept it.', other: '{n} live keys of applications have no known author: they were made before Evokai kept it.' },
 } satisfies Record<string, string | Plural>
 
 export type Messages = { [K in keyof typeof en]: (typeof en)[K] extends Plural ? Plural : string }

@@ -102,8 +102,6 @@ async def _caller(request: Request, svc: Services) -> Directory:
     """
     host = request.client.host if request.client else "?"
     failures = f"scim:failures:{hashlib.sha256(host.encode()).hexdigest()[:40]}"
-    if await svc.shared.count(failures) >= MAX_FAILED:
-        raise _busy()
     parsed = parse_scim_token(bearer(request.headers.get("authorization")) or "")
     if parsed is not None:
         prefix, secret = parsed
@@ -114,6 +112,9 @@ async def _caller(request: Request, svc: Services) -> Directory:
                     raise _busy()
                 await svc.shared.set(seen_key(t.id), str(int(time.time())), SEEN_SECONDS)
                 return Directory(t.id, t.prefix, t.groups)
+    # Only now: others behind the same address must not stop the directory with wrong tokens.
+    if await svc.shared.count(failures) >= MAX_FAILED:
+        raise _busy()
     await svc.shared.incr(failures, 60)
     raise ScimError(401, "A valid token is required.", headers={"WWW-Authenticate": "Bearer"})
 
@@ -481,6 +482,7 @@ async def _change_group(
         remove = [i for i in before if i not in keep]
     renamed = change.name is not None and change.name != row.name
     moved = change.external_id is not None and (change.external_id or None) != row.external_id
+    before_id = row.external_id
     if renamed or moved:
         row = await svc.store.directory.put_group(
             row.id, name=change.name, external_id=change.external_id
@@ -488,6 +490,8 @@ async def _change_group(
     if add or remove:
         await svc.store.directory.change_members(row.id, add, remove)
     touched = [*before, *add] if renamed or moved else [*add, *remove]
+    if moved:  # a group called like the old id, or like the new one, counts again or no longer
+        touched += await svc.store.directory.called([before_id or "", row.external_id or ""])
     if touched:
         await provisioning.share_groups(svc, user_ids=touched)
     if add or remove or renamed or moved:
@@ -533,7 +537,9 @@ async def delete_group(request: Request, svc: Services, who: Directory) -> Respo
     row = await _find_group(request, svc)
     ids = await svc.store.directory.members(row.id)
     await svc.store.directory.drop_group(row.id)
-    await provisioning.share_groups(svc, user_ids=ids)
+    # A group called like this one's id may count now.
+    alike = await svc.store.directory.called([row.external_id or ""])
+    await provisioning.share_groups(svc, user_ids=[*ids, *alike])
     await _note(request, who, "group_delete", f"group:{row.id}", name=row.name, removed=len(ids))
     return Response(status_code=204)
 

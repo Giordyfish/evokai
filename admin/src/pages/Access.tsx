@@ -15,8 +15,9 @@ import { Btn, Field, Hero, Panel, Switch, Tag } from '../ui'
 import { AuditLog } from './Audit'
 import { Loads } from './common'
 import { Directory } from './Directory'
+import { keysMade, MadeKeys } from './MadeKeys'
 import { UserView } from './PersonView'
-import { t } from '../i18n'
+import { t, tn } from '../i18n'
 
 const EXAMPLE_ROLES = [
   { claim: 'evokai-owners', role: 'owner', applications: ['*'] },
@@ -213,6 +214,9 @@ function Provider({ view, onSaved }: { view: SsoConfigView; onSaved: (v: SsoConf
 
 function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<void> }) {
   const [view, setView] = useState<ConsoleUser | null>(null)
+  const [keysOf, setKeysOf] = useState<ConsoleUser | null>(null)
+  const made = useLoad(keysMade, [])
+  const many = (u: ConsoleUser): number => made.data?.users[u.id] ?? 0
   const flip = async (u: ConsoleUser) => {
     try {
       await root.deployment.setUserDisabled(u.id, !u.disabled)
@@ -253,6 +257,11 @@ function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<
                     {ago(u.lastLoginAt)}
                   </td>
                   <td class="r">
+                    {many(u) ? (
+                      <Btn sm kind="ghost" onClick={() => setKeysOf(u)}>
+                        {tn('made.count', many(u))}
+                      </Btn>
+                    ) : null}{' '}
                     <Btn sm kind="ghost" onClick={() => setView(u)}>
                       {t('pv.open')}
                     </Btn>{' '}
@@ -268,6 +277,8 @@ function Users({ items, reload }: { items: ConsoleUser[]; reload: () => Promise<
       ) : (
         <p class="hint">{t('access.nobody')}</p>
       )}
+      {made.data?.unknown ? <p class="hint" style="padding:0 18px 14px">{tn('made.unknown', made.data.unknown)}</p> : null}
+      {keysOf ? <MadeKeys u={keysOf} onClose={() => setKeysOf(null)} onChange={made.reload} /> : null}
       {view ? <UserView u={view} onClose={() => setView(null)} /> : null}
     </Panel>
   )

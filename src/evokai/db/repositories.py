@@ -249,8 +249,9 @@ class ApplicationRepository(_Repo):
         label: str = "",
         email: str | None = None,
         description: str = "",
+        author: str | None = None,
     ) -> str:
-        """Store a key's hash.
+        """Store a key's hash (``author``: ``evokai.identity.made_keys.author_of``).
 
         Returns:
             The key id.
@@ -265,6 +266,7 @@ class ApplicationRepository(_Repo):
                 label=label,
                 email=email,
                 description=description,
+                author=author,
             )
             s.add(key)
             return key.id

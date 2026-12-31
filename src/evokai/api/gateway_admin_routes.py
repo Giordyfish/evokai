@@ -35,7 +35,7 @@ from evokai.gateway.checks import ProviderId, initial_policy
 from evokai.gateway.force import ControlId
 from evokai.gateway.tools import TOOLS, ToolId, tool_of
 from evokai.guard import SecurityPolicy
-from evokai.identity import console, provisioning
+from evokai.identity import console, made_keys, provisioning
 from evokai.identity.auth import bearer
 from evokai.identity.models import GatewayPerson
 from evokai.identity.roles import authorize
@@ -519,10 +519,17 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
             "This e-mail already has a live gateway key: a person belongs to one gateway.",
             code="email_taken",
         )
-    await provisioning.may_join(svc, email)
+    address = provisioning.address_of(body.label, email)
+    await provisioning.may_join(svc, address)
     key = generate_gateway_key()
     key_id = await svc.store.applications.add_key(
-        a.gateway.id, key.kind, key.prefix, key.secret_hash, body.label.strip(), email
+        a.gateway.id,
+        key.kind,
+        key.prefix,
+        key.secret_hash,
+        body.label.strip(),
+        email,
+        author=made_keys.author_of(a.login),
     )
     await audit.record(
         request,
@@ -532,8 +539,8 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
         target=f"evk_gw_{key.prefix}",
         after={"label": body.label.strip(), **({"email": email} if email else {})},
     )
-    if email:
-        await provisioning.joined(svc, key_id, email)
+    if address:
+        await provisioning.joined(svc, key_id, address)
     return {"id": key_id, "label": body.label.strip(), "email": email, "key": key.value}
 
 
@@ -587,10 +594,13 @@ async def change_person(
                 "This e-mail already has a live gateway key: a person belongs to one gateway.",
                 code="email_taken",
             )
-        await provisioning.may_join(svc, email)
+    address = provisioning.address_of(label, email)
+    moved = address != provisioning.address_of(row.label, row.email)
+    if moved:
+        await provisioning.may_join(svc, address)
     await svc.store.applications.update_key(row.id, label=label, email=email)
-    if email != row.email:
-        await provisioning.joined(svc, row.id, email)
+    if moved and address:  # without an address they stay who they were: their leaving still counts
+        await provisioning.joined(svc, row.id, address)
     before, after = rules.of_person(row.rules).stored(), None
     if body.rules is not None:
         after = body.rules.stored()

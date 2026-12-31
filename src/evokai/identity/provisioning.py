@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import json
 import logging
+import re
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -31,7 +33,7 @@ from evokai.assistant import delegation
 from evokai.core.errors import Conflict
 from evokai.db import models as m
 from evokai.gateway import ending
-from evokai.identity import directory, sso
+from evokai.identity import directory, made_keys, sso
 from evokai.identity.directory_store import user_of
 from evokai.privacy import Who, revoke_sessions
 
@@ -51,6 +53,9 @@ MICROSOFT = (
 )
 """The issuers whose ``oid`` is the person's id in the directory: elsewhere it is a claim like
 another, which a person might write."""
+
+
+_ADDRESS = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 
 
 class Token(BaseModel):
@@ -151,6 +156,36 @@ async def admit(svc: Any, claims: dict[str, Any], *, console: bool) -> m.Directo
     raise sso.SsoError("left")
 
 
+def same_person(row: m.DirectoryUser, key: m.ApiKey, claims: dict[str, Any]) -> bool:
+    """Whether a gateway key found by e-mail is of the person the provider's ids say.
+
+    An e-mail nobody verified may be anybody's: it never gives somebody another's key.
+
+    Args:
+        row: The person of the directory who signed in.
+        key: The key.
+        claims: The verified ID token's.
+
+    Returns:
+        True for a key already theirs, or that nobody has and whose e-mail is an address the
+        directory gives them, or that the provider itself verified.
+    """
+    if key.directory_id is not None:
+        return key.directory_id == row.id
+    theirs = user_of(row).addresses() if row.deleted_at is None else set()
+    return address_of(key.label, key.email) in {*theirs, verified_email(claims)} - {None}
+
+
+def address_of(label: str, email: str | None) -> str | None:
+    """The e-mail a gateway key is known by.
+
+    Returns:
+        Its own, else its label when that is one; None when it has none.
+    """
+    said = (email or label).strip().lower()
+    return said if _ADDRESS.fullmatch(said) else None
+
+
 async def _last_owner(svc: Any, claims: dict[str, Any]) -> bool:
     """Whether somebody who signs in is a deployment owner already, and the only way in.
 
@@ -228,7 +263,8 @@ async def follow(svc: Any, row: m.DirectoryUser) -> dict[str, Any]:
         row: The person, as they were just stored.
 
     Returns:
-        What it touched, for the audit log: consoleUsers, keysRevoked, consoleKept.
+        What it touched, for the audit log: consoleUsers, keysRevoked, consoleKept, and the keys
+        of applications they made, which go on working (``made_keys.Made.noted``).
     """
     store = svc.store
     cfg, _ = await sso.configured(store, svc.settings, svc.keyring)
@@ -254,9 +290,18 @@ async def follow(svc: Any, row: m.DirectoryUser) -> dict[str, Any]:
         await store.directory.unkeep(row.id)
         for user in users:
             await end_console(svc, user.id)
+    out |= _noted((await made_keys.of(store, sorted(mine))).values())
     out["keysRevoked"] = sum([await ending.revoke(svc, k) for k in keys])
     await svc.auth.forget_cached_keys()  # also what each instance knew of their e-mail
     return out
+
+
+def _noted(made: Iterable[made_keys.Made]) -> dict[str, Any]:
+    whole = made_keys.Made()
+    for x in made:
+        whole.keys += x.keys
+        whole.gateway += x.gateway
+    return whole.noted()
 
 
 async def _keys(svc: Any, row: m.DirectoryUser) -> list[m.ApiKey]:
@@ -365,22 +410,45 @@ async def share_groups(
     """
     store = svc.store
     provisioned = await store.directory.has_groups()
-    gateways: dict[str, m.Application | None] = {}
     changed = False
     for key in await store.directory.linked_keys(user_ids=user_ids, gateway_id=gateway_id):
         before = key.directory or {}
         if not provisioned and before.get("from") != SAID:
             continue  # what their sign-in said counts
-        if key.application_id not in gateways:
-            gateways[key.application_id] = await store.applications.get(key.application_id)
-        gw = gateways[key.application_id]
-        if gw is None:
+        mine = await _groups_now(svc, key)
+        if mine is None or (
+            mine == list(before.get("groups") or []) and before.get("from") == SAID
+        ):
             continue
-        rows = await store.directory.groups_of(key.directory_id)
-        names = [x for r in rows for x in (r.name, r.external_id) if x]
-        mine = directory.kept(gw, names)
-        if mine != list(before.get("groups") or []) or before.get("from") != SAID:
+        # Two changes at once: who writes last reads again after writing, so what stays is never
+        # what the other one read before its own change.
+        while mine is not None:
             await store.applications.place_key(key.id, directory.said(mine, SAID))
-            changed = True
+            now = await _groups_now(svc, key)
+            mine = now if now != mine else None
+        changed = True
     if changed:
         await svc.auth.forget_cached_keys()
+
+
+async def _groups_now(svc: Any, key: m.ApiKey) -> list[str] | None:
+    """The groups a gateway person gets profiles by, as the directory has them at this moment.
+
+    A profile names a group by its id or its name. A group called like another one's id does not
+    stand in for it: whoever may name a group would choose the rules that hold for them.
+
+    Returns:
+        Them; None when the gateway is not there any more.
+    """
+    gw = await svc.store.applications.get(key.application_id)
+    if gw is None:
+        return None
+    rows = await svc.store.directory.groups_of(key.directory_id)
+    taken = await svc.store.directory.ids_like([r.name for r in rows])
+    names = []
+    for r in rows:
+        if taken.get(r.name_key, {r.id}) <= {r.id}:
+            names.append(r.name)
+        if r.external_id:
+            names.append(r.external_id)
+    return directory.kept(gw, names)

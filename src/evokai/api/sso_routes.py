@@ -25,7 +25,7 @@ from evokai.api.deps import admin_app, operator, services
 from evokai.core import changes
 from evokai.core.errors import BadRequest, NotFound
 from evokai.db import models as m
-from evokai.identity import console, provisioning, sso
+from evokai.identity import console, made_keys, provisioning, sso
 from evokai.identity.models import AppPrincipal
 from evokai.services import Services
 
@@ -329,13 +329,15 @@ async def patch_user(user_id: str, body: UserPatch, request: Request, svc: Svc) 
     if before is None or not await svc.store.console_users.set_disabled(user_id, body.disabled):
         raise NotFound()
     await svc.auth.forget_user(user_id)
+    made = await made_keys.of(svc.store, [user_id]) if body.disabled else {}
     await audit.record(
         request,
         deployment_actor(request, svc),
         "console_user.disable" if body.disabled else "console_user.enable",
         target=before.email,
         before={"disabled": before.disabled},
-        after={"disabled": body.disabled},
+        # The keys they made go on working.
+        after={"disabled": body.disabled} | (made[user_id].noted() if made else {}),
     )
     after = await svc.store.console_users.get(user_id)
     assert after is not None  # ruff: ignore[assert] (just updated)

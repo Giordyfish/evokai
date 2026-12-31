@@ -4951,7 +4951,7 @@ export const it: Messages = {
   // the company's directory
   'what.directory': 'la directory aziendale',
   'dir.title': 'Directory aziendale (SCIM)',
-  'dir.sub': 'La tua directory, per esempio Microsoft Entra ID o Okta, dice a Evokai chi lavora con te. Quando una persona se ne va, i suoi accessi alla console, le sue chiavi dei gateway ed Evokai Desktop finiscono subito.',
+  'dir.sub': 'La tua directory, per esempio Microsoft Entra ID o Okta, dice a Evokai chi lavora con te. Quando una persona se ne va, i suoi accessi alla console, le sue chiavi dei gateway ed Evokai Desktop finiscono subito. Le chiavi delle applicazioni che ha creato continuano a funzionare: sono elencate in Utenti della console.',
   'dir.on': 'Collegata',
   'dir.connect': 'Collega',
   'dir.replace': 'Sostituisci il token',
@@ -5076,4 +5076,17 @@ export const it: Messages = {
   'pv.role.here': 'Ruolo dato qui',
   'pv.nothing': 'Non vede nessuna applicazione.',
   'pv.asOf': 'I ruoli sono quelli dell\'ultimo accesso, {when}.',
+  // Keys a console user made
+  'made.count': { one: '{n} chiave creata', other: '{n} chiavi create' },
+  'made.title': 'Chiavi create da {name}',
+  'made.sub': 'Chiavi server e admin delle applicazioni. Continuano a funzionare quando la persona se ne va, così nessun servizio si ferma: revoca quelle che potrebbe avere ancora.',
+  'made.key': 'Chiave',
+  'made.application': 'Applicazione',
+  'made.kind.srv': 'Chiave server',
+  'made.kind.adm': 'Chiave admin',
+  'made.never': 'Mai',
+  'made.sure': 'Revoca, ciò che la usa si ferma',
+  'made.none': 'Nessuna chiave attiva di un\'applicazione.',
+  'made.gateway': { one: 'Ha creato anche {n} chiave personale di gateway per qualcuno: si trova nel gateway.', other: 'Ha creato anche {n} chiavi personali di gateway per altri: si trovano nei gateway.' },
+  'made.unknown': { one: 'Di {n} chiave attiva di un\'applicazione non si conosce l\'autore: è stata creata prima che Evokai lo registrasse.', other: 'Di {n} chiavi attive di applicazioni non si conosce l\'autore: sono state create prima che Evokai lo registrasse.' },
 }

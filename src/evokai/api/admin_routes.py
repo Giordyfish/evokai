@@ -55,7 +55,7 @@ from evokai.db import models as m
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import known_locales, locale_of, pack
-from evokai.identity import roles
+from evokai.identity import made_keys, roles
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import EMPTY, defaults_of, of_application, resolve_agent
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
@@ -492,6 +492,7 @@ async def create_key(body: KeyRequest, svc: Svc, a: Admin, request: Request) -> 
         key.secret_hash,
         body.label,
         description=description,
+        author=made_keys.author_of(a),
     )
     await audit.record(
         request,
@@ -560,6 +561,7 @@ async def rotate_key(key_id: str, svc: Svc, a: Admin, request: Request) -> dict[
         key.secret_hash,
         old.label,
         description=old.description or "",
+        author=made_keys.author_of(a),
     )
     await audit.record(request, a, "key.rotate", target=key.prefix, before={"replaces": old.prefix})
     return {"id": new_id, "key": key.value, "replaces": old.id}

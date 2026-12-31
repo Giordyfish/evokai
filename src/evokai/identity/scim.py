@@ -396,18 +396,32 @@ def group_change(steps: list[Operation]) -> GroupChange:
     return out
 
 
+def _one_member(said: str) -> list[str]:
+    """The member a filter means: ``value eq "<id>"`` and nothing else.
+
+    Returns:
+        Their id.
+
+    Raises:
+        ScimError: It says something else, which must never be read as everybody.
+    """
+    conditions = parse(said)
+    if len(conditions) != 1 or conditions[0].path != "value" or not conditions[0].value:
+        raise ScimError(400, "Members are chosen by «value eq» only.", "invalidFilter")
+    return [conditions[0].value]
+
+
 def _group_step(out: GroupChange, s: Operation) -> None:
     if s.path == "displayname" and s.op != "remove":
         out.name = group_name(s.value)
     elif s.path == "externalid":
         out.external_id = "" if s.op == "remove" else text(s.value, "externalId")
     elif s.path == "members":
-        ids = [c.value for c in parse(s.filter) if c.path == "value"] if s.filter else []
-        ids = ids or member_ids(s.value)
+        ids = _one_member(s.filter) if s.filter else member_ids(s.value)
         if s.op == "add":
             out.remove -= set(ids)
             out.add = list(dict.fromkeys([*out.add, *ids]))
-        elif s.op == "remove" and ids:
+        elif s.op == "remove" and (s.filter or s.value is not None):  # an empty list: nobody
             out.remove |= set(ids)
             out.add = [i for i in out.add if i not in ids]
         elif s.op == "replace" and s.filter:
