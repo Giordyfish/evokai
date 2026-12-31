@@ -1515,6 +1515,31 @@ async def test_what_is_approved_in_a_run_is_what_runs(env: Env) -> None:
     assert len(env.mcp.calls) == 1
 
 
+async def test_a_manager_s_correction_is_what_runs(env: Env) -> None:
+    await _setup(env)
+    await _ask_rules(env, MANAGER)
+    env.script.add("function:writer", ["9000"], ["9000"])
+    price = {"id": "price", "kind": "agent", "agent": "writer", "input": "How much?"}
+    close = {**_mutating(approval="ok")["steps"][0]}
+    close["arguments"] = {"amount": "{{ steps.ok.output.values }}"}
+    await _put(env, {"name": "close", "steps": [price, {**OK, "edit": {"from": "price"}}, close]})
+    for values, amount in (("250", "250"), (None, "9000")):
+        run = await _start(env, "close", subject="u1")
+        await env.svc.workflows.drain()
+        (a,) = await _approvals(env)
+        assert a["calls"][0]["arguments"] == [{"name": "amount", "value": "9000"}]
+        body: dict[str, Any] = {"values": values} if values else {}
+        url = f"/agent/v1/workflows/approvals/{a['id']}"
+        r = await env.client.post(f"{url}/preview", json=body, headers=_srv(env))
+        assert r.json()["calls"][0]["arguments"] == [{"name": "amount", "value": amount}]
+        body |= {"decision": "approve", "by": {"name": "Bob", "subject": "u2"}}
+        r = await env.client.post(url, json=body, headers=_srv(env))
+        assert r.status_code == 200, r.text
+        assert r.json()["calls"][0]["arguments"] == [{"name": "amount", "value": amount}]
+        assert (await _outcome(env, run))[0] == "done"
+        assert env.mcp.calls[-1] == ("order_refund", {"amount": amount})
+
+
 async def test_an_amount_not_known_yet_is_not_approved(env: Env) -> None:
     await _setup(env)
     await _ask_rules(env, MANAGER)

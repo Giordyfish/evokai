@@ -268,6 +268,10 @@ admin.prompts.put("assistant", "You are ...")  # returns the version
 admin.security.put({"mode": "enforce", "tools": {"deny": ["crm_delete_client"]}})
 admin.security.events(control="input.", limit=50)
 
+p = admin.rule_sets.preview("customer_care", {"limit": "500"})  # ready-made rules: what would change
+admin.rule_sets.apply(p)                                        # they only add
+check = admin.verify_audit()                                    # the audit log's hash chain: ok, problems
+
 admin.grants.get()
 admin.grants.change([{"kind": "model", "name": "openai:gpt-5", "value": "off"}])
 admin.grants.change([{"kind": "code", "name": "*", "value": True}])  # code_run, off until granted

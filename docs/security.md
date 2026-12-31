@@ -196,6 +196,7 @@ A rule with `effect: manager` sends the call to somebody else than the person wh
    [Slack or Teams](channels/README.md#approvals-on-slack-and-teams). The chat shows a card with its state; the agent is
    told that the call waits and goes on.
 3. Somebody approves or rejects it, with a comment if they like. The card in the chat follows.
+   Whoever decides reads **every argument of the call**, with its value, below what the label says: a label never hides one.
 4. **The person runs an approved call** with *Run now* on the card, or gives it up. It runs once, as them, with
    exactly the arguments that were approved: the call is kept encrypted with a digest, and nothing the model writes later
    changes it.
@@ -212,9 +213,12 @@ A rule with `effect: manager` sends the call to somebody else than the person wh
 - **Nobody approves their own request**, whatever their role and wherever they decide. The service compares what it
   knows of the two people, kept only as keyed hashes: the application's own id of the person (`subject`), the `email` of
   the [session token](configuration.md#applications-keys-and-tokens), the claims of a forwarded credential, the Slack or
-  Teams user and their address, the console login. **When nothing they have in common tells them apart the decision is
-  refused** (403 `requester_unknown`): send `email` with the session token if managers decide in the console, on Slack or
-  on Teams.
+  Teams user and their address, the console login. **When nothing tells them apart the decision is refused** (403
+  `requester_unknown`): send `email` with the session token if managers decide in the console, on Slack or on Teams.
+  Two people differ only when the application gave an id of its own for both, or when both have an address somebody vouches
+  for: the token's `email`, `by.email`, the profile of Slack or Teams, the console's sign-in. The claims of a forwarded
+  credential, whose signature Evokai does not check, and an id that looks like an address are used only to find that two
+  people are the same one.
 - **Who decides.** In the console, somebody signed in with single sign-on whose role suits every `manager` rule that
   sent the call, whichever level wrote it; a shared key, the console's assistant and programs connected to the admin MCP
   server cannot (403 `person_required`). Through the server API the application vouches for one of its users:
@@ -226,12 +230,17 @@ A rule with `effect: manager` sends the call to somebody else than the person wh
   the service can take the approved call. When the turn stops before the call was sent, the approval is given back;
   after that it is used, also when the server answers with an error.
 - **Elsewhere.** Server runs, the OpenAI-compatible API and subagents have nobody to show the request to: the tool is not offered to
-  them. A [workflow](workflows.md#security-and-limits) needs an approval step, decided by somebody the rule accepts. A
+  them. A [workflow](workflows.md#security-and-limits) needs an approval step that shows the call as it will run, decided by
+  somebody the rule accepts who is surely not the one who asked. A
   tool [shared with people's AI apps](data-door.md#confirmations) waits for a manager in the console.
   [AG-UI](ag-ui.md#human-in-the-loop) carries the request and resumes with its id.
 - **How many.** A person has at most 20 requests waiting; the same call asked twice in a conversation is one request.
 - **Kept** 90 days from when it was asked for, deleted with the conversation and with the person, and in the person's export
-  (`callApprovals`). Every request, decision and run is in the audit log, without the arguments.
+  (`callApprovals`).
+- **In the audit log**, without the arguments: the request (`call.approval.request`), the decision
+  (`workflow.approval.decide`), the run and how it ended (`call.approval.run`, `call.approval.end` with `done`, `failed` or
+  `unknown`), and a request given up (`call.approval.withdraw`). The person is a keyed hash there. A request that expires
+  leaves no entry: nobody did anything.
 
 What it does not do: it cannot know that two addresses or ids that never appear together are the same person, so give each person
 one address. The addresses of an identity provider count as true: if people can write their own there, they can write
@@ -258,10 +267,13 @@ somebody else's. A decision is not undone when the manager loses their role befo
 ```
 
 - **What cannot be read never passes silently.** A missing argument, a text that is not one number, and a number that
-  can be read in two ways (`1.500` is fifteen hundred in Italian and one and a half in English) count as amounts the
+  can be read in two ways (`1.500` and `1,500` are fifteen hundred to some and one and a half to others, and so is any
+  number with one comma and exactly three digits after it, such as `1500,500`) count as amounts the
   rule is about: it asks, or it refuses and tells the agent to write plain digits. `1500`, `1500.00`, `1500,5`,
   `1.500,00`, `1,500.00`, `1.500.000` and `1 500,00` say one thing only and are read. An exception (`default`) works
   the other way round: it needs an amount it can read.
+- **The tool must read the amount the same way.** Evokai judges `1500,5` as fifteen hundred and a half; a tool that drops
+  the comma would move fifteen thousand. Declare the argument as a number in the tool's schema: it is safer than a text.
 - **The sign does not hide an amount**: `-5000` counts like `5000` too.
 - **Currencies are never converted.** With `currency`, a call in another currency, or one that does not say, cannot be
   compared and counts as over the limit. Write the same rule once per currency you accept: each then judges its own.
@@ -273,7 +285,13 @@ somebody else's. A decision is not undone when the manager loses their role befo
   the money moved; it does not count while it waits or when it is refused. Two calls at the same moment, on any copy of
   the service, see each other: at worst both are stopped. Calls without a person (a server run with no subject, a
   scheduled workflow) share one total per workflow or for the application. Only a person's own calls add up: several
-  people, or amounts split between two tools under different argument names, need their own rules.
+  people, or amounts split between two tools under different argument names, need their own rules. For the tools an
+  application shares with people's AI apps, a person is the address of their gateway key: a new key goes on with the same total. A
+  key without an address has a total of its own.
+- **Rules for people with a tag** (`tags`) hold for everybody where nobody says the person's tags, if they limit, refuse
+  or send to a manager: tools shared with people's AI apps, [A2A](a2a.md) calls, Slack, Teams and e-mail. A plain `ask`
+  with tags does not, and an exception (`default`) with tags lifts nothing there. A workflow's run has the tags it was
+  started with.
 - **It counts from when the rule is saved**, and only amounts it could read: a call the person confirmed though its
   amount was unclear adds nothing. The amounts are kept for 31 days in `evokai_call_amounts`; erasing the person
   erases them.

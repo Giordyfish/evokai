@@ -2349,6 +2349,8 @@ export const en = {
   'ap.s.approved': 'approved',
   'ap.s.rejected': 'rejected',
   'ap.s.cancelled': 'cancelled',
+  'ap.call': 'What {tool} receives',
+  'ap.callUnknown': 'Some values are not known yet. If a rule sends this call to a manager, this approval is not enough for it.',
   'ap.who': 'Who decides: {roles}.',
   'ap.groups': 'Through the application: {groups}.',
   'ap.openRun': 'Open the run',

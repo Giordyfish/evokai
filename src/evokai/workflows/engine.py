@@ -182,6 +182,23 @@ def mask_value(value: Any, keep: frozenset[str] = frozenset()) -> Any:
     return value
 
 
+def calls_view(calls: list[Any] | None) -> list[dict[str, Any]]:
+    """The tool calls an approval covers, as whoever decides reads them.
+
+    Returns:
+        ``{step, tool, arguments, complete}`` each; not complete: something was not known yet.
+    """
+    return [
+        {
+            "step": c.get("step") or "",
+            "tool": c.get("tool") or "",
+            "arguments": c.get("arguments") or [],
+            "complete": bool(c.get("digest")),
+        }
+        for c in calls or []
+    ]
+
+
 def run_tags(run: m.WorkflowRun, defn: WorkflowDef) -> list[str]:
     """The tags of what a run does: its agent steps' usage, and the rules about people with a tag.
 
@@ -2008,7 +2025,7 @@ class WorkflowService:
         """What approving with a correction would do, without deciding anything.
 
         Returns:
-            question, summary, details, changes.
+            question, summary, details, calls, changes.
 
         Raises:
             NotFound: No such approval.
@@ -2024,7 +2041,7 @@ class WorkflowService:
             correction = await self._correction(s, row, True, values)
             if correction:
                 shown |= await self._recorded(s, row, correction["corrected"])
-        shown.pop("calls", None)
+        shown["calls"] = calls_view(shown.get("calls") or row.calls)
         return {**shown, "changes": correction.get("changes") or []}
 
     @staticmethod

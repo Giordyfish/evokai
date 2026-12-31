@@ -255,6 +255,25 @@ export function Decision({ app, a, onDecided, back }: { app: ConsoleApplication;
             </ul>
           </Part>
         ) : null}
+        {(shown.calls ?? []).map((call, i) =>
+          call.arguments.length ? (
+            <Part key={i} title={t('ap.call', { tool: call.tool })}>
+              <dl class={`vals card ${stale ? 'stale' : ''}`}>
+                {call.arguments.map((f, n) => (
+                  <div key={n} class={isLong(f.value) ? 'wide' : undefined}>
+                    <dt>{f.name}</dt>
+                    <dd>{f.value}</dd>
+                  </div>
+                ))}
+              </dl>
+              {call.complete ? null : (
+                <p class="hint" style="margin:8px 0 0">
+                  {t('ap.callUnknown')}
+                </p>
+              )}
+            </Part>
+          ) : null,
+        )}
         {details.length || a.edit ? (
           <Part
             title={t('td.values')}

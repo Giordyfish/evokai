@@ -22,6 +22,7 @@ from evokai.models import (
     AskRule,
     AskRulesBody,
     AskRulesView,
+    AuditCheck,
     BugReport,
     CallApproval,
     CompliancePack,
@@ -51,6 +52,9 @@ from evokai.models import (
     PreviewBody,
     PromptBody,
     PromptVersion,
+    RuleSet,
+    RuleSetApplied,
+    RuleSetPreview,
     RunRequest,
     RunResult,
     SecurityAlertPlace,
@@ -305,6 +309,32 @@ def ask_rules_put(rules: Sequence[AskRule | Mapping[str, Any]]) -> Call[AskRules
         one(AskRulesView),
         body=body(AskRulesBody, {"rules": [body(AskRule, r) for r in rules]}),
     )
+
+
+def rule_sets_list() -> Call[list[RuleSet]]:
+    return _admin("GET", "/rule-sets", items(RuleSet))
+
+
+def rule_sets_preview(set_id: str, values: Mapping[str, str] | None) -> Call[RuleSetPreview]:
+    return _admin(
+        "POST",
+        f"/rule-sets/{seg(set_id)}/preview",
+        one(RuleSetPreview),
+        body={"values": dict(values or {})},
+    )
+
+
+def rule_sets_apply(preview: RuleSetPreview, force: bool) -> Call[RuleSetApplied]:
+    return _admin(
+        "POST",
+        f"/rule-sets/{seg(preview.id)}/apply",
+        one(RuleSetApplied),
+        body={"values": preview.values, "base": preview.base, "force": force},
+    )
+
+
+def audit_verify(expect: str | None) -> Call[AuditCheck]:
+    return _admin("GET", "/audit/verify", one(AuditCheck), params={"expect": expect})
 
 
 def grants_get() -> Call[GrantView]:

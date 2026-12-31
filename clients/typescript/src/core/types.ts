@@ -3103,6 +3103,16 @@ export interface WorkflowStepState {
   meta: Record<string, unknown>
   capPct: number
 }
+/** A tool call somebody approves. */
+export interface ApprovalCall {
+  /** The tool step of the run; empty for a `tool` approval. */
+  step: string
+  tool: string
+  /** In order; two may have the same name. */
+  arguments: ConfirmField[]
+  /** False when something was not known yet: such an approval does not stand for a manager's. */
+  complete: boolean
+}
 export interface WorkflowApproval {
   id: string
   /** `tool`: a call that a rule sent to a manager, from a conversation (no run: `runId` and `step` are empty). */
@@ -3122,7 +3132,10 @@ export interface WorkflowApproval {
   question: string
   /** What will happen, one line each. */
   summary: string[]
+  /** Of a `workflow` approval: what its step adds. Empty for a `tool` one, whose arguments are in `calls`. */
   details: Record<string, unknown>
+  /** The tool calls it is about, each with every argument, whatever `summary` says of them. */
+  calls: ApprovalCall[]
   approvers: { roles?: string[]; groups?: string[] }
   onTimeout: 'approve' | 'reject'
   expiresAt: string | null
@@ -3154,6 +3167,7 @@ export interface WorkflowApprovalPreview {
   question: string
   summary: string[]
   details: Record<string, unknown>
+  calls: ApprovalCall[]
   changes: WorkflowChange[]
 }
 export interface WorkflowRunDetail extends WorkflowRun {
@@ -3169,6 +3183,11 @@ export interface WorkflowStart {
   input?: Record<string, unknown>
   /** Whose data the run handles (erased with them). */
   subject?: string
+  /**
+   * The e-mail address of the person it is started for, kept only as a keyed hash: they never approve a call of theirs
+   * that a rule sends to a manager, and without it a manager who decides in the console cannot be told from them.
+   */
+  email?: string
   tags?: string[]
   /** The same key starts at most one run. */
   idempotencyKey?: string

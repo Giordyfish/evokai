@@ -2347,6 +2347,8 @@ export const it: Messages = {
   'ap.s.approved': 'approvata',
   'ap.s.rejected': 'rifiutata',
   'ap.s.cancelled': 'annullata',
+  'ap.call': 'Che cosa riceve {tool}',
+  'ap.callUnknown': 'Alcuni valori non sono ancora noti. Se una regola richiede un responsabile per questa chiamata, questa approvazione non basta.',
   'ap.who': 'Chi decide: {roles}.',
   'ap.groups': 'Tramite l’applicazione: {groups}.',
   'ap.openRun': 'Apri l’esecuzione',

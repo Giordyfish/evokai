@@ -1083,6 +1083,74 @@ class AskRulesView(SnakeModel):
     """The MCP tools the rules can name: name, server, mutating, description."""
 
 
+class RuleSetField(WireModel):
+    """What a ready-made set needs filled in."""
+
+    id: str
+    kind: str = ""
+    """``tools`` (names or patterns separated by commas), ``argument``, ``limit``, ``currency``."""
+    default: str = ""
+
+
+class RuleSet(WireModel):
+    """Ready-made rules: ``customer_care``, ``sales``, ``hr``."""
+
+    id: str
+    fields: list[RuleSetField] = Field(default_factory=list)
+
+
+class RuleSetPreview(WireModel):
+    """What a ready-made set would change: it only adds."""
+
+    id: str
+    base: str
+    """To apply exactly this."""
+    values: dict[str, str] = Field(default_factory=dict)
+    changes: bool = False
+    modes: list[dict[str, Any]] = Field(default_factory=list)
+    settings: list[dict[str, Any]] = Field(default_factory=list)
+    rules: list[dict[str, Any]] = Field(default_factory=list)
+    """The rules to add, each with the application's tools it is about."""
+    kept: list[str] = Field(default_factory=list)
+    """Rules of the set already there: left as they are."""
+    agents: list[dict[str, Any]] = Field(default_factory=list)
+    """Agents whose own policy is looser than the set."""
+
+
+class RuleSetApplied(WireModel):
+    """What applying a ready-made set changed."""
+
+    applied: bool
+    modes: int = 0
+    settings: int = 0
+    rules: int = 0
+
+
+class AuditProblem(WireModel):
+    """Something wrong in the audit log's hash chain (``kind``: docs/security.md)."""
+
+    kind: str
+    seq: int | None = None
+    id: str | None = None
+
+
+class AuditCheck(WireModel):
+    """The check of the hash chain of the application's audit log."""
+
+    chain: str
+    ok: bool
+    checked: int = 0
+    first: int | None = None
+    last: int | None = None
+    head: str | None = None
+    """``number:mac`` of the last entry: noted elsewhere, it shows a log put back to an earlier
+    moment."""
+    before_chain: int = 0
+    deleted_up_to: int = 0
+    erased: int = 0
+    problems: list[AuditProblem] = Field(default_factory=list)
+
+
 class AskRulesBody(SnakeModel):
     """The application's rules, in order (they replace the current ones)."""
 

@@ -12,15 +12,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 - **Amount limits.** A confirmation rule can compare an amount of the call exactly: more than, at least, less than, at most or
   between, with a currency when you name one. Over the limit the call waits for the person, or is refused and the agent is told
-  why, so it goes on. A missing amount, or one that can be read in two ways such as `1.500`, never passes silently. A limit can
+  why, so it goes on. A missing amount, or one that can be read in two ways such as `1.500` or `1500,500`, never passes silently. A limit can
   also be on a person's total over a day, a week or a month, which catches an amount split into several calls. A lower level
   still cannot lift what a higher one asks or refuses. Edit the rules in Permissions and in the agent editor. See
   [Amount limits](docs/security.md#amount-limits).
 - **A manager's approval in the chat.** A confirmation rule can send a call to somebody else: the person confirms it, a card in
   the chat shows that it waits, and a manager approves or rejects it in the console's Approvals page, in the application's own
-  interface, or on Slack and Teams. Once approved the person runs it, once, with exactly the approved values, and every check is
+  interface, or on Slack and Teams. The manager reads every argument, whatever the label says. Once approved the person runs it, once, with exactly the approved values, and every check is
   made again. Nobody approves their own request: when Evokai cannot tell the two people apart, it refuses. Add the person's
-  `email` to the session token if managers decide in the console, on Slack or on Teams. See
+  `email` to the session token, and to the start of a workflow, if managers decide in the console, on Slack or on Teams. See
   [A manager's approval](docs/security.md#a-managers-approval).
 - **New and changed tools of MCP servers.** Evokai can keep a fingerprint of every tool and show what changed, before and after:
   the description, the arguments, whether it says it changes data. With `monitor` a change is a security event; with `enforce` a
@@ -29,7 +29,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   [New and changed tools](docs/security.md#new-and-changed-tools).
 - **Ready-made rules** for customer care, sales and HR, on the Permissions page: protections, confirmations and amount limits in one
   step. A preview shows what would change and which of your tools each rule is about. They only add: nothing the application has is
-  removed or loosened. See [Ready-made rules](docs/security.md#ready-made-rules).
+  removed or loosened. The TypeScript and Python clients have them. See [Ready-made rules](docs/security.md#ready-made-rules).
 - **Security alerts.** Choose which security events matter, how many and in how long: Evokai sends a message to a signed webhook,
   Slack or Teams. A burst is one message, followed by a quiet period, and a delivery that fails is tried again. A message has
   counts, controls and times, never a person or what they wrote. The console shows how each delivery went and sends a test. No rule

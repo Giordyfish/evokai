@@ -40,7 +40,7 @@ from evokai.sessions.approvals import asked_by
 from evokai.sessions.limits import month_cap_usd
 from evokai.workflows import definitions as wd
 from evokai.workflows.cron import Cron, CronError
-from evokai.workflows.engine import mask_value
+from evokai.workflows.engine import calls_view, mask_value
 from evokai.workflows.mail import watch_view
 
 admin = APIRouter(prefix="/v1/admin/workflows", tags=["workflows"])
@@ -240,15 +240,7 @@ def approval_view(
             if a.edit_schema is not None
             else None
         ),
-        "calls": [
-            {
-                "step": c.get("step"),
-                "tool": c.get("tool"),
-                "arguments": c.get("arguments") or [],
-                "complete": bool(c.get("digest")),
-            }
-            for c in a.calls or []
-        ],
+        "calls": calls_view(a.calls),
         **_corrected(a),
         **call_view(svc, a, role=role, console=console),
         **_who(svc, app, a.subject, console),

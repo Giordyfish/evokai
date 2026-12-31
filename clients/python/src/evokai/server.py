@@ -30,6 +30,7 @@ from evokai.models import (
     AppPatch,
     AskRule,
     AskRulesView,
+    AuditCheck,
     BugReport,
     ClientToolDef,
     CompliancePack,
@@ -52,6 +53,9 @@ from evokai.models import (
     ModuleChoice,
     NewKey,
     PromptVersion,
+    RuleSet,
+    RuleSetApplied,
+    RuleSetPreview,
     RunAttachment,
     RunMessage,
     RunRequest,
@@ -446,6 +450,7 @@ class Admin:
         self.keys = AdminKeys(server)
         self.grants = AdminGrants(server)
         self.ask_rules = AdminAskRules(server)
+        self.rule_sets = AdminRuleSets(server)
         self.agents = AdminAgents(server)
         self.mcp_servers = AdminMcpServers(server)
         self.skills = AdminSkills(server)
@@ -480,6 +485,17 @@ class Admin:
     ) -> UsageSummary:
         """Turns, fallback answers, time to the first word, subjects and tags of a period."""
         return self._s._send(calls.usage_summary(from_, to, tag, agent))
+
+    def verify_audit(self, *, expect: str | None = None) -> AuditCheck:
+        """Check the hash chain of the application's audit log.
+
+        Args:
+            expect: A ``head`` noted at an earlier check: a log put back to before it is found.
+
+        Returns:
+            Whether it holds, and every problem found.
+        """
+        return self._s._send(calls.audit_verify(expect))
 
     def export(self) -> ExportedConfig:
         """The application as a config file (secrets left out)."""
@@ -546,6 +562,25 @@ class AdminAskRules:
             The new view.
         """
         return self._s._send(calls.ask_rules_put(rules))
+
+
+class AdminRuleSets:
+    """Ready-made rules for customer care, sales and HR: they only add to what is there."""
+
+    def __init__(self, server: EvokaiServer) -> None:
+        self._s = server
+
+    def list(self) -> builtins.list[RuleSet]:
+        """The sets, and what each needs filled in."""
+        return self._s._send(calls.rule_sets_list())
+
+    def preview(self, set_id: str, values: Mapping[str, str] | None = None) -> RuleSetPreview:
+        """What a set would change, without changing anything."""
+        return self._s._send(calls.rule_sets_preview(set_id, values))
+
+    def apply(self, preview: RuleSetPreview, *, force: bool = False) -> RuleSetApplied:
+        """Apply what was previewed (409 ``changed`` when something changed since)."""
+        return self._s._send(calls.rule_sets_apply(preview, force))
 
 
 class AdminGrants:
@@ -1114,6 +1149,7 @@ class AsyncAdmin:
         self.keys = AsyncAdminKeys(server)
         self.grants = AsyncAdminGrants(server)
         self.ask_rules = AsyncAdminAskRules(server)
+        self.rule_sets = AsyncAdminRuleSets(server)
         self.agents = AsyncAdminAgents(server)
         self.mcp_servers = AsyncAdminMcpServers(server)
         self.skills = AsyncAdminSkills(server)
@@ -1148,6 +1184,17 @@ class AsyncAdmin:
     ) -> UsageSummary:
         """Turns, fallback answers, time to the first word, subjects and tags of a period."""
         return await self._s._send(calls.usage_summary(from_, to, tag, agent))
+
+    async def verify_audit(self, *, expect: str | None = None) -> AuditCheck:
+        """Check the hash chain of the application's audit log.
+
+        Args:
+            expect: A ``head`` noted at an earlier check: a log put back to before it is found.
+
+        Returns:
+            Whether it holds, and every problem found.
+        """
+        return await self._s._send(calls.audit_verify(expect))
 
     async def export(self) -> ExportedConfig:
         """The application as a config file (secrets left out)."""
@@ -1214,6 +1261,25 @@ class AsyncAdminAskRules:
             The new view.
         """
         return await self._s._send(calls.ask_rules_put(rules))
+
+
+class AsyncAdminRuleSets:
+    """Ready-made rules for customer care, sales and HR: they only add to what is there."""
+
+    def __init__(self, server: AsyncEvokaiServer) -> None:
+        self._s = server
+
+    async def list(self) -> builtins.list[RuleSet]:
+        """The sets, and what each needs filled in."""
+        return await self._s._send(calls.rule_sets_list())
+
+    async def preview(self, set_id: str, values: Mapping[str, str] | None = None) -> RuleSetPreview:
+        """What a set would change, without changing anything."""
+        return await self._s._send(calls.rule_sets_preview(set_id, values))
+
+    async def apply(self, preview: RuleSetPreview, *, force: bool = False) -> RuleSetApplied:
+        """Apply what was previewed (409 ``changed`` when something changed since)."""
+        return await self._s._send(calls.rule_sets_apply(preview, force))
 
 
 class AsyncAdminGrants:
