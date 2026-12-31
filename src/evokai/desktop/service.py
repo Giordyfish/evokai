@@ -31,6 +31,7 @@ from evokai.desktop import ask, elsewhere, profile, repair, system
 from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
+from evokai.desktop.files import InRequests
 from evokai.desktop.judge import Judge
 from evokai.desktop.kept import Kept
 from evokai.desktop.more_tools import Noting
@@ -153,6 +154,7 @@ class Desktop:
         self.asking = Asking(self.window.say, lambda: self.window.there)
         self.svc.gateway.asker = self.asking.ask
         self.svc.gateway.unblock = Unblocking(self).ask
+        self.svc.gateway.files = InRequests(self.svc.gateway, lambda _: None)
 
     @property
     def model(self) -> Path:

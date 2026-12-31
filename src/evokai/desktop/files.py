@@ -15,14 +15,14 @@ import hashlib
 import logging
 import re
 import zlib
-from collections import Counter
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from evokai.gateway import checks, force, levels, masking, pictures
+from evokai.gateway import checks, force, levels, masking, pictures, uploads
 from evokai.gateway.marks import Touched
-from evokai.gateway.uploads import STORAGE, File, Upload
+from evokai.gateway.uploads import STORAGE, File, InRequest, Upload
 from evokai.guard import attached, documents
 from evokai.guard.texts import Document, Unreadable
 from evokai.guard.words import KIND
@@ -95,8 +95,11 @@ class Checker:
     decided: dict[str, frozenset[str]] = field(default_factory=dict)
     """What the person said of the files a conversation repeats at every message, by digest: the
     values that go in clear. Empty for a file sent alone: each time it is asked about."""
-    hid: bool = False
-    """Something was hidden in a file that goes."""
+    values: dict[str, str] = field(default_factory=dict)
+    """What was hidden in the files that go: placeholder to value."""
+    kinds: dict[str, str] = field(default_factory=dict)
+    quiet: bool = False
+    """Nobody can be asked: what is found is hidden, what cannot be read does not go."""
     repeats: bool = False
     """Whether the files are inside a message, and come again with the next ones."""
 
@@ -196,7 +199,8 @@ class Checker:
             it.why = f"unwritable_{e}"
             return it.file if await self._unread(it, items) else None
         self.remember(masker.values)
-        self.hid = True
+        self.values |= masker.values
+        self.kinds |= masker.kinds
         named = new[-1] + dot + end if dot else new[-1]
         return dataclasses.replace(it.file, data=done.data, name=named)
 
@@ -215,6 +219,8 @@ class Checker:
         known = await self.gws.choices.every(self.person.key_id)
         new = self.gws.undecided(known, [n for n in names if n not in send], may)
         unread = {k: n for k, n in it.unread.items() if n} if self._asks_unread() else {}
+        if self.quiet:
+            return None if unread else send
         if (not new and not unread) or not force.asks(settings):
             return send
         # The person's own words are always hidden: nobody asks about them.
@@ -252,6 +258,8 @@ class Checker:
             return True
         if self.repeats and _digest(it.file) in self.decided and not items:
             return True
+        if self.quiet:
+            return False
         settings = self.gw.gateway
         name = force.name_of(UNREAD, _digest(it.file))
         if name in await self.gws.choices.every(self.person.key_id):
@@ -313,6 +321,116 @@ class Checker:
             types = Counter(i.kind for i in items if checks.control_of(i.kind) == control)
             if types:
                 self.record(control, force.CANCELLED, "blocked", {"types": dict(types)})
+
+
+@dataclass
+class Decided:
+    """What became of a file of a conversation."""
+
+    file: File | None
+    """It as it goes; None when it does not."""
+    values: dict[str, str] = field(default_factory=dict)
+    kinds: dict[str, str] = field(default_factory=dict)
+
+
+class Kept:
+    """The files of the coding tools' conversations, as they were sent.
+
+    A tool sends the whole conversation at every step: a file is asked about once, and goes the
+    same way every time, or the provider would read all of it again.
+    """
+
+    def __init__(self) -> None:
+        """Start with none."""
+        self._files: OrderedDict[str, Decided] = OrderedDict()
+        self._size = 0
+        self._turn: dict[str, asyncio.Lock] = {}
+
+    async def one(self, checker: Checker, file: File, scope: str) -> Decided:
+        """A file as it goes.
+
+        Args:
+            checker: What decides about a new one.
+            file: The file.
+            scope: Everything the decision depends on beside it.
+
+        Returns:
+            What became of it.
+        """
+        key = hashlib.sha256(f"{scope}|{file.name}|{_digest(file)}".encode()).hexdigest()
+        async with self._turn.setdefault(key, asyncio.Lock()):
+            if key not in self._files:
+                found = await checker.files(Upload([file], lambda new: new[0].data))
+                new = Decided(found[0] if found else None, checker.values, checker.kinds)
+                if checker.quiet:
+                    return new  # nobody was asked: the next time they may be
+                self._files[key] = new
+                self._size += _size(new)
+                while self._size > KEPT and len(self._files) > 1:
+                    self._size -= _size(self._files.popitem(last=False)[1])
+            self._files.move_to_end(key)
+            self._turn.pop(key, None)
+            return self._files[key]
+
+
+def _size(it: Decided) -> int:
+    return len(it.file.data) if it.file else 0
+
+
+KEPT = 100_000_000
+"""Bytes of them that are remembered."""
+
+
+@dataclass
+class InRequests:
+    """The documents in the requests of the coding tools (``GatewayService.files``)."""
+
+    gws: GatewayService
+    remember: Callable[[dict[str, str]], None]
+    kept: Kept = field(default_factory=Kept)
+
+    async def __call__(self, asked: InRequest, body: dict[str, Any], kind: str) -> set[int]:
+        """Hide what the documents of a request hold, in place.
+
+        Args:
+            asked: Whose request it is.
+            body: The parsed request.
+            kind: Its format.
+
+        Returns:
+            The pieces that need no other check, by ``id``; empty when it has no document.
+        """
+        done: set[int] = set()
+        for new, piece in list(pictures.pieces(kind, body)):
+            for it in list(uploads.blocks(piece)):
+                quiet = asked.count or not new or not force.can_wait.get()
+                checker = Checker(
+                    self.gws,
+                    asked.gw,
+                    asked.person,
+                    asked.policy,
+                    asked.tool,
+                    asked.provider,
+                    asked.surface,
+                    self.remember,
+                    quiet=quiet,
+                )
+                if checker.plan is None and not asked.policy.on(UNREAD):
+                    continue
+                scope = attached.scope_of(asked.policy, asked.person.own(), asked.policy.words)
+                decided = await self.kept.one(checker, it.file, scope)
+                file = decided.file
+                asked.events += checker.events
+                asked.values |= decided.values
+                asked.kinds |= decided.kinds
+                if file is None:
+                    it.drop()
+                    asked.changed = True
+                elif file is not it.file and file.data != it.file.data:
+                    it.put(file)
+                    asked.changed = True
+                done.add(id(it.block))
+        return done
 
 
 RETURNED = 100_000_000

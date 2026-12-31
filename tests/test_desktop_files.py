@@ -15,11 +15,12 @@ from docx import Document as Word
 from reportlab.pdfgen import canvas
 from starlette.responses import Response
 
-from evokai.desktop import files
-from evokai.gateway import marks
+from evokai.desktop import files, service
+from evokai.gateway import instructions, marks, rules, uploads
+from evokai.gateway.service import GatewayPerson
 from evokai.guard import documents
 from tests.test_desktop_chats import CHAT, Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
-from tests.test_desktop_service import _window, desk  # ruff: ignore[unused-import] (a fixture)
+from tests.test_desktop_service import Desk, _window, desk  # ruff: ignore[unused-import] (a fixture)
 
 MAIL = "ada" + "@" + "acme-widgets.com"
 BOB = "bob" + "@" + "acme-widgets.com"
@@ -254,3 +255,128 @@ def test_what_is_no_document_comes_back_as_it_is() -> None:
     for data in (PNG, b"\x00\x01", b"PK\x03\x04 broken", b""):
         it = files.Returned({"[EMAIL_00000001]": MAIL}, "")
         assert it.feed(data) + it.finish() == data
+
+
+# The coding tools: a document inside the conversation, which they send again at every step
+
+
+def _b64(data: bytes) -> str:
+    return base64.b64encode(data).decode()
+
+
+PDF = "application/pdf"
+IN_REQUEST: dict[str, Any] = {
+    "anthropic": lambda d: {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "document",
+                        "source": {"type": "base64", "media_type": PDF, "data": _b64(d)},
+                    },
+                    {"type": "text", "text": "read it"},
+                ],
+            }
+        ]
+    },
+    "responses": lambda d: {
+        "input": [
+            {
+                "type": "message",
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_file",
+                        "filename": "offer.pdf",
+                        "file_data": f"data:{PDF};base64,{_b64(d)}",
+                    },
+                    {"type": "input_text", "text": "read it"},
+                ],
+            }
+        ]
+    },
+    "completions": lambda d: {
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "file",
+                        "file": {
+                            "filename": "offer.pdf",
+                            "file_data": f"data:{PDF};base64,{_b64(d)}",
+                        },
+                    },
+                    {"type": "text", "text": "read it"},
+                ],
+            }
+        ]
+    },
+    "gemini": lambda d: {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"inlineData": {"mimeType": PDF, "data": _b64(d)}}, {"text": "read it"}],
+            }
+        ]
+    },
+}
+
+
+async def _checked(desk: Desk, kind: str, body: dict[str, Any], **how: Any) -> uploads.InRequest:
+    mine = service.of(desk.app)
+    gws = mine.svc.gateway
+    gw = await mine._gateway()
+    person = GatewayPerson(gw.id, await mine._key_id(), "me")
+    policy = rules.policy(mine.svc.guard, gw, person, "claude_code")
+    asked = uploads.InRequest(gw, person, policy, "claude_code", "anthropic", "", **how)
+    await gws.files(asked, body, kind)
+    return asked
+
+
+@pytest.mark.parametrize("kind", IN_REQUEST)
+async def test_a_document_in_a_coding_tool_is_asked_about_once(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    said = _window(desk, monkeypatch, {"answer": "hide"})
+    first, again = (IN_REQUEST[kind](FILES["offer.pdf"]) for _ in range(2))
+    asked = await _checked(desk, kind, first, count=False)
+    await _checked(desk, kind, again, count=False)
+    assert first == again and len(_asked(said)) == 1  # the provider's cache holds
+    [it] = uploads.blocks(first)
+    text = _texts("offer.pdf", it.file.data)
+    assert MAIL not in text and set(asked.values.values()) == {MAIL, BOB}
+
+
+@pytest.mark.parametrize("kind", IN_REQUEST)
+async def test_a_refused_document_leaves_a_line_in_its_place(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    _window(desk, monkeypatch, {"answer": "stop"})
+    body = IN_REQUEST[kind](FILES["offer.pdf"])
+    await _checked(desk, kind, body, count=False)
+    assert not list(uploads.blocks(body)) and uploads.NOT_SENT in json.dumps(body)
+
+
+async def test_claude_code_sends_a_pdf_hidden_and_shows_its_values(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(desk, monkeypatch, {"answer": "hide"}, {"answer": "stop"})
+    content = IN_REQUEST["anthropic"](FILES["offer.pdf"])["messages"][0]["content"]
+    r = await desk.ask(content)
+    assert r.status_code == 200 and len(_asked(said)) == 1
+    [it] = uploads.blocks(json.loads(desk.sent[-1].content))
+    assert MAIL not in _texts("offer.pdf", it.file.data)
+    assert instructions.PLACEHOLDERS in desk.sent[-1].content.decode()
+    # A scan that nobody allowed: the work goes on without it.
+    broken = IN_REQUEST["anthropic"](b"%PDF-1.4 nothing to read in here at all, it is damaged")
+    await desk.ask(broken["messages"][0]["content"])
+    assert not list(uploads.blocks(json.loads(desk.sent[-1].content)))
+
+
+async def test_nobody_to_ask_means_nothing_in_clear(desk: Desk) -> None:
+    body = IN_REQUEST["anthropic"](FILES["offer.pdf"])
+    await _checked(desk, "anthropic", body, count=True)
+    [it] = uploads.blocks(body)
+    assert MAIL not in _texts("offer.pdf", it.file.data)

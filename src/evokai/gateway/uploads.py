@@ -19,7 +19,7 @@ import io
 import json
 import re
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import parse_qsl, unquote
@@ -360,6 +360,82 @@ def _json(body: bytes) -> Upload | None:
         return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
 
     return Upload(files, write, only=False)
+
+
+NOT_SENT = "[A file was here: Evokai did not send it, because the person did not allow it.]"
+"""What the model reads in place of a file that does not go."""
+
+
+@dataclass
+class Block:
+    """A file in the conversation of a coding tool."""
+
+    file: File
+    block: dict[str, Any]
+    """The whole piece of the message, as it is in the request."""
+    put: Callable[[File], None]
+    text: str
+    """How a text is called in this format; empty where it has no type."""
+
+    def drop(self) -> None:
+        """Take the file out, and say so to the model."""
+        self.block.clear()
+        self.block.update({"type": self.text} if self.text else {}, text=NOT_SENT)
+
+
+def blocks(value: Any) -> Iterator[Block]:
+    """The documents of a conversation, in the formats of the providers (never its pictures).
+
+    Args:
+        value: A request, or a piece of it.
+
+    Yields:
+        Each, with its place.
+    """
+    if isinstance(value, list):
+        for v in value:
+            yield from blocks(v)
+        return
+    if not isinstance(value, dict):
+        return
+    kind = value.get("type")
+    holder, key, text = None, "data", "text"
+    if kind == "document":
+        holder = value.get("source")
+    elif kind == "input_file":
+        holder, key, text = value, "file_data", "input_text"
+    elif kind == "file":
+        holder, key = value.get("file"), "file_data"
+    elif kind is None and (inline := value.get("inlineData") or value.get("inline_data")):
+        holder, text = inline, ""
+    if isinstance(holder, dict) and isinstance(holder.get(key), str):
+        said = {**holder, "name": value.get("title") or holder.get("filename") or ""}
+        found = _inside(said, holder[key])
+        if found is not None and not found[0].image:
+            file, head, safe = found
+            yield Block(file, value, _putter(holder, key, head, safe), text)
+            return
+    for v in value.values():
+        if isinstance(v, (dict, list)):
+            yield from blocks(v)
+
+
+@dataclass
+class InRequest:
+    """A request of a coding tool, for its documents."""
+
+    gw: Any
+    person: Any
+    policy: Any
+    tool: str
+    provider: str
+    surface: str
+    count: bool
+    events: list[dict[str, Any]] = field(default_factory=list)
+    changed: bool = False
+    values: dict[str, str] = field(default_factory=dict)
+    """Placeholder to value, for what its documents hold hidden: the answer needs them."""
+    kinds: dict[str, str] = field(default_factory=dict)
 
 
 def _putter(holder: Any, key: Any, head: str, safe: bool) -> Callable[[File], None]:

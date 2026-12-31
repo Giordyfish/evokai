@@ -573,7 +573,7 @@ class OnePerson(ProxyService):
         files = await checker.files(upload)
         if checker.events:
             self.gws._later(self.svc.guard.store_events(checker.events))
-        self.hid_file = self.hid_file or checker.hid
+        self.hid_file = self.hid_file or bool(checker.values)
         if files is None:
             said = self.texts(who.gw).get("cancelled")
             return Decision(adapter.failed(req, said), adapter=adapter.name)

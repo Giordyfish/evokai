@@ -186,6 +186,9 @@ class Checked:
     """The request is masked before it goes (``gateway.action: mask``), with this plan."""
     level: Level | None = None
     """The ``light`` or ``strong`` level of ``pii.model``, with what the new text taught it."""
+    file_values: dict[str, str] = field(default_factory=dict)
+    """What is hidden in the documents of the request: placeholder to value."""
+    file_kinds: dict[str, str] = field(default_factory=dict)
     changed: bool = False
     """The request was changed in place before masking (cleaned, or with instructions added)."""
     watch: Watch | None = None
