@@ -29,13 +29,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **How much personal data Evokai finds**: a public test of the three levels on 170 invented texts, Italian first and English
   too, with its script, its method and its limits. See [the results](docs/pii-benchmark.md).
 - **Your words** in Evokai Desktop: names of projects, customers or places that are always hidden, in every tool and at any
-  level, and values that never are, such as your company or your own e-mail. They stay in the file that holds this
+  level, and values that never are, such as your company or your own e-mail. The descriptions of the tools a request
+  declares are looked at too. They stay in the file that holds this
   computer's keys and are never logged; in a company its rules win. The list of values sent as they are is in the same place.
   See [Your words](docs/desktop.md#your-words).
 - **Personal data in pictures**: with `pii.model.pictures` on, Evokai reads the text of the pictures attached to a conversation,
   or carried by a request to a gateway, inside your deployment, and paints over the personal data and the secrets before the
-  model receives them. A picture that cannot be read follows *Requests that cannot be read* (`input.unread`), which now holds
-  for an application's pictures too. Text recognition misses text: read the limits first. Off by default; it needs the
+  model receives them. A picture that cannot be read follows *Requests that cannot be read* (`input.unread`), in the
+  history of a conversation too, and that control now holds for an application's pictures as well. Text recognition misses text: read the limits first. Off by default; it needs the
   `ocr` extra and two small networks (`scripts/fetch-ocr-model.py`, `scripts/build-image.sh --with-ocr-model`). In Evokai Desktop it
   is a switch, and they are downloaded. See [Text in pictures](docs/security.md#text-in-pictures).
 - **A check of Evokai Desktop**: `evokai-desktop --check` (`evokai desktop check` from a source tree) sends invented data through
@@ -87,6 +88,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   (`gemini.google.com`, `grok.com`): 0.23.0 dropped such a block without saying so, and the site was reachable. Blocks
   saved before 0.23.0 hold again after the update, unless the list was saved again meanwhile.
 - On a gateway, the words after an IBAN could be hidden with it.
+- `input.unread` did not see some content nobody can read: a picture, a sound or a file in Chat Completions, the screenshots of
+  OpenAI's computer use, a picture in a function's result for Gemini, a document by address. With `enforce` such a
+  request is now stopped, and on `monitor` it is recorded. Two pictures of a Gemini request no longer share one answer
+  of the person's.
+- A password that is also among the values never to hide (`pii.model.keep`) is hidden.
 - A long text with an unfinished string full of escapes could keep the `light` level busy for a minute.
 - `pip install 'evokai[pii]'` and `'evokai[prompt-guard]'` installed `tokenizers` 1.x, on which the local models did not load:
   the strong level then protected with the rules only. Both now work on `tokenizers` 0.22 and later, 1.x included, and read

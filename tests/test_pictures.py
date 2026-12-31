@@ -96,11 +96,46 @@ async def test_only_what_was_found_is_painted_and_nothing_of_the_file_is_left() 
     assert len(fake.seen) == 2
 
 
-async def test_a_picture_with_nothing_to_cover_goes_as_it_came() -> None:
+@pytest.mark.parametrize("kind", ["JPEG", "PNG"])
+async def test_a_painted_copy_keeps_no_comment_and_no_profile(kind: str) -> None:
+    said = b"scritto da Ada Neri"
+    more: dict[str, Any] = {"icc_profile": b"\0" * 128 + said}
+    if kind == "JPEG":
+        more["comment"] = said
+    before = file(kind, **more)
+    assert (said in before) == (kind == "JPEG")  # a PNG's profile is compressed
+    r, _ = reader(line("a secret here", 50, 40))
+    out = await r.show(before, f"image/{kind.lower()}", every, scope="x")
+    now = Image.open(io.BytesIO(out.data))
+    assert out.painted and said not in out.data
+    assert not {"comment", "icc_profile", "exif"} & set(now.info)
+
+
+@pytest.mark.parametrize("text", ["a secret here", "a sunny day"])
+async def test_only_the_first_picture_of_a_phones_photo_goes(text: str) -> None:
+    out = io.BytesIO()
+    behind = Image.new("RGB", (400, 100), (250, 0, 0))
+    Image.new("RGB", (400, 100), GREY).save(out, "MPO", save_all=True, append_images=[behind])
+    assert getattr(Image.open(io.BytesIO(out.getvalue())), "n_frames", 1) == 2
+    r, fake = reader(line(text, 50, 40))
+    shown = await r.show(out.getvalue(), "image/jpeg", every, scope="x")
+    assert (shown.unread, shown.media_type, shown.painted) == ("", "image/jpeg", "secret" in text)
+    now = Image.open(io.BytesIO(shown.data))
+    assert (now.format, getattr(now, "n_frames", 1)) == ("JPEG", 1)
+    assert min(opened(shown.data).getpixel((390, 90))) > 180 and len(fake.seen) == 1
+
+
+async def test_a_picture_with_nothing_to_cover_goes_as_it_came(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     r, _ = reader(line("a sunny day", 50, 40))
     data = file()
     out = await r.show(data, "image/png", every, scope="x")
     assert (out.data, out.painted, out.kinds) == (data, False, {})
+    with monkeypatch.context() as m:
+        m.setattr(pictures, "_open", None)  # and it is not opened again at every step
+        again = await r.show(data, "image/png", every, scope="x")
+    assert (again.data, again.unread, again.fresh) == (data, "", False)
 
 
 async def test_writing_seen_only_on_some_background_is_sent_as_it_was_read() -> None:
@@ -163,11 +198,51 @@ async def test_a_hostile_picture_is_never_decoded(data: bytes, why: str) -> None
 async def test_the_time_of_a_picture_is_bounded() -> None:
     r, _ = reader(line("a secret here", 50, 40), slow=0.3, timeout=0.1)
     assert (await r.show(file(), "image/png", every, scope="x")).unread == "timeout"
-    # One waiting behind it is not started once its own time is over.
+    # One waiting behind another has its own time to be read, but does not wait for ever.
+    r, fake = reader(line("a secret here", 50, 40), slow=0.3)
     both = await asyncio.gather(
-        *(r.show(file(size=(100 + i, 50)), "image/png", every, scope="x") for i in range(2))
+        *(
+            r.show(file(size=(100 + i, 50)), "image/png", every, scope="x", wait=0.1)
+            for i in range(2)
+        )
     )
-    assert [s.unread for s in both] == ["timeout", "timeout"]
+    assert [s.unread for s in both] == ["", "timeout"]
+    await asyncio.sleep(0.4)
+    assert len(fake.seen) == 1  # and once nobody waits for it, it is not read
+
+
+async def test_nobodys_many_pictures_keep_the_others_waiting() -> None:
+    r, _ = reader(line("a secret here", 50, 40), slow=0.05)
+    ended: list[str] = []
+
+    async def one(who: str, n: int) -> None:
+        shown = await r.show(file(size=(100 + n, 50)), "image/png", every, scope=who, who=who)
+        assert shown.painted
+        ended.append(who)
+
+    async with asyncio.TaskGroup() as group:
+        for n in range(6):
+            group.create_task(one("busy", n))
+        await asyncio.sleep(0.01)
+        group.create_task(one("other", 50))
+    assert ended.index("other") <= 2
+    assert not r._turns
+
+
+async def test_known_findings_never_go_uncovered(monkeypatch: pytest.MonkeyPatch) -> None:
+    r, fake = reader(line("a secret here", 50, 40), timeout=0.1)
+
+    def late(*_: Any) -> Any:
+        raise TimeoutError
+
+    with monkeypatch.context() as m:
+        m.setattr(pictures, "_paint", late)
+        assert (await r.show(file(), "image/png", every, scope="x")).unread == pictures.UNPAINTED
+    # What is remembered is used also by who may not read anything more.
+    again = await r.show(file(), "image/png", every, scope="x", wait=0, unless="too_many")
+    assert again.painted and len(fake.seen) == 1
+    other = await r.show(file(size=(50, 50)), "image/png", every, scope="x", unless="too_many")
+    assert (other.unread, len(fake.seen)) == ("too_many", 1)
 
 
 async def test_without_the_networks_a_picture_is_not_read(tmp_path: Path) -> None:
@@ -246,6 +321,32 @@ def test_the_lines_of_a_map() -> None:
     (one,) = ocr.boxes((band & (x > 50) & (x < 350)).astype(np.float32), 1.0, 1.0)
     assert one.angle == pytest.approx(np.arctan(slope), abs=0.02)
     assert ocr.boxes(np.zeros((32, 32), np.float32), 1.0, 1.0) == []
+
+
+def test_more_lines_than_are_read_is_a_picture_not_read() -> None:
+    page = np.zeros((4 * 1_001, 32), np.float32)
+    page[::4, 4:20] = 1
+    with pytest.raises(ocr.NotRead, match="too_large"):
+        ocr.boxes(page, 1.0, 1.0)
+    assert len(ocr.boxes(page[: 4 * 1_000], 1.0, 1.0)) == 1_000
+
+
+@pytest.mark.parametrize("seed", ["a", "1", "a1", "A1b2-", "IT60 ", "ab@", "a.b,", "1234 "])
+def test_the_time_of_the_loose_patterns_grows_with_the_text(seed: str) -> None:
+    text = seed * (100_000 // len(seed))
+    start = time.perf_counter()
+    pictures.loose(text, {"codice_fiscale", "iban", "card", "email"})
+    assert time.perf_counter() - start < 1
+
+
+def test_a_tax_code_read_with_a_wrong_letter_is_covered() -> None:
+    types = {"codice_fiscale"}
+    for said, found in (
+        ("cod. NREDAA80A41H50IX, nato", True),  # an I for a 1
+        ("internazionalizza", False),
+        ("1234567890123456", False),
+    ):
+        assert bool(pictures.loose(said, types)) == found
 
 
 def test_a_long_picture_is_cut_in_parts_that_overlap() -> None:
@@ -406,20 +507,24 @@ async def test_the_pictures_of_every_format(env: Env, shape: str) -> None:
     body = SHAPES[shape](before)
     events: list[Any] = []
 
-    async def look() -> tuple[Any, bool]:
+    async def look() -> in_requests.Looked:
         return await in_requests.look(
-            env.svc.guard, policy, body, lambda *a: events.append(a), who="g:k"
+            env.svc.guard,
+            policy,
+            body,
+            lambda *a: events.append(a),
+            kind="gemini" if shape == "gemini" else "anthropic",
+            who="g:k",
         )
 
-    read, changed = await look()
-    assert changed and before not in json.dumps(body)
-    (block,) = in_requests.blocks(body)
-    _, data, _ = in_requests._one(block) or ("", "", None)
-    assert max(opened(base64.b64decode(data)).getpixel((50, 30))) < 20
-    assert list(in_requests.blocks(read)) == []  # nothing left there that no check could read
+    out = await look()
+    assert out.changed and before not in json.dumps(body)
+    (picture,) = in_requests.blocks(body)
+    assert max(opened(picture.data() or b"").getpixel((50, 30))) < 20
+    assert list(in_requests.blocks(out.view)) == []  # nothing left that no check could read
     assert events == [("pii.model", "picture", "removed", {"types": {"email": 1}})]
     body = SHAPES[shape](before)
-    assert (await look())[1] and len(events) == 1  # the history comes back: counted once
+    assert (await look()).changed and len(events) == 1  # the history comes back: counted once
 
 
 @pytest.fixture
@@ -439,9 +544,8 @@ async def test_a_gateway_sends_the_covered_picture_and_still_tells_the_unread(ga
 
     r = await gate.send(body(file()))
     assert r.status_code == 200, r.text
-    (block,) = in_requests.blocks(json.loads(gate.up.calls[-1].content))
-    data = base64.b64decode(block["source"]["data"])
-    assert max(opened(data).getpixel((50, 30))) < 20
+    (picture,) = in_requests.blocks(json.loads(gate.up.calls[-1].content))
+    assert max(opened(picture.data() or b"").getpixel((50, 30))) < 20
     assert not [e for e in await gate.events() if e.control == "input.unread"]
     r = await gate.send(body(_moving()))
     assert r.status_code >= 400 and len(gate.up.calls) == 1

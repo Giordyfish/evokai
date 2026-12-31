@@ -267,8 +267,16 @@ _SKIP_KEYS = frozenset({
 })
 """Fields that name the shape of a request, not its content (with every ``*_id`` and
 ``encrypted_*`` field): left as they are."""
-_UNREAD = frozenset({"image", "input_image", "input_file"})
-"""Blocks and items whose content the gateway cannot read (no text in them to scan)."""
+_UNREAD = frozenset({
+    "image",
+    "image_url",
+    "input_image",
+    "computer_screenshot",
+    "input_file",
+    "input_audio",
+})
+"""Blocks and items whose content the gateway cannot read (no text in them to scan), also when
+they only say where it is."""
 _ARGUMENTS = frozenset({"input", "action"})
 """Fields that hold a tool call's arguments as an object (``tool_use``, ``local_shell_call``)."""
 
@@ -330,6 +338,11 @@ class _Texts:
                 where = kind
             if kind in _UNREAD:
                 self.unread[where] += 1
+            elif kind == "file" and isinstance(value.get("file"), dict):  # Chat Completions
+                where = "input_file"
+                self.unread["file"] += 1
+            elif kind == "url" and where == "document":
+                self.unread[where] += 1
             for k in list(value):
                 v = value[k]
                 if not isinstance(k, str):
@@ -338,7 +351,10 @@ class _Texts:
                     if k.endswith("file_id") and v and where not in _UNREAD:
                         self.unread[where or "file"] += 1
                     continue
-                if not free and ((kind == "base64" and k == "data") or k == "file_data"):
+                sound = (
+                    where == "input_audio" and k in ("data", "input_audio") and isinstance(v, str)
+                )
+                if not free and ((kind == "base64" and k == "data") or k == "file_data" or sound):
                     if kind == "base64" and where not in _UNREAD:
                         self.unread[where or "file"] += 1
                     continue

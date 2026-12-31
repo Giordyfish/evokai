@@ -400,6 +400,24 @@ def chat_new_parts(body: dict[str, Any]) -> list[str]:
     return parts
 
 
+def last_messages(messages: list[Any]) -> list[Any]:
+    """The messages of a conversation's last turn (Messages, Chat Completions, Gemini as Messages).
+
+    Returns:
+        Them.
+    """
+    return _new_messages(messages, ("user", "tool"))
+
+
+def last_items(items: list[Any]) -> int:
+    """Where the last turn of a Responses request starts.
+
+    Returns:
+        The index of its first item.
+    """
+    return _new_range(items)[0]
+
+
 def unread_content(body: dict[str, Any]) -> dict[str, int]:
     """Content of a request's last turn the gateway cannot read: images, files, PDFs as bytes.
 
@@ -410,11 +428,26 @@ def unread_content(body: dict[str, Any]) -> dict[str, int]:
     """
     messages = body.get("messages")
     if isinstance(messages, list):
-        new: Any = _new_messages(messages, ("user", "tool"))
+        new: Any = last_messages(messages)
     else:
         items = body.get("input")
-        new = items[_new_range(items)[0] :] if isinstance(items, list) else []
+        new = items[last_items(items) :] if isinstance(items, list) else []
     return dict(content_strings(new)[1])
+
+
+def name_of_piece(piece: Any) -> str:
+    """What names a piece of a request that cannot be read, by its content.
+
+    Returns:
+        ``force.name_of`` it, without the marks a tool moves from one step to the next.
+    """
+
+    def plain(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {k: plain(v) for k, v in value.items() if k != "cache_control"}
+        return [plain(v) for v in value] if isinstance(value, list) else value
+
+    return name_of("input.unread", json.dumps(plain(piece), sort_keys=True))
 
 
 def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
@@ -426,23 +459,14 @@ def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
     messages = body.get("messages")
     if isinstance(messages, list):
         pieces: list[Any] = []
-        for m in _new_messages(messages, ("user", "tool")):
+        for m in last_messages(messages):
             said = m.get("content")
             pieces += said if isinstance(said, list) else [said]
     else:
         items = body.get("input")
-        pieces = items[_new_range(items)[0] :] if isinstance(items, list) else []
-
-    def plain(value: Any) -> Any:
-        # The tool moves its cache marks from one step to the next.
-        if isinstance(value, dict):
-            return {k: plain(v) for k, v in value.items() if k != "cache_control"}
-        return [plain(v) for v in value] if isinstance(value, list) else value
-
+        pieces = items[last_items(items) :] if isinstance(items, list) else []
     held = [p for p in pieces if content_strings(p)[1]]
-    return tuple(
-        dict.fromkeys(name_of("input.unread", json.dumps(plain(p), sort_keys=True)) for p in held)
-    )
+    return tuple(dict.fromkeys(name_of_piece(p) for p in held))
 
 
 def structured(body: dict[str, Any]) -> bool:
@@ -560,6 +584,13 @@ UNCHECKED = Block(
     "data in time (control pii.model). What was read is remembered: try again in a moment.",
 )
 """A text the local model could not read, under ``pii.model.on_error: closed``."""
+PICTURE = replace(
+    UNCHECKED,
+    message="Evokai gateway: this request was not sent because a picture in it could not be "
+    "checked for personal data, or covered, in time (control pii.model). Try again in a moment, or "
+    "take the picture out.",
+)
+"""A picture that must not go as it is, whatever ``input.unread`` says."""
 UNREAD = Block(
     "input.unread",
     400,

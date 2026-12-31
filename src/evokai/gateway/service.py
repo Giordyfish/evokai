@@ -787,16 +787,48 @@ class GatewayService:
         reads = policy.enforced("pii.model") and (masking_all or out.mask is None)
         out.level = level if reads else None
         events, record = checks.event_rows(gw.id, person.label, provider, model)
-        read = body
-        if kind in masking.FORMATS and isinstance(body, dict):
-            read, out.changed = await pictures.look(
-                self.svc.guard,
-                policy,
-                body,
-                None if count else record,
-                who=f"{gw.id}:{person.key_id}",
-                own=person.own(),
-            )
+
+        async def over() -> bool:
+            """Whether a limit of the person's stops the request (``out`` then says so).
+
+            Returns:
+                True when it does.
+            """
+            if count or rehearsal.on():
+                return False
+            if block := await self._rate(person, policy, record):
+                out.events += events
+                out.block = block
+            elif capped := await self._caps(person, settings):
+                refuse("gateway.cap", capped[0], capped[1])
+            return out.block is not None
+
+        read, limited = body, False
+        if kind in masking.FORMATS and isinstance(body, dict) and pictures.wanted(policy, body):
+            if count:
+                out.changed = await pictures.blank(policy, body)
+            else:
+                # Reading takes this service's own processor: the limits come first.
+                if await over():
+                    return out
+                limited = True
+                may = force.allowed(settings, policy.floors)
+                let = force.held_to(await self.choices.every(person.key_id), may, can_hide=True)
+                looked = await pictures.look(
+                    self.svc.guard,
+                    policy,
+                    body,
+                    record,
+                    kind=kind,
+                    who=f"{gw.id}:{person.key_id}",
+                    own=person.own(),
+                    let=let,
+                )
+                read, out.changed = looked.view, looked.changed
+                if looked.held:
+                    out.events += events
+                    out.block = checks.PICTURE
+                    return out
         view = gemini.as_messages(read) if kind == gemini.GEMINI else read
         parts = checks.new_parts(view, kind or provider) if text is None else [text]
         if kind in masking.FORMATS and isinstance(body, dict):
@@ -822,13 +854,8 @@ class GatewayService:
         if count and masking_all and text is None:
             # A masked count reaches the provider masked: nothing in it to refuse or record.
             return out
-        if not count and not rehearsal.on():
-            if block := await self._rate(person, policy, record):
-                out.events += events
-                out.block = block
-                return out
-            if capped := await self._caps(person, settings):
-                return refuse("gateway.cap", capped[0], capped[1])
+        if not limited and await over():
+            return out
         if text is None:
             text = "\n".join(parts)
         out.text = text

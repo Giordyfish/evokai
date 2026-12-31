@@ -330,7 +330,10 @@ def boxes(found: Any, x_scale: float, y_scale: float) -> list[_Box]:
         y_scale: Points of the picture for a row.
 
     Returns:
-        Where they are in the picture, the longest ``MAX_LINES``.
+        Where they are in the picture, the longest first.
+
+    Raises:
+        NotRead: More than ``MAX_LINES``: some would not be read.
     """
     import numpy as np
 
@@ -357,7 +360,9 @@ def boxes(found: Any, x_scale: float, y_scale: float) -> list[_Box]:
     common = _common(slope[stretched], n[stretched])
     out = []
     keep = np.flatnonzero((score >= LINE_SCORE) & (n >= 6))
-    keep = keep[np.argsort(-n[keep])][:MAX_LINES]
+    if len(keep) > MAX_LINES:
+        raise NotRead("too_large")
+    keep = keep[np.argsort(-n[keep])]
     order = np.argsort(label, kind="stable")
     starts = np.searchsorted(label[order], np.arange(count + 1))
     for i in keep.tolist():

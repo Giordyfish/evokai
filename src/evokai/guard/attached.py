@@ -100,6 +100,7 @@ async def shown(guard: TurnGuard, file_id: str, data: bytes, media_type: str) ->
         scope=scope_of(
             policy, guard.application_id, guard.declared, guard.guard.detector.status().available
         ),
+        who=f"{guard.application_id}:{guard.subject or ''}",
     )
     guard.pictures[file_id] = out
     if out.unread:
@@ -122,8 +123,9 @@ async def shown(guard: TurnGuard, file_id: str, data: bytes, media_type: str) ->
 def _unread(guard: TurnGuard, out: pictures.Shown) -> None:
     """What could not be read: ``input.unread`` says whether it goes."""
     policy = guard.policy
-    # A text the policy withholds when it is not checked is withheld in a picture too.
-    out.held = policy.enforced("input.unread") or out.unread == pictures.UNCHECKED
+    # A text the policy withholds when it is not checked is withheld in a picture too, and so is a
+    # picture whose personal data was found and could not be covered.
+    out.held = policy.enforced("input.unread") or out.unread in pictures.HELD
     if policy.on("input.unread") or out.held:
         guard.record(
             "input.unread",

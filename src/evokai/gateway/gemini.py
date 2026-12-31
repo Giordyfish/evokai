@@ -124,6 +124,20 @@ def readable(body: dict[str, Any]) -> bool:
     return True
 
 
+def _bytes(part: dict[str, Any]) -> dict[str, Any] | None:
+    """A part with a picture or a file in it, or with its address, as a block of Messages.
+
+    Returns:
+        The block, with what tells it from another; None for a part that is read.
+    """
+    if _field(part, "inlinedata")[0]:
+        source = {"type": "base64", "data": _field(part, "inlinedata")[1]}
+        return {"type": "image", "source": source}
+    if _field(part, "filedata")[0]:
+        return {"type": "input_file", "file_id": _field(part, "filedata")[1]}
+    return None
+
+
 def as_messages(body: dict[str, Any]) -> dict[str, Any]:
     """The conversation as Anthropic Messages, for the checks that only read it.
 
@@ -148,12 +162,11 @@ def as_messages(body: dict[str, Any]) -> dict[str, Any]:
             elif isinstance(result, dict):
                 found = _Texts()
                 _part(found, p)
-                texts = [{"type": "text", "text": t} for t in found.texts()]
-                blocks.append({"type": "tool_result", "content": texts})
-            elif _field(p, "inlinedata")[0]:
-                blocks.append({"type": "image", "source": {"type": "base64"}})
-            elif _field(p, "filedata")[0]:
-                blocks.append({"type": "input_file"})
+                inside: list[dict[str, Any]] = [{"type": "text", "text": t} for t in found.texts()]
+                inside += [b for x in _parts(result) if (b := _bytes(x)) is not None]
+                blocks.append({"type": "tool_result", "content": inside})
+            elif (held := _bytes(p)) is not None:
+                blocks.append(held)
             else:
                 found = _Texts()
                 _part(found, p)

@@ -617,7 +617,7 @@ Evokai Desktop, which downloads them.
 
 Not read: a picture given by address or by a provider's file id, pictures inside a PDF or an office file, a picture an
 application's own tool returns, and the pictures people add to a chat in the browser, which leave before the message.
-In a gateway the first two follow `input.unread`.
+In a gateway the first two follow `input.unread`, in every message of the request.
 
 !!! warning "Text recognition misses text"
     Small, blurred, handwritten or decorated writing is read badly or not at all, and a name read with a wrong
@@ -627,14 +627,22 @@ In a gateway the first two follow `input.unread`.
 
 - **A picture that could not be read** follows the control `input.unread`: `off` lets it go, `monitor` (the default) lets it
   go and records why, `enforce` does not send it (the message is refused; an older picture of the conversation becomes a
-  note to the model). The reasons: `no_model`, `damaged`, `too_large`, `animated`, `timeout`, `unchecked` (its text could not be
-  checked and `on_error` is `closed`). A PDF with no text of its own is a scan, and is treated the same (`pdf_without_text`).
-  A picture that was read and shows no text counts as read.
+  note to the model, or an empty picture where only a picture can be). The reasons: `no_model`, `damaged`, `too_large` (also more
+  than 1,000 lines of text), `animated`, `timeout`, and in a gateway's request `too_many` and `elsewhere` (an address, a file's
+  id). A PDF with no text of its own is a scan, and is treated the same (`pdf_without_text`). A picture that was read and
+  shows no text counts as read.
+- **Two reasons hold a picture whatever `input.unread` says**: `unchecked` (its text could not be checked and `on_error` is
+  `closed`) and `unpainted` (what to cover was found, and the covered copy could not be made in time).
 - **Pictures are untrusted**: PNG, JPEG, WebP and GIF only, up to 20 MB, 40 million points and 20,000 points a side, one
   frame. The size is checked before a point is decoded. One picture is read at a time, within `EVOKAI_OCR_TIMEOUT_MS`
-  (15 seconds, the wait included); those of one gateway request have a minute together, the latest first.
-- **What is painted is gone**: a painted copy is a new file, without the metadata or the points beneath. A picture with
-  see-through points is sent on white, as it was read.
+  (15 seconds; the wait for the pictures before it is counted apart). One person's pictures are read one after the
+  other, so that nobody's many keep everybody waiting.
+- **A gateway reads up to 20 new pictures for a request**, the latest first, in a minute together, and only after the person's
+  rate limit and token caps. The next request of the conversation reads the ones left. A token count reads none: an empty
+  picture of the same size is counted in place of each one.
+- **What is painted is gone**: a painted copy is a new file, without the metadata, the comments, the colour profile or the
+  points beneath. A picture with see-through points is sent on white, as it was read. A phone's photo with more pictures
+  behind it (MPO: a depth map, a second lens) is sent as a new file with the first one only.
 - **Codes are covered by their shape**: one letter read wrong breaks the check digits of an IBAN or a tax code, so in a
   picture what looks like one is covered even when it does not add up.
 - **What is remembered** is where the findings are, not the text, in the memory of the process, so a picture is read once in a

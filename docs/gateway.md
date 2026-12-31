@@ -154,10 +154,11 @@ before the person's newest one (what the person or their files add now), with ev
 results, documents and their titles, search results, MCP results, and any block a tool sends), and an assistant
 message the tool put after it (a prefill). For Codex: the `user` messages and the tool outputs (every `*_output` item)
 since the model's last item before the person's newest one, and the model's items the tool put after it; its
-`instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images and
-files sent as bytes cannot be read: what happens to a request whose new text carries one is the `input.unread`
+`instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images,
+sound and files cannot be read, whether they are in the request, at an address or known to the provider by an id: what happens to a request whose new text carries one is the `input.unread`
 control's choice (below). The conversation's history was checked when it was new and is not
-checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked.
+checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked,
+and neither are the definitions of the tools a request declares.
 A secret pasted early in a conversation is refused on that request; once refused it never reaches the history.
 Masking is the exception: it replaces the values of the **whole** request on every request (see below), because the
 history the tool re-sends still holds them.
@@ -313,6 +314,8 @@ Limits:
 - A value the model writes itself (not a placeholder) is masked in the history of the next request: the model then
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
+- What the declared tools say of themselves (names, descriptions, schemas) is not masked: only the person's own words are, in
+  [Evokai Desktop](desktop.md#your-words).
 - PDFs and files sent as bytes (or by a provider file id) are neither read nor masked, nor are images unless
   [the text in pictures](security.md#text-in-pictures) is read: what they show reaches the provider as it is, unless `input.unread` is on `enforce`. On `monitor` (the default) the request is recorded.
 - Only the formats Evokai knows are masked: the base URL door (Anthropic Messages, OpenAI Responses over HTTP), and on

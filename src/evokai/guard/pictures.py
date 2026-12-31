@@ -17,6 +17,7 @@ header before a point of it is decoded, and the time spent on it is bounded.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import hmac
 import importlib.util
@@ -27,11 +28,12 @@ import re
 import threading
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
+from weakref import WeakValueDictionary
 
 from evokai.guard import ocr, ocr_files, secrets
 from evokai.guard.classifiers.base import Status
@@ -40,6 +42,8 @@ log = logging.getLogger("evokai.security")
 
 ID = "ocr_model"
 FORMATS = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
+_PHONE = "MPO"
+"""A phone's photo: a JPEG with more pictures behind it (its depth, a second lens). Not animated."""
 MAX_BYTES = 20_000_000
 MAX_POINTS = 40_000_000
 """The largest picture decoded (with the networks, 0.9 GB of memory while it is read)."""
@@ -54,6 +58,12 @@ REMEMBERED = 512
 
 UNCHECKED = "unchecked"
 """Its text was read, but the policy withholds a text the local model could not read."""
+UNPAINTED = "unpainted"
+"""What to cover in it is known, but the covered copy could not be made."""
+HELD = frozenset({UNCHECKED, UNPAINTED})
+"""Reasons for which a picture never goes, whatever ``input.unread`` says."""
+WAIT = 30.0
+"""Seconds a picture waits for the ones before it, when who asks does not say."""
 SECRET = "secret."  # ruff: ignore[hardcoded-password-string]
 """Before the rule of a secret, among the types of what was found."""
 
@@ -102,6 +112,8 @@ class _Seen:
 
     areas: tuple[tuple[ocr.Point, ...], ...]
     kinds: tuple[tuple[str, int], ...]
+    same: bool = False
+    """The file goes as it came: nothing to cover, and nothing in it but what was read."""
 
 
 @dataclass
@@ -118,7 +130,7 @@ class Shown:
     fresh: bool = True
     """It was read now, not remembered."""
     held: bool = False
-    """It must not go (``input.unread`` enforced)."""
+    """It must not go (``input.unread`` enforced, or a reason in ``HELD``)."""
 
 
 class PictureReader:
@@ -148,6 +160,10 @@ class PictureReader:
         self._error: str | None = None
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pictures")
+        # Painting is short, and what it covers is known: it does not wait for the reading.
+        self._brush = ThreadPoolExecutor(max_workers=1, thread_name_prefix="paint")
+        self._turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+        self._told: OrderedDict[bytes, None] = OrderedDict()
         self._key = os.urandom(32)
         self._seen: OrderedDict[bytes, _Seen] = OrderedDict()
 
@@ -227,10 +243,35 @@ class PictureReader:
         self._load().read(Image.new("RGB", (64, 64), (255, 255, 255)), time.monotonic() + 60)
 
     def close(self) -> None:
-        """Stop the thread."""
+        """Stop the threads."""
         self._pool.shutdown(wait=False, cancel_futures=True)
+        self._brush.shutdown(wait=False, cancel_futures=True)
 
-    async def show(self, data: bytes, media_type: str, find: Find, *, scope: str) -> Shown:
+    def first(self, *what: str) -> bool:
+        """Whether something is said for the first time (a history comes back at every request).
+
+        Returns:
+            True once for the same words, as far as they are remembered (as a keyed digest).
+        """
+        said = hmac.new(self._key, "\x00".join(what).encode(), hashlib.sha256).digest()
+        new = said not in self._told
+        self._told[said] = None
+        self._told.move_to_end(said)
+        while len(self._told) > REMEMBERED:
+            self._told.popitem(last=False)
+        return new
+
+    async def show(
+        self,
+        data: bytes,
+        media_type: str,
+        find: Find,
+        *,
+        scope: str,
+        who: str = "",
+        wait: float = WAIT,
+        unless: str = "",
+    ) -> Shown:
         """A picture with what ``find`` returns painted over.
 
         Args:
@@ -239,47 +280,115 @@ class PictureReader:
             find: Looks for what to cover, in the text of the picture.
             scope: Everything the findings depend on beside the picture: they are remembered for
                 the same picture and scope, because a conversation is sent whole at every step.
+            who: Whose it is: one picture of each is read at a time, so that nobody's many keep
+                everybody else waiting.
+            wait: Seconds it may wait for the others. The time to read it is counted apart.
+            unless: Why not to read it now: only what is remembered of it is used.
 
         Returns:
             The picture to send, or the original with the reason it was not read.
         """
         digest = hashlib.sha256(data).digest()
         key = hmac.new(self._key, scope.encode() + b"\x00" + digest, hashlib.sha256).digest()
-        until = time.monotonic() + self.timeout
+        seen, fresh = self._remembered(key), False
+        if seen is None and unless:
+            return Shown(data, media_type, unread=unless)
         try:
-            seen = self._seen.get(key)
-            fresh = seen is None
             if seen is None:
-                lines = await self._run(self._lines, data, until, left=self.timeout + 2)
-                seen, whole = await _look(lines, find)
-                if whole:
-                    self._seen[key] = seen
-                while len(self._seen) > REMEMBERED:
-                    self._seen.popitem(last=False)
-            else:
-                self._seen.move_to_end(key)
-            shown = await self._run(_paint, data, media_type, seen.areas, left=self.timeout + 2)
+                seen, fresh = await self._read(key, data, find, who, wait)
         except ocr.NotRead as e:
             return Shown(data, media_type, unread=str(e))
         except TimeoutError:
             return Shown(data, media_type, unread="timeout")
+        if seen.same:
+            return Shown(data, media_type, dict(seen.kinds), fresh=fresh)
+        left = max(wait, self.timeout)
+        try:
+            async with self._turn(f"paint {who}", left):
+                shown = await self._run(
+                    self._brush, _paint, data, media_type, seen.areas, wait=left
+                )
+        except (ocr.NotRead, TimeoutError):
+            return Shown(data, media_type, unread=UNPAINTED)
+        if shown.data is data and key in self._seen:
+            self._seen[key] = replace(seen, same=True)
         shown.kinds, shown.fresh = dict(seen.kinds), fresh
         return shown
 
-    async def _run[T](self, do: Callable[..., T], *args: Any, left: float) -> T:
-        loop = asyncio.get_running_loop()
+    def _remembered(self, key: bytes) -> _Seen | None:
+        if (seen := self._seen.get(key)) is not None:
+            self._seen.move_to_end(key)
+        return seen
+
+    async def _read(
+        self, key: bytes, data: bytes, find: Find, who: str, wait: float
+    ) -> tuple[_Seen, bool]:
+        """Read a picture when its turn comes, and remember what was found.
+
+        Returns:
+            What was found, and whether it was read now (another request may have done it).
+        """
+        until = time.monotonic() + wait
+        async with self._turn(who, wait):
+            if (seen := self._remembered(key)) is not None:
+                return seen, False
+            left = max(0.0, until - time.monotonic())
+            lines = await self._run(self._pool, self._lines, data, wait=left)
+        seen, whole = await _look(lines, find)
+        if whole:
+            self._seen[key] = seen
+        while len(self._seen) > REMEMBERED:
+            self._seen.popitem(last=False)
+        return seen, True
+
+    @contextlib.asynccontextmanager
+    async def _turn(self, who: str, wait: float) -> AsyncGenerator[None]:
+        """One at a time for each ``who``, or a ``TimeoutError`` after ``wait`` seconds.
+
+        Yields:
+            When it is its turn.
+        """
+        turn = self._turns.setdefault(who, asyncio.Lock())
+        await asyncio.wait_for(turn.acquire(), wait)
         try:
-            return await asyncio.wait_for(loop.run_in_executor(self._pool, do, *args), left)
+            yield
+        finally:
+            turn.release()
+
+    async def _run[T](
+        self, pool: ThreadPoolExecutor, do: Callable[..., T], *args: Any, wait: float
+    ) -> T:
+        """Do something in a thread: ``wait`` to begin, then the time of one picture.
+
+        Returns:
+            Its result.
+
+        Raises:
+            NotRead: The picture cannot be read.
+            TimeoutError: It did not begin, or did not end, in time.
+        """
+        loop = asyncio.get_running_loop()
+        begun = asyncio.Event()
+
+        def work() -> T:
+            loop.call_soon_threadsafe(begun.set)
+            return do(*args)
+
+        job = loop.run_in_executor(pool, work)
+        try:
+            await asyncio.wait_for(begun.wait(), wait)
+            return await asyncio.wait_for(job, self.timeout + 2)
         except (ocr.NotRead, TimeoutError):
             raise
         except Exception as e:
             # Whatever a hostile file does to a decoder: it was not read.
             log.warning("picture_failed", extra={"error": type(e).__name__})
             raise ocr.NotRead("damaged") from e
+        finally:
+            job.cancel()  # nobody waits for it any more: one that has not begun never does
 
-    def _lines(self, data: bytes, until: float) -> list[ocr.Line]:
-        if time.monotonic() >= until:
-            raise ocr.NotRead("timeout")
+    def _lines(self, data: bytes) -> list[ocr.Line]:
+        until = time.monotonic() + self.timeout
         backend = self._load()
         return backend.read(_open(data)[0], until)
 
@@ -289,7 +398,8 @@ def _open(data: bytes) -> tuple[Any, str, bool]:
 
     Returns:
         It in ``RGB`` and upright, its format, and whether that is not simply what the file holds
-        (transparent points, colours of another depth): the copy goes, not the file.
+        (transparent points, colours of another depth, more pictures behind it): the copy goes,
+        not the file.
 
     Raises:
         NotRead: Too large, animated, damaged or of another format.
@@ -304,14 +414,17 @@ def _open(data: bytes) -> tuple[Any, str, bool]:
     try:
         with Image.open(io.BytesIO(data), formats=tuple(FORMATS)) as picture:
             kind = str(picture.format)
+            phone = kind == _PHONE
+            kind = "JPEG" if phone else kind
             w, h = picture.size
             if w * h > MAX_POINTS or max(w, h) > MAX_SIDE:
                 raise ocr.NotRead("too_large")
-            if getattr(picture, "n_frames", 1) > 1:
+            if getattr(picture, "n_frames", 1) > 1 and not phone:
                 raise ocr.NotRead("animated")
             picture.load()
             clear = picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info
-            other = clear or picture.mode not in ("RGB", "L", "1", "P")
+            # The pictures behind a phone's photo are not read: only the first one goes.
+            other = phone or clear or picture.mode not in ("RGB", "L", "1", "P")
             upright = ImageOps.exif_transpose(picture)
             if clear:
                 full = upright.convert("RGBA")
@@ -327,18 +440,38 @@ def _open(data: bytes) -> tuple[Any, str, bool]:
         raise ocr.NotRead("damaged") from e
 
 
+def size_of(data: bytes) -> tuple[int, int] | None:
+    """The size of a picture, from its header: no point of it is decoded.
+
+    Returns:
+        Width and height; None for one that cannot be read or is too large.
+    """
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+
+    try:
+        with Image.open(io.BytesIO(data), formats=tuple(FORMATS)) as picture:
+            w, h = picture.size
+    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
+        return None
+    return (w, h) if w * h <= MAX_POINTS and max(w, h) <= MAX_SIDE else None
+
+
 def _paint(data: bytes, media_type: str, areas: Sequence[Sequence[ocr.Point]]) -> Shown:
     """The picture to send.
 
     Returns:
-        A new file without metadata when something is covered or points were see-through; else
-        the picture as it came.
+        A new file without metadata when something is covered or the file holds more than what was
+        read; else the picture as it came.
     """
     picture, kind, other = _open(data)
     if not areas and not other:
         return Shown(data, media_type)
     from PIL import ImageDraw
 
+    picture.info.clear()  # comments, profiles, descriptions: they would be written again
     draw = ImageDraw.Draw(picture)
     for area in areas:
         draw.polygon(list(area), fill=PAINT)
@@ -400,10 +533,7 @@ def page(lines: list[ocr.Line]) -> tuple[str, list[tuple[int, int] | None]]:
 
 _EDGE = r"(?<![A-Za-z0-9])", r"(?![A-Za-z0-9])"
 _LOOSE: dict[str, re.Pattern[str]] = {
-    "codice_fiscale": re.compile(
-        rf"{_EDGE[0]}(?=(?:[^0-9\s]*[0-9]){{4}})(?=(?:[^A-Za-z\s]*[A-Za-z]){{6}})[A-Za-z0-9]{{15,17}}"
-        rf"{_EDGE[1]}"
-    ),
+    "codice_fiscale": re.compile(rf"{_EDGE[0]}[A-Za-z0-9]{{15,17}}{_EDGE[1]}"),
     "iban": re.compile(
         rf"{_EDGE[0]}[A-Z]{{2}} ?[0-9OIlSB]{{2}}(?=(?:[ ]?[A-Z]){{0,6}}(?:[ ]?[0-9OIlSB]){{8}})"
         rf"(?:[ ]{{0,2}}[A-Za-z0-9]){{10,30}}{_EDGE[1]}"
@@ -411,6 +541,18 @@ _LOOSE: dict[str, re.Pattern[str]] = {
     "card": re.compile(r"(?<![\w.,/-])[0-9OIlSB]{4}(?:[ -]{0,2}[0-9OIlSB]{4}){3}(?![\w/-])"),
     "email": re.compile(r"[\w.+'’-]{1,64} ?[@©] ?[\w-]+(?: ?[.,] ?[\w-]+)*[.,][A-Za-z]{2,24}"),
 }
+
+
+def _shaped(kind: str, value: str) -> bool:
+    """Whether what a pattern found has the letters and digits of its type.
+
+    Returns:
+        False for a long word, or for a number without letters.
+    """
+    digits = sum(c.isdigit() for c in value)
+    if kind == "codice_fiscale":
+        return digits >= 4 and len(value) - digits >= 6
+    return digits > 0 or kind == "email"
 
 
 def loose(text: str, types: Iterable[str]) -> list[Mark]:
@@ -428,7 +570,7 @@ def loose(text: str, types: Iterable[str]) -> list[Mark]:
         for kind in _LOOSE
         if kind in set(types)
         for m in _LOOSE[kind].finditer(text)
-        if any(c.isdigit() for c in m.group()) or kind == "email"
+        if _shaped(kind, m.group())
     ]
 
 
