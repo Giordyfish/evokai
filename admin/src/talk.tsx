@@ -11,6 +11,7 @@ import { Markdown } from '@ui/markdown'
 import { baseUrl, describe, forApp } from './api'
 import type { PlaygroundReply } from './assistant/drive'
 import { Sources } from './cite'
+import { AnswerComponent, type ShownComponent, shownOf } from './component'
 import { ms } from './format'
 import { Motes, sparkle, toast } from './magic'
 import { Orb } from './orb'
@@ -21,7 +22,7 @@ import { num, t } from './i18n'
 export type Item =
   | { kind: 'user'; text: string }
   | { kind: 'think' }
-  | { kind: 'ai'; text: string; visuals: Array<{ chart?: Chart; diagram?: Diagram }>; interrupted?: boolean; cites?: Citation[] }
+  | { kind: 'ai'; text: string; visuals: Array<{ chart?: Chart; diagram?: Diagram; component?: ShownComponent }>; interrupted?: boolean; cites?: Citation[] }
   | { kind: 'reasoning'; text: string }
   | {
       kind: 'tool'
@@ -63,6 +64,7 @@ const KIND: Record<string, 'meta' | 'tool' | 'text' | 'chart' | 'confirm' | 'usa
   say: 'text',
   chart: 'chart',
   diagram: 'chart',
+  component: 'chart',
   navigate: 'chart',
   citation: 'chart',
   confirm: 'confirm',
@@ -106,6 +108,8 @@ function label(e: Record<string, unknown>): string {
       return `${(e.chart as Chart).type}, ${(e.chart as { title?: string }).title ?? ''}`
     case 'diagram':
       return `${(e.diagram as Diagram).kind}, ${(e.diagram as { title?: string }).title ?? ''}`
+    case 'component':
+      return String(e.component)
     case 'confirm':
       return `${String(e.actionId).slice(0, 10)}: ${(e.items as string[]).join('; ')}`
     case 'approval':
@@ -267,8 +271,9 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, envi
             cites = [...cites.filter((x) => x.index !== Number(e.index)), e as unknown as Citation]
             break
           case 'chart':
-          case 'diagram': {
-            const v = e.type === 'chart' ? { chart: e.chart as Chart } : { diagram: e.diagram as Diagram }
+          case 'diagram':
+          case 'component': {
+            const v = e.type === 'chart' ? { chart: e.chart as Chart } : e.type === 'diagram' ? { diagram: e.diagram as Diagram } : { component: shownOf(e) }
             push((l) => {
               const last = l[l.length - 1]
               if (last?.kind === 'ai') return [...l.slice(0, -1), { ...last, visuals: [...last.visuals, v] }]
@@ -376,12 +381,14 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, envi
     void run({ confirm: { actionId, approve } }, null)
   }
   const say = (text: string) => run({ text }, { kind: 'user', text })
+  /** What the person pressed in a component: never read as a spoken answer to a confirmation. */
+  const press = (text: string) => void run({ text, pressed: true }, { kind: 'user', text })
   const answer = (at: number, option: string) => {
     setItems((l) => l.map((y, k) => (k === at && y.kind === 'ask' ? { ...y, answered: true } : y)))
     void say(option)
   }
 
-  return { items, events, busy, usage, live, run, say, decide, answer, reset }
+  return { items, events, busy, usage, live, run, say, press, decide, answer, reset }
 }
 
 interface Turn {
@@ -444,9 +451,13 @@ function Said({ x, talk, at, name }: { x: Item; talk: Talk; at: number; name: st
         <div class="spoken">
           <Markdown text={x.text} cites={new Map((x.cites ?? []).map((c) => [c.index, c]))} />
           <Sources text={x.text} cites={x.cites ?? []} />
-          {x.visuals.map((v, k) => (
-            <Visual key={k} v={v} />
-          ))}
+          {x.visuals.map((v, k) =>
+            v.component ? (
+              <AnswerComponent key={k} part={v.component} busy={talk.busy} send={talk.items.slice(at + 1).some((y) => y.kind === 'user') ? undefined : talk.press} />
+            ) : (
+              <Visual key={k} v={v} />
+            ),
+          )}
         </div>
       )
     case 'reasoning':

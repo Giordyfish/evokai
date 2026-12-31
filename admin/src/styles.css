@@ -465,6 +465,7 @@ a.btn{text-decoration:none}
 .pgchart{margin:10px 0 4px;padding:10px 12px;border-radius:var(--r-md);background:var(--glass2);border:1px solid var(--hair2);font-size:13px}
 .pgchart small{color:var(--mu)}
 .pgchart pre{font:12.5px/1.6 var(--mono);white-space:pre-wrap;margin-top:6px}
+.anscomp{display:block;margin:10px 0;max-width:640px}
 .pgrow{display:grid;grid-template-columns:minmax(0,1fr) 2fr auto;gap:10px;align-items:center;margin-top:6px}
 .pgrow span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .raw{font:11.5px/1.55 var(--mono);white-space:pre-wrap;word-break:break-all;max-height:520px;overflow:auto;color:var(--mu)}
