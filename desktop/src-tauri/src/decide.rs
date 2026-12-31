@@ -32,8 +32,21 @@ fn chosen(url: &Url) -> (String, bool) {
     (answer, always)
 }
 
-/// Whether what is around the sheet shows what is behind the window.
-const SEE_THROUGH: bool = !cfg!(target_os = "macos");
+/// Whether what is around the sheet can show what is behind the window. On macOS it takes a private interface of the
+/// system; on a Linux desktop that does not compose its windows the page would be drawn in pieces.
+#[cfg(target_os = "linux")]
+fn see_through(app: &AppHandle) -> bool {
+    let (say, hear) = std::sync::mpsc::channel();
+    // The questions come on the service's thread, and the screen is the main thread's.
+    let asked = app.run_on_main_thread(move || {
+        let _ = say.send(gtk::gdk::Screen::default().is_some_and(|s| s.is_composited()));
+    });
+    asked.is_ok() && hear.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or(false)
+}
+#[cfg(not(target_os = "linux"))]
+fn see_through(_app: &AppHandle) -> bool {
+    !cfg!(target_os = "macos")
+}
 
 /// The person closed the window: no answer. The service knows what happens to the message then.
 const CLOSED: &str = "closed";
@@ -47,6 +60,7 @@ pub fn open(app: &AppHandle, m: &Value) {
     let swap = if rows > 0 { 30.0 + 41.0 * rows as f64 } else { 0.0 };
     let height = 290.0 + 25.0 * title.div_ceil(34).min(3) as f64 + swap + if m["lasting"] == true { 36.0 } else { 0.0 };
     let (going, asked) = (app.clone(), id.to_owned());
+    let clear = see_through(app);
     let window = WebviewWindowBuilder::new(app, label(id), WebviewUrl::App(format!("decide.html#{}", language()).into()))
         .title(NAME)
         .inner_size(510.0, height)
@@ -60,7 +74,7 @@ pub fn open(app: &AppHandle, m: &Value) {
         .center()
         // Whoever is writing elsewhere must not answer with the next key.
         .focused(false)
-        .initialization_script(format!("window.QUESTION = {m}; window.SOLID = {};", !SEE_THROUGH))
+        .initialization_script(format!("window.QUESTION = {m}; window.SOLID = {};", !clear))
         .on_navigation(move |url| {
             if url.as_str() == "evokai-do:drag" {
                 if let Some(window) = going.get_webview_window(&label(&asked)) {
@@ -76,9 +90,8 @@ pub fn open(app: &AppHandle, m: &Value) {
             matches!(url.scheme(), "tauri" | "about") || url.host_str() == Some("tauri.localhost")
         })
         .on_new_window(|_, _| NewWindowResponse::Deny);
-    // On macOS it takes a private interface of the system: the sheet lies on a plain window there.
     #[cfg(not(target_os = "macos"))]
-    let window = window.transparent(SEE_THROUGH);
+    let window = window.transparent(clear);
     match window.build() {
         Ok(window) => {
             let (app, id) = (app.clone(), id.to_owned());
