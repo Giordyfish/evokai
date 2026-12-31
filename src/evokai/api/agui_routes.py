@@ -20,8 +20,9 @@ Mapping (see ``docs/ag-ui.md``):
   A ``CUSTOM`` event (``evokai.confirm``, ``evokai.ask``) carries the same payload for frontends
   that render human-in-the-loop with their own components;
 - ``chart``, ``diagram``, ``component``, ``navigate``, ``say``, ``speech``, ``citation`` (a
-  knowledge base passage the answer cites), ``reasoning`` (``show_reasoning``) → ``CUSTOM``
-  (``evokai.<type>``); a
+  knowledge base passage the answer cites), ``reasoning`` (``show_reasoning``), ``approval`` (a
+  call that waits for a manager; resuming with its ``approvalId`` as ``interruptId`` runs it once
+  approved) → ``CUSTOM`` (``evokai.<type>``); a
   ``tool`` event about a call that has not run (``args``, ``waiting``, ``skipped``) is not sent;
 - ``usage`` → ``CUSTOM evokai.usage`` and a ``STATE_DELTA`` of ``/evokai/usage`` (shares of the
   caps, never amounts); the run starts with a ``STATE_SNAPSHOT`` of ``{evokai: {conversationId,
@@ -72,6 +73,7 @@ CUSTOM_EVENTS = (
     "speech",
     "citation",
     "reasoning",
+    "approval",
 )
 
 

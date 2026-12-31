@@ -30,11 +30,22 @@ RANK: dict[str, int] = {r: i for i, r in enumerate(ROLES)}
 OWNER_ROUTES: frozenset[tuple[str, str]] = frozenset({
     ("PATCH", "/v1/admin/application"),
     ("PATCH", "/v1/admin/gateways/{gateway_id}"),
+    ("PATCH", "/v1/admin/gateways/{gateway_id}/mcp"),
+    ("PUT", "/v1/admin/gateways/{gateway_id}/model-rules"),
+    ("PUT", "/v1/admin/gateways/{gateway_id}/profiles"),
+    ("PATCH", "/v1/admin/gateways/{gateway_id}/skills"),
+    ("PUT", "/v1/admin/gateways/{gateway_id}/skills/{name}"),
+    ("PATCH", "/v1/admin/gateways/{gateway_id}/skills/{name}"),
+    ("DELETE", "/v1/admin/gateways/{gateway_id}/skills/{name}"),
     ("PUT", "/v1/admin/proxy/settings"),
     ("DELETE", "/v1/admin/proxy/settings"),
     ("PUT", "/v1/admin/proxy/legal"),
     ("DELETE", "/v1/admin/proxy/legal"),
+    ("POST", "/v1/admin/person-view"),
     ("PUT", "/v1/admin/security"),
+    ("PUT", "/v1/admin/security/alerts"),
+    ("POST", "/v1/admin/security/alerts/test"),
+    ("POST", "/v1/admin/rule-sets/{set_id}/apply"),
     ("PUT", "/v1/admin/settings"),
     ("POST", "/v1/admin/policy/versions/{number}/restore"),
     ("POST", "/v1/admin/policy/copy"),
@@ -67,6 +78,7 @@ READ_ONLY_POSTS: frozenset[str] = frozenset({
     "/v1/console/assistant/privacy",
     "/v1/admin/policy/tests/run",
     "/v1/admin/settings/preview",
+    "/v1/admin/rule-sets/{set_id}/preview",
 })
 """POST routes that change nothing of the application (they parse what they are sent, open the
 console assistant's own session, which acts with the caller's role, or try an agent in a

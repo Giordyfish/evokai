@@ -4,6 +4,8 @@
 - ``evokai desktop run`` starts it without a browser and says when it is ready (one line of JSON).
   With ``--window`` it belongs to the program that shows the window (``evokai.desktop.window``).
 - ``evokai desktop link`` prints an address that signs in once.
+- ``evokai desktop check`` says what would reach the AI providers now, with invented data and no
+  provider called. It exits with 1 when something is not protected; ``--json`` for a script.
 - ``evokai desktop restore`` puts the tools' settings back, with nothing running.
 
 One instance per person: a lock on a file of the data folder, freed by the system if it dies.
@@ -40,10 +42,12 @@ def add_parser(sub: Any) -> None:
     p.add_argument(
         "action",
         nargs="?",
-        choices=("open", "run", "link", "restore"),
+        choices=("open", "run", "link", "check", "restore"),
         default="open",
-        help="open (default), run without a browser, print a sign-in link, or restore the tools",
+        help="open (default), run without a browser, print a sign-in link, check what would reach "
+        "the AI providers, or restore the tools",
     )
+    p.add_argument("--json", action="store_true", help="the result of check as JSON")
     p.add_argument("--window", action="store_true", help=argparse.SUPPRESS)
 
 
@@ -80,6 +84,25 @@ def _call(url: str, *, key: str = "", post: bool = False, timeout: float = 5) ->
         return json.loads(r.read())
 
 
+def _found(home: Path) -> tuple[str, str]:
+    """The running instance, once it has proved to be this person's.
+
+    Returns:
+        Its address, and the key to its administration.
+
+    Raises:
+        RuntimeError: Another program answers in its place.
+    """
+    port = int(profile.read(home).get("port") or 0)
+    base = f"http://{profile.HOST}:{port}/agent"
+    key = profile.operator_key(home)
+    asked = secrets.token_hex(16)
+    said = str(_call(f"{base}/v1/desktop/proof?asked={asked}").get("proof"))
+    if not hmac.compare_digest(said.encode(), profile.proof(key, asked, port).encode()):
+        raise RuntimeError("Another program answers on Evokai Desktop's port.")
+    return base, key
+
+
 def link(home: Path) -> str:
     """An address of the running instance that signs in, once, within a minute or so.
 
@@ -89,18 +112,37 @@ def link(home: Path) -> str:
     Raises:
         RuntimeError: Nothing is running.
     """
-    port = int(profile.read(home).get("port") or 0)
-    base = f"http://{profile.HOST}:{port}/agent"
     try:
-        key = profile.operator_key(home)
-        asked = secrets.token_hex(16)
-        said = str(_call(f"{base}/v1/desktop/proof?asked={asked}").get("proof"))
-        if not hmac.compare_digest(said.encode(), profile.proof(key, asked, port).encode()):
-            raise RuntimeError("Another program answers on Evokai Desktop's port.")
+        base, key = _found(home)
         code = _call(f"{base}/v1/console/login-code", key=key, post=True)["code"]
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise RuntimeError("Evokai Desktop is not running.") from e
     return f"{base}/admin/#/login?code={code}"
+
+
+def check(home: Path, *, as_json: bool) -> int:
+    """Say what would reach the AI providers from this computer now.
+
+    Returns:
+        The exit code: 0 when everything found is protected, else 1.
+    """
+    from evokai.desktop.check import text
+
+    try:
+        base, key = _found(home)
+    except (OSError, ValueError, KeyError, TypeError):
+        said: dict[str, Any] = {"ok": False, "running": False}
+    except RuntimeError as e:
+        sys.stderr.write(f"{e}\n")
+        said = {"ok": False, "running": False}
+    else:
+        try:
+            said = _call(f"{base}/v1/desktop/check", key=key, post=True, timeout=300)
+        except (OSError, ValueError) as e:
+            said = {"ok": False, "running": True, "error": str(e)[:300]}
+    out = json.dumps(said, ensure_ascii=False, indent=2) + "\n" if as_json else text(said)
+    sys.stdout.write(out)
+    return 0 if said["ok"] else 1
 
 
 def _ready(home: Path, wait: float) -> str | None:
@@ -124,6 +166,8 @@ def restore(home: Path) -> list[str]:
     Returns:
         The tools changed.
     """
+    from evokai.desktop.company_skills import Skills
+    from evokai.desktop.mcp_servers import Keeper
     from evokai.desktop.tools import ToolError, tools
 
     done = []
@@ -131,6 +175,9 @@ def restore(home: Path) -> list[str]:
         with contextlib.suppress(ToolError, OSError):
             if tool.disconnect(home / "backups"):
                 done.append(tool.id)
+    Keeper(home).restore()
+    with contextlib.suppress(OSError):
+        Skills(home).restore()
     with contextlib.suppress(system.NotPossible):
         system.network().clear()
     return done
@@ -251,6 +298,8 @@ def run(args: argparse.Namespace) -> int:
         forget_certificate(home)
         sys.stdout.write(f"restored: {', '.join(done) or 'nothing to restore'}\n")
         return 0
+    if args.action == "check":
+        return check(home, as_json=args.json)
     if args.action == "link":
         try:
             sys.stdout.write(link(home) + "\n")

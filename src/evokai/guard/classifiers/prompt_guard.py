@@ -125,16 +125,15 @@ class OnnxBackend:
         """
         import numpy as np
         import onnxruntime as ort
-        from tokenizers import Tokenizer
+
+        from evokai.guard.tokens import Tokens
 
         self._np = np
         model = folder / "model.onnx"
         if not model.is_file():
             model = folder / "onnx" / "model.onnx"
-        self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
-        self.tokenizer.no_padding()
-        self.tokenizer.enable_truncation(max_length=MAX_TOKENS, stride=OVERLAP_TOKENS)
-        self.pad_id = _pad_id(self.tokenizer, folder)
+        self.tokens = Tokens(folder / "tokenizer.json")
+        self.pad_id = _pad_id(self.tokens, folder)
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = max(1, threads)
         opts.inter_op_num_threads = 1
@@ -154,19 +153,18 @@ class OnnxBackend:
             The probability of each window scored, and how many windows the text has.
         """
         np = self._np
-        enc = self.tokenizer.encode(text)
-        windows = [enc, *enc.overflowing][:MAX_WINDOWS]
+        windows = self.tokens.windows(text, MAX_TOKENS, OVERLAP_TOKENS)[:MAX_WINDOWS]
         out: list[float] = []
         for b in range(0, len(windows), BATCH):
             if _late(deadline):
                 break
             batch = windows[b : b + BATCH]
-            width = max(len(w.ids) for w in batch)
+            width = max(len(w) for w in batch)
             ids = np.full((len(batch), width), self.pad_id, dtype=np.int64)
             mask = np.zeros((len(batch), width), dtype=np.int64)
             for i, w in enumerate(batch):
-                ids[i, : len(w.ids)] = w.ids
-                mask[i, : len(w.ids)] = 1
+                ids[i, : len(w)] = w
+                mask[i, : len(w)] = 1
             feed = {"input_ids": ids, "attention_mask": mask}
             if "token_type_ids" in self.inputs:
                 feed["token_type_ids"] = np.zeros_like(ids)
@@ -176,16 +174,16 @@ class OnnxBackend:
         return out, len(windows)
 
 
-def _pad_id(tokenizer: Any, folder: Path) -> int:
+def _pad_id(tokens: Any, folder: Path) -> int:
     for token in ("[PAD]", "<pad>"):
-        tid = tokenizer.token_to_id(token)
+        tid = tokens.token_to_id(token)
         if tid is not None:
             return int(tid)
     special = folder / "special_tokens_map.json"
     if special.is_file():
         pad = json.loads(special.read_text(encoding="utf-8")).get("pad_token")
         pad = pad.get("content") if isinstance(pad, dict) else pad
-        if pad and (tid := tokenizer.token_to_id(pad)) is not None:
+        if pad and (tid := tokens.token_to_id(pad)) is not None:
             return int(tid)
     return 0
 

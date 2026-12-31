@@ -31,8 +31,10 @@ from evokai.identity.auth import bearer
 from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of
 from evokai.memory.store import memory_view as view
+from evokai.quality.questions import enabled as collects_questions
 from evokai.services import Services
 from evokai.sessions import follow_ups
+from evokai.sessions.approvals import view as approval_view
 from evokai.sessions.follow import events_after, follow, whole_turn
 from evokai.sessions.limits import cap_state
 from evokai.sessions.rewrite import regenerable_index, rewritable_index
@@ -189,7 +191,13 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
     """
     sess = await svc.store.sessions.get(s.who, s.claims.conversation_id)
     if not sess:
-        return {"messages": [], "pending": None, "lastSeq": 0, "runningTurnId": None}
+        return {
+            "messages": [],
+            "pending": None,
+            "approvals": [],
+            "lastSeq": 0,
+            "runningTurnId": None,
+        }
     thread = await svc.store.sessions.thread(sess.id)
     msgs = await svc.store.messages.recent(s.who, thread.id, 400)
     pending = await svc.store.pending.open(s.who, sess.id)
@@ -237,9 +245,31 @@ async def conversation(svc: Svc, s: Sess) -> dict[str, Any]:
         }
         if pending
         else None,
+        "approvals": await _approvals(svc, s, sess.id),
         "lastSeq": last_seq,
         "runningTurnId": running,
     }
+
+
+async def _approvals(svc: Services, s: SessionPrincipal, session_id: str) -> list[dict[str, Any]]:
+    rows = await svc.approvals.of_session(s.who, session_id)
+    now = svc.approvals.now()
+    return [approval_view(x, now, svc.approvals.card(x)) for x in rows]
+
+
+@router.get("/approvals")
+async def session_approvals(svc: Svc, s: Sess) -> dict[str, Any]:
+    """The calls of this conversation that wait for a manager, and what was decided, oldest first.
+
+    An approved one is run by the person with a turn that confirms it
+    (``confirm: {actionId: <approvalId>, approve: true}``); ``approve: false`` gives a request up.
+
+    Returns:
+        ``items``: approvalId, status (``pending``, ``approved``, ``rejected``, ``expired``,
+        ``withdrawn``, ``running``, ``done``, ``failed`` or ``unknown``), item, details, createdAt,
+        expiresAt, decidedBy, decidedAt and comment.
+    """
+    return {"items": await _approvals(svc, s, s.claims.conversation_id)}
 
 
 def _shown_files(content: Any) -> list[dict[str, Any]]:
@@ -365,6 +395,30 @@ async def cancel_turn(turn_id: str, svc: Svc, s: Sess) -> dict[str, bool]:
     return {"ok": True, "cancelled": cancelled}
 
 
+@router.get(
+    "/turns/{turn_id}/source-check",
+    # Explicit description: the default is the status phrase, which changed in Python 3.13.
+    responses={404: {"description": "Not Found"}},
+)
+async def source_check(turn_id: str, svc: Svc, s: Sess) -> dict[str, Any]:
+    """Whether what was read supports a turn's answer, when ``done`` said ``sourceCheck: pending``.
+
+    Waits a while for the outcome; ``pending`` means «ask again». Kept ten minutes.
+
+    Returns:
+        status (``pending``, ``checked``, ``not_checked``), and the ``sentences`` no source
+        supports: ``text`` as in the answer, ``why`` (none, contradicted, number, date,
+        negation), ``source`` (the citation that says otherwise).
+
+    Raises:
+        NotFound: Not a turn of this conversation, or its agent shows no outcome.
+    """
+    out = await svc.engine.source_checks.outcome(turn_id, s.claims.conversation_id)
+    if out is None:
+        raise NotFound()
+    return out
+
+
 class ToolResultBody(BaseModel):
     """The client's answer to a ``client_tool`` call that waits."""
 
@@ -422,6 +476,9 @@ async def feedback(message_id: str, body: Feedback, svc: Svc, s: Sess) -> dict[s
     if not await svc.store.messages.set_feedback(s.who, message_id, value):
         raise NotFound()
     await svc.store.traces.feedback(s.who, message_id, value)
+    app = await svc.store.applications.get(s.who.application_id)
+    if app is not None and collects_questions(app):
+        await svc.engine.questions.feedback(app, s.who, message_id, value == -1)
     return {"ok": True}
 
 

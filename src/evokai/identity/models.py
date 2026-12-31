@@ -40,6 +40,16 @@ class AppPrincipal:
 
 
 @dataclass(frozen=True)
+class Directory:
+    """A company's directory, authenticated with its token (``evokai.api.scim_routes``)."""
+
+    token_id: str
+    prefix: str
+    groups: bool
+    """Whether it may provision groups too."""
+
+
+@dataclass(frozen=True)
 class GatewayPerson:
     """A person authenticated on a gateway with their gateway key (``evokai.gateway``)."""
 
@@ -52,6 +62,23 @@ class GatewayPerson:
     """Their work e-mail, when their key has one (lower case)."""
     rules: dict[str, Any] | None = field(default=None, compare=False)
     """What holds for them and not for the whole gateway (``evokai.gateway.rules``)."""
+    groups: tuple[str, ...] = field(default=(), compare=False)
+    """The groups of the company's directory they are in, among those a profile names
+    (``evokai.identity.directory``)."""
+
+    @classmethod
+    def of(cls, key: Any) -> GatewayPerson:
+        """The person of a gateway key.
+
+        Args:
+            key: Its row.
+
+        Returns:
+            Them.
+        """
+        said = (key.directory or {}).get("groups") or ()
+        groups = tuple(g for g in said if isinstance(g, str))
+        return cls(key.application_id, key.id, key.label, key.email, key.rules, groups)
 
     def own(self) -> tuple[str, ...]:
         """The person's own identifiers: never a personal data finding in their own requests.

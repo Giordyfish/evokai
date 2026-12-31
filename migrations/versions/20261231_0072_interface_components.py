@@ -1,7 +1,7 @@
 """interface components: the groups a conversation's agent opened
 
-Revision ID: 0048
-Revises: 0047
+Revision ID: 0072
+Revises: 0071
 Create Date: 2026-12-31 02:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0048"
-down_revision = "0047"
+revision = "0072"
+down_revision = "0071"
 branch_labels = None
 depends_on = None
 

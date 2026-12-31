@@ -1562,6 +1562,10 @@ _CTL = {
         "Tool arguments against the tool's schema",
         "Argomenti degli strumenti controllati con lo schema",
     ),
+    "tools.changes": (
+        "New and changed tools of MCP servers",
+        "Strumenti nuovi e cambiati dei server MCP",
+    ),
     "tools.rate": (
         "Calls per tool per user per minute",
         "Chiamate per strumento, per utente, al minuto",
@@ -1601,6 +1605,7 @@ NIST: dict[str, tuple[str, ...]] = {
     "memory.write": ("Information Integrity", "Data Privacy"),
     "tools.policy": ("Human-AI Configuration", "Information Security"),
     "tools.args": ("Information Security",),
+    "tools.changes": ("Value Chain and Component Integration", "Information Security"),
     "tools.rate": ("Information Security",),
     "tools.egress": ("Information Security", "Data Privacy"),
     "tools.loop": ("Information Security",),

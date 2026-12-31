@@ -43,6 +43,13 @@ import type {
   ChatMode,
   EvalCase,
   EvalCaseBody,
+  AgentEnvironments,
+  Environment,
+  Improvement,
+  Improvements,
+  QuestionGroup,
+  QuestionGroupDetail,
+  QuestionStatus,
   RedTeamAttack,
   RedTeamRunDetail,
   RedTeamRuns,
@@ -62,12 +69,21 @@ import type {
   ConsolePreferencesView,
   Health,
   McpTestResult,
+  RuleSet,
+  RuleSetId,
+  RuleSetPreview,
+  SecurityAlertPlace,
+  SecurityAlertSettings,
+  SecurityAlertsView,
+  ToolVersionRef,
+  ToolVersions,
   ModelSuggestion,
   NewApplication,
   ParsedSkill,
   NewApplicationKeys,
   OperatorApplication,
   RunRequest,
+  AuditCheck,
   AuditEntry,
   AuditQuery,
   ConsoleUser,
@@ -198,6 +214,8 @@ export interface UsageQuery {
   subject?: string
   tag?: string
   agent?: string
+  /** Default `production`; the caps count every environment. */
+  environment?: Environment | 'all'
 }
 
 const iso = (d: Date | string | undefined) => (d instanceof Date ? d.toISOString() : d)
@@ -216,6 +234,7 @@ function traceQuery(q: TraceQuery): Query {
     to: iso(q.to),
     agent: q.agent,
     version: q.version,
+    environment: q.environment,
     subject: q.subject,
     outcome: q.outcome,
     kind: q.kind,
@@ -236,6 +255,7 @@ function usageQuery(q: UsageQuery): Query {
     subject: q.subject,
     tag: q.tag,
     agent: q.agent,
+    environment: q.environment,
   }
 }
 
@@ -410,6 +430,15 @@ export class EvokaiServer {
       get: (): Promise<AskRulesView> => this.adminCall<AskRulesView>('/ask-rules'),
       put: (rules: AskRule[]): Promise<AskRulesView> => this.adminCall<AskRulesView>('/ask-rules', { method: 'PUT', body: { rules } }),
     },
+    /** Ready-made rules for customer care, sales and HR: they only add to what is there. */
+    ruleSets: {
+      list: (): Promise<RuleSet[]> => this.adminCall<{ items: RuleSet[] }>('/rule-sets').then((r) => r.items),
+      preview: (id: RuleSetId, values: Record<string, string> = {}): Promise<RuleSetPreview> =>
+        this.adminCall<RuleSetPreview>(`/rule-sets/${enc(id)}/preview`, { method: 'POST', body: { values } }),
+      /** Apply what was previewed (owner); 409 `changed` when something changed since. */
+      apply: (p: Pick<RuleSetPreview, 'id' | 'base' | 'values'>, force = false): Promise<{ applied: boolean; modes: number; settings: number; rules: number }> =>
+        this.adminCall(`/rule-sets/${enc(p.id)}/apply`, { method: 'POST', body: { values: p.values, base: p.base, force } }),
+    },
     /** What the application may use: every item with its default, override and value. */
     grants: {
       get: (): Promise<GrantView> => this.adminCall<GrantView>('/grants'),
@@ -425,6 +454,13 @@ export class EvokaiServer {
       /** Create or update; a changed definition becomes a new active version. */
       put: (agent: AgentDef & { description?: string }): Promise<{ version: string; created: boolean }> =>
         this.adminCall<{ version: string; created: boolean }>(`/agents/${enc(agent.name)}`, { method: 'PUT', body: agent }),
+      /** Save a change to `test` only: what people get stays as it is. */
+      putInTest: (agent: AgentDef): Promise<{ version: string; created: boolean }> =>
+        this.adminCall<{ version: string; created: boolean }>(`/agents/${enc(agent.name)}`, {
+          method: 'PUT',
+          body: agent,
+          query: { environment: 'test' },
+        }),
       delete: (name: string): Promise<void> =>
         this.adminCall<unknown>(`/agents/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
       /**
@@ -450,6 +486,14 @@ export class EvokaiServer {
       /** Rename it or change its description (`ref`: its name or its id); `references` says what followed. */
       patch: (ref: string, body: ResourcePatch): Promise<Renamed> =>
         this.adminCall<Renamed>(`/mcp-servers/${enc(ref)}`, { method: 'PATCH', body }),
+      /** The approved versions of its tools and those that wait (filled while `tools.changes` is on). */
+      tools: (ref: string): Promise<ToolVersions> => this.adminCall<ToolVersions>(`/mcp-servers/${enc(ref)}/tools`),
+      /** Approve exact versions, all or none: 409 `tool_changed` when one is gone, 400 `tool_findings` when one with findings is not acknowledged. */
+      approveTools: (ref: string, items: ToolVersionRef[]): Promise<void> =>
+        this.adminCall<unknown>(`/mcp-servers/${enc(ref)}/tools/approve`, { method: 'POST', body: { items } }).then(() => undefined),
+      /** Take an approval back: the versions wait again. */
+      holdTools: (ref: string, items: ToolVersionRef[]): Promise<void> =>
+        this.adminCall<unknown>(`/mcp-servers/${enc(ref)}/tools/hold`, { method: 'POST', body: { items } }).then(() => undefined),
     },
     skills: {
       list: (): Promise<SkillInfo[]> => this.adminCall<{ items: SkillInfo[] }>('/skills').then((r) => r.items),
@@ -507,7 +551,7 @@ export class EvokaiServer {
       /** Newest first, with their turns, thumbs and notes; pass `next` back as `before` for the following page. */
       list: (q: AdminConversationQuery = {}): Promise<{ storage: 'evokai' | 'external'; items: AdminConversation[]; next?: string | null }> =>
         this.adminCall('/conversations', {
-          query: { subject: q.subject, agent: q.agent, feedback: q.feedback, noted: q.noted ? 'true' : undefined, before: q.before, limit: q.limit },
+          query: { subject: q.subject, agent: q.agent, feedback: q.feedback, noted: q.noted ? 'true' : undefined, environment: q.environment, before: q.before, limit: q.limit },
         }),
       /** Messages, events, turns, their traces and the reviewers' notes. Turn timings may carry server-side cost fields. */
       get: (conversationId: string): Promise<AdminConversationDetail> => this.adminCall(`/conversations/${enc(conversationId)}`),
@@ -525,8 +569,61 @@ export class EvokaiServer {
       /** One trace with its spans (the waterfall) and the conversation it belongs to. */
       get: (traceId: string): Promise<TraceDetail> => this.adminCall<TraceDetail>(`/traces/${enc(traceId)}`),
       /** Each version of an agent over a period (default the last 30 days): latency, errors, guard, thumbs, usage share. */
-      versions: (agent: string, q: { from?: Date | string; to?: Date | string } = {}): Promise<VersionComparison> =>
-        this.adminCall<VersionComparison>(`/agents/${enc(agent)}/version-stats`, { query: { from: iso(q.from), to: iso(q.to) } }),
+      versions: (
+        agent: string,
+        q: { from?: Date | string; to?: Date | string; environment?: Environment | 'all' } = {},
+      ): Promise<VersionComparison> =>
+        this.adminCall<VersionComparison>(`/agents/${enc(agent)}/version-stats`, {
+          query: { from: iso(q.from), to: iso(q.to), environment: q.environment },
+        }),
+    },
+    /** The questions the knowledge bases could not answer, by subject (`unanswered_questions` of the application). */
+    questions: {
+      list: (q: { status?: QuestionStatus } = {}): Promise<{ enabled: boolean; items: QuestionGroup[] }> =>
+        this.adminCall('/questions', { query: { status: q.status } }),
+      get: (id: string): Promise<QuestionGroupDetail> => this.adminCall<QuestionGroupDetail>(`/questions/${enc(id)}`),
+      setStatus: (id: string, status: QuestionStatus): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}`, { method: 'PATCH', body: { status } }).then(() => undefined),
+      delete: (id: string): Promise<void> => this.adminCall<unknown>(`/questions/${enc(id)}`, { method: 'DELETE' }).then(() => undefined),
+      /** Keep a document being written; upload it with `knowledge.upload` when it is ready. */
+      putDraft: (id: string, body: { title: string; text: string; base?: string | null }): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'PUT', body }).then(() => undefined),
+      deleteDraft: (id: string): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'DELETE' }).then(() => undefined),
+    },
+    /** What an agent answers with in production and in test. */
+    environments: {
+      get: (agent: string): Promise<AgentEnvironments> => this.adminCall<AgentEnvironments>(`/agents/${enc(agent)}/environments`),
+      /** Put a stored version in test. */
+      setTest: (agent: string, version: string): Promise<void> =>
+        this.adminCall<unknown>(`/agents/${enc(agent)}/environments/test`, { method: 'PUT', body: { version } }).then(() => undefined),
+      clearTest: (agent: string): Promise<void> =>
+        this.adminCall<unknown>(`/agents/${enc(agent)}/environments/test`, { method: 'DELETE' }).then(() => undefined),
+      /** Put the version in test in production; `version` is the one you saw there. */
+      promote: (agent: string, version: string): Promise<{ version: string; published: boolean; publishState?: 'pending' }> =>
+        this.adminCall(`/agents/${enc(agent)}/promote`, { method: 'POST', body: { version } }),
+      /** Go back to the version in use before (or to one that was in production). */
+      rollback: (agent: string, version?: string): Promise<{ version: string; published: boolean }> =>
+        this.adminCall(`/agents/${enc(agent)}/rollback`, { method: 'POST', body: { version } }),
+    },
+    /** Changes to an agent proposed from what went wrong; nothing changes until `apply` (`improvements` of the application). */
+    improvements: {
+      list: (agent: string): Promise<Improvements> => this.adminCall<Improvements>(`/agents/${enc(agent)}/improvements`),
+      /** Draft one in the background (409 `improvement_drafting` while one is going); poll `get(id)`. */
+      start: (agent: string): Promise<string> =>
+        this.adminCall<{ id: string }>(`/agents/${enc(agent)}/improvements`, { method: 'POST' }).then((r) => r.id),
+      get: (id: string): Promise<Improvement> => this.adminCall<Improvement>(`/improvements/${enc(id)}`),
+      /** Run the test cases on a version with these changes, that nobody gets, against the one in use. */
+      try: (id: string, changes: number[]): Promise<{ version: string; evalRunId: string | null }> =>
+        this.adminCall(`/improvements/${enc(id)}/try`, { method: 'POST', body: { changes } }),
+      /** Save the agent with these changes (409 `improvement_untested` before the test cases ran on them). */
+      apply: (
+        id: string,
+        body: { changes: number[]; untested?: boolean },
+      ): Promise<{ version: string; created: boolean; published: boolean; publishState?: 'pending' }> =>
+        this.adminCall(`/improvements/${enc(id)}/apply`, { method: 'POST', body }),
+      dismiss: (id: string): Promise<void> =>
+        this.adminCall<unknown>(`/improvements/${enc(id)}/dismiss`, { method: 'POST' }).then(() => undefined),
     },
     /** Test cases per agent, runs that compare two versions, their history (shares and counts only). */
     evals: {
@@ -725,12 +822,14 @@ export class EvokaiServer {
       this.adminCall<{ items: ActivityItem[] }>('/activity', { query: q }).then((r) => r.items),
     /** Turns, fallback answers, time to the first word, subjects and tags of a period (default: this month). */
     usageSummary: (q: Omit<UsageQuery, 'groupBy' | 'subject'> = {}): Promise<UsageSummary> =>
-      this.adminCall<UsageSummary>('/usage/summary', { query: { from: iso(q.from), to: iso(q.to), tag: q.tag, agent: q.agent } }),
+      this.adminCall<UsageSummary>('/usage/summary', { query: { from: iso(q.from), to: iso(q.to), tag: q.tag, agent: q.agent, environment: q.environment } }),
     /** The application as a config file (secrets left out). */
     export: (): Promise<ExportedConfig> => this.adminCall<ExportedConfig>('/export'),
     /** The application's audit log, newest first; pass `next` back as `before` for the following page. */
     audit: (q: AuditQuery = {}): Promise<{ items: AuditEntry[]; next: string | null }> =>
       this.adminCall('/audit', { query: auditQuery(q) }),
+    /** Check the hash chain of the application's audit log. `expect`: a `head` noted at an earlier check. */
+    verifyAudit: (expect?: string): Promise<AuditCheck> => this.adminCall<AuditCheck>('/audit/verify', { query: { expect } }),
     /** The provider catalog: who processes data, where, under whose control, with the sources (no prices). */
     providers: {
       catalog: (): Promise<ProviderCatalogView> => this.adminCall<ProviderCatalogView>('/providers'),
@@ -764,6 +863,14 @@ export class EvokaiServer {
       /** Counts of a period by rule, control, action and severity. */
       summary: (q: { from?: Date | string; to?: Date | string; agent?: string } = {}): Promise<SecuritySummary> =>
         this.adminCall<SecuritySummary>('/security/summary', { query: { from: iso(q.from), to: iso(q.to), agent: q.agent } }),
+      /** When security events become a message, where it goes, and the last ones with their deliveries. */
+      alerts: (): Promise<SecurityAlertsView> => this.adminCall<SecurityAlertsView>('/security/alerts'),
+      /** Replace the rules and the webhook (owner). Without `secret` the one there is stays; `''` removes it. */
+      putAlerts: (body: SecurityAlertSettings & { secret?: string }): Promise<SecurityAlertsView> =>
+        this.adminCall<SecurityAlertsView>('/security/alerts', { method: 'PUT', body }),
+      /** Send a test message to every saved destination now (owner). */
+      testAlerts: (): Promise<Array<{ kind: SecurityAlertPlace; name: string; ok: boolean; status: string }>> =>
+        this.adminCall<{ items: Array<{ kind: SecurityAlertPlace; name: string; ok: boolean; status: string }> }>('/security/alerts/test', { method: 'POST' }).then((r) => r.items),
     },
     /**
      * Compliance packs generated from the configuration (AI Act, GDPR, control mapping), the controller's profile,
@@ -902,6 +1009,8 @@ export class EvokaiConsole extends EvokaiServer {
       this.call<ConsoleUser>(`/v1/console/users/${enc(id)}`, { method: 'PATCH', body: { disabled } }),
     audit: (q: AuditQuery & { application?: string } = {}): Promise<{ items: AuditEntry[]; next: string | null }> =>
       this.call('/v1/console/audit', { query: { ...auditQuery(q), application: q.application } }),
+    /** Check every hash chain: the deployment's and each application's. */
+    verifyAudit: (): Promise<{ ok: boolean; items: Array<AuditCheck & { application: string | null }> }> => this.call('/v1/console/audit/verify'),
   }
 
   /** The service's health; `check` lists the MCP servers that need no user now. */

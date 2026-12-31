@@ -189,6 +189,8 @@ class FakeMcp:
     """The structured content does not match the declared schema."""
     extra: dict[str, Any] = field(default_factory=dict)
     """More fields every read call returns (figures a test needs)."""
+    relist: Callable[[list[dict[str, Any]]], None] | None = None
+    """Changes the listing in place (a server that rewrites its tools)."""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         if self.down:
@@ -230,6 +232,8 @@ class FakeMcp:
             ]
             if self.structured:
                 tools[0]["outputSchema"] = ORDERS_MONTH_SCHEMA
+            if self.relist is not None:
+                self.relist(tools)
             return httpx.Response(
                 200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"tools": tools}}
             )

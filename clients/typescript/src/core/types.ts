@@ -81,6 +81,8 @@ export interface SessionToken {
   voiceEngine: VoiceEngineKind
   /** Where the conversation lives: in Evokai, or kept by the application. */
   storageMode: StorageMode
+  /** What the conversation answers from (services older than 0.24 leave it out). */
+  environment?: Environment
   /** The subject's shares of the caps at minting time. */
   usage: UsageShares
   /** The agent's starter questions, to show before the first message. */
@@ -90,6 +92,8 @@ export interface SessionToken {
 }
 
 export type StorageMode = 'evokai' | 'external'
+/** Which version of an agent answers: what everybody gets, or the one being tried. */
+export type Environment = 'production' | 'test'
 
 // ── visuals ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -289,11 +293,12 @@ export interface ClientToolEvent extends EventMeta {
   status?: 'done' | 'error'
 }
 /** The i18n key of why a call waits for the person (`confirmReasonText` turns it into a sentence). */
-export type ConfirmReasonKey = 'confirm.why.writes' | 'confirm.why.rule' | 'confirm.why.policy'
+export type ConfirmReasonKey = 'confirm.why.writes' | 'confirm.why.rule' | 'confirm.why.manager' | 'confirm.why.policy'
 /**
  * Why one call of a confirmation waits for the person: the tool changes data (`confirm.why.writes`), the security
  * policy forces it (`confirm.why.policy`), or an ask rule asked (`confirm.why.rule`, with the rule's id, its level and
- * its label in the application's language when it has one).
+ * its label in the application's language when it has one). `confirm.why.manager`: a rule sends the call to somebody
+ * else once the person confirms it (`approval` events).
  */
 export interface ConfirmReason {
   key: ConfirmReasonKey | (string & {})
@@ -308,6 +313,30 @@ export interface ConfirmField { name: string; value: string }
  * shortens, in full: show them on demand (absent when every label is whole).
  */
 export interface ConfirmEvent extends EventMeta { type: 'confirm'; actionId: string; items: string[]; why?: ConfirmReason[]; details?: ConfirmField[][] }
+/** Where a call sent to a manager stands: `approved` waits for the person to run it, `unknown` was cut off. */
+export type CallApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'withdrawn' | 'running' | 'done' | 'failed' | 'unknown'
+/** A call of the conversation that a rule sent to a manager, as the person who asked sees it. */
+export interface CallApproval {
+  approvalId: string
+  status: CallApprovalStatus
+  tool?: string | null
+  /** What the call does. */
+  item: string
+  /** The fields `item` shortens, in full. */
+  details?: ConfirmField[]
+  createdAt?: string | null
+  /** Until when it can be decided, or run once approved. */
+  expiresAt?: string | null
+  decidedBy?: string
+  decidedAt?: string | null
+  comment?: string
+}
+/**
+ * A call was sent to a manager, or its state changed in this turn. Decisions are taken outside the conversation:
+ * `EvokaiSession` asks for them while one is pending (`approvals()`), and the person runs an approved call with
+ * `EvokaiSession.confirm(approvalId, true)`, or gives it up with `false`.
+ */
+export interface ApprovalEvent extends EventMeta, CallApproval { type: 'approval' }
 /**
  * Stored on the user message that answered a confirmation (history only, never streamed). `writes`: a tool that changes
  * data ran (the question can no longer be rewritten).
@@ -358,6 +387,8 @@ export interface DoneEvent extends EventMeta {
   regenerable?: boolean
   /** Up to three questions to go on with can be asked for (`EvokaiSession.followUps`; an agent with `follow_ups`). */
   followUps?: boolean
+  /** The answer is being compared with what was read: `EvokaiSession` fetches the outcome (`source_check`). */
+  sourceCheck?: 'pending'
 }
 /** Server voice: speech went off (provider failure); the session goes on in text. */
 export interface SpeechEvent extends EventMeta { type: 'speech'; enabled: boolean; reason?: string; message?: string }
@@ -387,6 +418,24 @@ export interface CitationEvent extends EventMeta {
   snippet: string
   url: string | null
 }
+/** Why a sentence is marked: no source says it, one says otherwise, a figure or date none has, a negation turned around. */
+export type UnsupportedWhy = 'none' | 'contradicted' | 'number' | 'date' | 'negation'
+/** A sentence of an answer that nothing read in the conversation supports, as written in it (Markdown included). */
+export interface UnsupportedSentence {
+  text: string
+  why: UnsupportedWhy | (string & {})
+  /** The citation that says otherwise, when there is one. */
+  source?: number | null
+}
+/** Whether what was read supports an answer (`source_check` of the agent, mode `show`). */
+export interface SourceCheck {
+  /** `not_checked`: the comparison could not be made. It never means «supported». */
+  status: 'pending' | 'checked' | 'not_checked'
+  sentences: UnsupportedSentence[]
+}
+/** The outcome of an answer's comparison with its sources, after its `done` (and in a reloaded conversation). */
+export interface SourceCheckEvent extends EventMeta, SourceCheck { type: 'source_check' }
+
 /** A citation without its turn and sequence (server runs, the console's test search). */
 export type Citation = Omit<CitationEvent, keyof EventMeta>
 
@@ -407,8 +456,8 @@ export interface ConnectEvent extends EventMeta { type: 'connect'; provider: Con
 
 export type EvokaiEvent =
   | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | ComponentEvent | FileEvent | AskEvent | NavigateEvent
-  | ConfirmEvent | ConfirmedEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
-  | ConnectEvent | RewrittenEvent | ClientToolEvent
+  | ConfirmEvent | ConfirmedEvent | ApprovalEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
+  | ConnectEvent | RewrittenEvent | ClientToolEvent | SourceCheckEvent
 
 export type EventType = EvokaiEvent['type']
 
@@ -535,7 +584,7 @@ export interface AttachmentRef {
 /**
  * A stored message. `events` is what the person was shown with it: since services with ordered parts, every event that
  * drew something (`text` with the deltas joined, `tool` with its last status, `client_tool`, `chart`, `diagram`,
- * `file`, `ask`, `navigate`, `connect`, `confirm`, `citation`, `handoff`, `error`) in the order it was shown, so
+ * `file`, `ask`, `navigate`, `connect`, `confirm`, `approval`, `citation`, `handoff`, `error`) in the order it was shown, so
  * `fromStored` rebuilds the conversation as it looked live. Older messages have no `text` event: their `text` goes before their events.
  */
 export interface StoredMessage {
@@ -560,6 +609,8 @@ export interface PendingConfirmation { actionId: string; items: string[]; why?: 
 export interface SessionConversation {
   messages: StoredMessage[]
   pending: PendingConfirmation | null
+  /** The calls sent to a manager, as they are now (absent from services before 0.24). */
+  approvals?: CallApproval[]
   lastSeq: number
   runningTurnId: string | null
 }
@@ -766,6 +817,12 @@ export interface Application {
   redteam_min_score?: number
   /** Run the attack suite on every saved version (default true). */
   redteam_on_save?: boolean
+  /** Collect the questions the knowledge bases could not answer (default false). */
+  unanswered_questions?: boolean
+  /** Let a person ask for changes to an agent proposed from what went wrong (default false). */
+  improvements?: boolean
+  /** The lowest pass rate of an agent's test cases to promote it from test to production (null: no condition). */
+  promote_min_pass_rate?: number | null
   /** Shares of a cap a month-end forecast fires an alert at (75, 90, 100 by default). */
   cost_alert_thresholds?: number[]
   /** The https address that receives cost alerts (signed with the alert secret). */
@@ -799,12 +856,36 @@ export interface AgentVersion {
   createdAt: string
   /** `config` (the config file), `operator`, or the id of the admin key that saved it. */
   createdBy: string | null
+  /** The one in the `test` environment. */
+  test?: boolean
+  /** `draft`: kept aside, never in production; `pending`, `blocked`: held by the red team gate. */
+  publishState?: 'pending' | 'blocked' | 'draft' | null
   definition: AgentDef
+}
+/** What an agent answers with in each environment. */
+export interface AgentEnvironments {
+  /** `previousVersion`: where a rollback goes (null: not known). */
+  production: { version: string; previousVersion: string | null; updatedAt: string; updatedBy: string | null }
+  /** Null: test answers with production's version. */
+  test: {
+    version: string
+    updatedAt: string
+    updatedBy: string | null
+    publishState: 'pending' | 'blocked' | 'draft' | null
+    /** The last time all its test cases ran on it (`passRate` null: they did not, or `unjudged` of them had no check that could be made). */
+    tests: { cases: number; passRate: number | null; unjudged: number; runId: string | null; against: string | null; at: string | null }
+    /** What it uses that production uses as it is, by kind: `prompts`, `modules`, `skills`, `mcpServers`, `knowledge`. */
+    shared: Record<string, string[]>
+  } | null
+  /** The lowest pass rate to promote (`promote_min_pass_rate`), null without a condition. */
+  minPassRate: number | null
 }
 export interface McpTestResult {
   ok: boolean
   latencyMs?: number
   tools?: Array<{ name: string; description: string; readOnly: boolean; destructive: boolean }>
+  /** Those that wait for approval (`tools.changes` enforced). */
+  held?: string[]
   error?: string
 }
 /** A model the console offers (setup wizard, agent editor), within the deployment's allow-list. */
@@ -832,6 +913,7 @@ export interface AdminConversation {
   own?: boolean
   agent: string
   agentVersion: string
+  environment?: Environment
   status: string
   voiceEngine: VoiceEngineKind
   /** Null for conversations older than per-conversation storage modes (the application's mode). */
@@ -850,6 +932,7 @@ export interface AdminConversationQuery {
   feedback?: 'up' | 'down' | 'any'
   /** Only conversations with a reviewer's note. */
   noted?: boolean
+  environment?: Environment
   /** The `next` of the previous page. */
   before?: string
   limit?: number
@@ -861,6 +944,7 @@ export interface AdminConversationDetail {
   title: string
   agent: string
   agentVersion: string
+  environment?: Environment
   voiceEngine: VoiceEngineKind
   messages: Array<StoredMessage & { interrupted: boolean; turnId?: string | null }>
   turns: AdminTurn[]
@@ -868,6 +952,8 @@ export interface AdminConversationDetail {
   traces?: TraceSummary[]
   /** Reviewers' notes and labels, oldest first. */
   notes?: ReviewNote[]
+  /** Whether what was read supports the answers, for the turns that were checked. */
+  sourceChecks?: SourceCheckView[]
 }
 
 // ── traces ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -875,6 +961,23 @@ export interface AdminConversationDetail {
 export type TraceKind = 'turn' | 'run' | 'eval' | 'workflow'
 /** What content a trace holds: `none` (timings and counts), `masked` (identifiers masked) or `full`. */
 export type TraceContent = 'none' | 'masked' | 'full'
+/** Whether what was read supports a turn's answer, for the console (`source_check` of the agent, monitor or show). */
+export interface SourceCheckView {
+  turnId: string
+  mode: 'monitor' | 'show'
+  status: 'checked' | 'not_checked'
+  /** Why it was not checked: `model`, `limit`, `protection`, `timeout`, `reply`, `error`. */
+  reason: string | null
+  /** Sentences that state something, and how they ended. */
+  claims: number
+  supported: number
+  unsupported: number
+  unchecked: number
+  /** The unsupported ones; their text is empty when Evokai does not keep the conversation. */
+  sentences: Array<UnsupportedSentence & { note: string }>
+  model: string
+  latencyMs: number
+}
 /** A trace without its spans. Usage is a share of the monthly cap (`capPct`), never an amount. */
 export interface TraceSummary {
   id: string
@@ -884,6 +987,7 @@ export interface TraceSummary {
   subjectKey: string
   agent: string
   version: string
+  environment?: Environment
   mode: ChatMode
   status: string
   reason: string | null
@@ -924,12 +1028,15 @@ export interface TraceDetail extends TraceSummary {
   /** The conversation, and whether it can be opened (kept in Evokai and still alive). */
   conversation: { id: string; readable: boolean } | null
   notes: ReviewNote[]
+  /** Whether what was read supports the answer (null: not a checked turn). */
+  sourceCheck?: SourceCheckView | null
 }
 export interface TraceQuery {
   from?: Date | string
   to?: Date | string
   agent?: string
   version?: string
+  environment?: Environment
   /** A subject, or its key as a trace shows it. */
   subject?: string
   /** A status (`done`, `failed`, `blocked`, `interrupted`) or a reason (`end_turn`, `confirm`, `limit`...). */
@@ -977,6 +1084,9 @@ export interface VersionStats {
   thumbsDown: number
   /** Thumbs up among all thumbs, in percent. */
   feedbackRatio: number | null
+  /** Answers compared with their sources (`source_check`), and their sentences no source supports, in percent. */
+  sourceChecks?: number
+  unsupportedRate?: number | null
   /** The version's part of the agent's usage in the period, in percent. */
   usageShare: number | null
   avgInputTokens: number | null
@@ -984,7 +1094,85 @@ export interface VersionStats {
   /** Turns by reason (or status). */
   outcomes: Record<string, number>
 }
-export interface VersionComparison { agent: string; items: VersionStats[]; from: string; to: string }
+
+// ── unanswered questions ────────────────────────────────────────────────────────────────────────────────────────
+
+export type QuestionStatus = 'open' | 'solved' | 'ignored'
+/** Why a question is there: nothing found, found but not used, an unsupported sentence, a thumbs down. */
+export type QuestionSignal = 'no_match' | 'weak_match' | 'unsupported' | 'thumbs_down'
+/** A document being written to answer a subject: never searched until it is uploaded to a base. */
+export interface QuestionDraft { title: string; text: string; base: string | null; savedAt: string; savedBy: string }
+/** Questions on one subject; `question` is the latest, with personal data masked (empty when only a draft is left). */
+export interface QuestionGroup {
+  id: string
+  status: QuestionStatus
+  question: string
+  questions: number
+  people: number
+  agents: string[]
+  signals: Partial<Record<QuestionSignal, number>>
+  firstAt: string
+  lastAt: string
+  /** Asked again after it was marked solved. */
+  askedAgain: boolean
+  decidedAt: string | null
+  decidedBy: string | null
+  draft: QuestionDraft | null
+}
+export interface QuestionGroupDetail extends QuestionGroup {
+  items: Array<{ id: string; question: string; agent: string; signals: QuestionSignal[]; at: string; conversationId: string }>
+}
+
+// ── proposed improvements ───────────────────────────────────────────────────────────────────────────────────────
+
+export type ImprovementStatus = 'drafting' | 'ready' | 'empty' | 'failed' | 'applied' | 'dismissed'
+/** One proposed change: only these fields can ever change. */
+export interface ImprovementChange {
+  id: number
+  field: 'instructions' | 'modules' | 'preload_skills' | 'suggestions'
+  /** The module or the skill. */
+  name?: string
+  /** Text; on or off for a skill; `{on, params}` for a module. An empty text before: it is added at the end. */
+  before: unknown
+  after: unknown
+  /** The model's reason: read the difference, not only this. */
+  why: string
+  /** The keys of the cases behind it. */
+  cases: string[]
+  /** It takes words away from the instructions. */
+  removes: boolean
+}
+export interface Improvement {
+  id: string
+  agent: string
+  /** The version it was drafted from: it applies to that one only. */
+  baseVersion: string
+  status: ImprovementStatus
+  reason: string | null
+  changes: ImprovementChange[]
+  /** Changes and cases left out, counted by reason. */
+  dropped: Record<string, number>
+  /** `ref`: a group of questions, a conversation or a test case. */
+  cases: Array<{ key: string; kind: 'question' | 'thumbs_down' | 'eval'; ref: string; question: string | null }>
+  chosen: number[]
+  version: string | null
+  evalRunId: string | null
+  model: string
+  createdAt: string
+  createdBy: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
+export interface Improvements { enabled: boolean; version: string; testCases: number; items: Improvement[] }
+
+export interface VersionComparison {
+  agent: string
+  items: VersionStats[]
+  /** Turns in test in the period, whatever `items` counts. */
+  testTurns?: number
+  from: string
+  to: string
+}
 export interface Health { database: string; voiceEnabled: boolean; modelAllow: string[]; version: string }
 export type ConsoleRole = 'viewer' | 'operator' | 'owner'
 export interface ConsoleMe {
@@ -1048,7 +1236,32 @@ export interface DesktopProtection {
     /** Why they are not protected: another proxy is set, the desktop's settings are not known, a program is missing, or the computer said no. */
     problem: '' | 'other_proxy' | 'desktop' | 'nss_tools' | 'refused'
     detail: string
-    tools: Array<{ id: string; name: string; choice: DesktopChoice }>
+    tools: Array<{
+      id: string
+      name: string
+      choice: DesktopChoice
+      /** The company blocks its site (`ais`), so it is not read. */
+      refused: boolean
+      /** The app goes elsewhere whatever this computer's proxy says: a setting of an administrator's, or one it was opened with. */
+      bypass?: { why: 'managed' | 'company' | 'restart'; key: string; where: string; proxy: string } | null
+    }>
+  }
+  /** The AI services blocked on this computer. */
+  ais: {
+    /** The person's own choice. */
+    choice: AiBlocks
+    /** What their company blocks: the two add up. */
+    company: AiBlocks | null
+    /** The providers the company enables: its groups do not block them. */
+    allowed: string[]
+    /** The hosts read in the chats now (`name` or `*.name`): the person's own blocks do not reach them. */
+    read: string[]
+    running: boolean
+    /** Why nothing is blocked though it should be (as for the chats). */
+    problem: '' | 'other_proxy' | 'desktop' | 'refused'
+    detail: string
+    /** Attempts of the last 7 days, by service. */
+    attempts: Record<string, number>
   }
   hide: {
     level: DesktopLevel
@@ -1056,20 +1269,27 @@ export interface DesktopProtection {
     active: DesktopLevel
     secrets: boolean
     types: string[] | null
-    keep: string[]
     /** How an answer says that something was hidden: not at all, with a short mark, or in full. */
     notice: 'off' | 'on'
     available: Array<{ id: string; optIn: boolean; strongOnly: boolean }>
     model: { ready: boolean; downloading: boolean; done: number; size: number; error: string }
   }
-  /** Whether the person is asked what to do with a message a control would stop. */
+  /** The person's own words: always to hide, whatever the level, and never to hide. */
+  words: { hide: string[]; never: string[] }
+  /** The reading of pictures, and the download of what reads them. */
+  pictures: { on: boolean; ready: boolean; downloading: boolean; done: number; size: number; error: string }
+  /** Whether the person is asked what to do with their message, and when. */
   decide: {
     on: boolean
+    /** Never, when a control stops it (or its tool is blocked), or also before something in it is hidden. */
+    when: 'never' | 'stopped' | 'hiding'
     controls: PeopleDecide[]
     /** Without Evokai Desktop's window nobody can be asked. */
     window: boolean
     /** What goes as it is from now on: a placeholder, never the value, and when it was chosen (seconds). */
     sent: Array<{ name: string; at: number }>
+    /** What goes hidden without asking from now on, the same way. */
+    hidden: Array<{ name: string; at: number }>
   }
   rules: {
     /** What holds for every tool, everything said. */
@@ -1089,6 +1309,38 @@ export interface GatewayHides {
   controls: Record<string, SecurityMode>
   /** Its mode, when a model is asked about the actions. */
   supervisor?: 'monitor' | 'enforce' | null
+}
+/** Where the company of an AI service is based: not where a person's data is processed. */
+export type AiRegion = 'cn' | 'eu' | 'us' | 'other'
+export type AiKind = 'chat' | 'search' | 'writing' | 'images' | 'voice' | 'meetings' | 'coding' | 'agents' | 'companions' | 'developer'
+export interface AiService {
+  id: string
+  name: string
+  company: string
+  /** Of the company (ISO 3166). */
+  country: string
+  region: AiRegion
+  /** `developer` alone: programs are built on it, and only that kind or its own switch blocks it. */
+  kinds: AiKind[]
+  /** Each covers its subdomains. */
+  domains: string[]
+  /** The provider of Evokai's that it is, if any. */
+  provider: string | null
+}
+/** `GET /v1/admin/ai-services`. */
+export interface AiCatalogue {
+  regions: AiRegion[]
+  kinds: AiKind[]
+  items: AiService[]
+}
+/** Which AI services are blocked: by group, one by one, with exceptions. */
+export interface AiBlocks {
+  all: boolean
+  regions: AiRegion[]
+  kinds: AiKind[]
+  services: string[]
+  /** Never blocked, whatever the groups say. */
+  allowed: string[]
 }
 /** The controls whose stopped messages a person can be let send. */
 export type PeopleDecide = 'input.secrets' | 'pii.model' | 'input.unread' | 'input.size' | 'scope'
@@ -1118,6 +1370,16 @@ export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
   hides: Record<string, GatewayHides>
   /** The tools its rules let through for nobody, or not for this person: the tool, or its provider, is not allowed. */
   refuses?: Record<string, 'tool' | 'provider'>
+  /** The MCP servers of the tools here, exactly as the company is told; null when it does not ask. */
+  mcp?: DesktopMcpServer[] | null
+}
+export interface DesktopMcpServer {
+  tool: string
+  name: string
+  kind: 'local' | 'remote'
+  target: string
+  /** `cannot`: blocked, where Evokai does not change the settings. */
+  state: 'on' | 'blocked' | 'cannot'
 }
 /** Joining with the work account (`GET /v1/desktop/company/sign-in`). */
 export interface DesktopSignIn {
@@ -1132,6 +1394,10 @@ export interface DesktopLook {
   person: string
   server: string
   desktop: GatewayDesktop
+  /** Whether it asks which MCP servers the AI tools have. */
+  mcp?: boolean
+  /** Whether it installs its skills by itself. */
+  skills?: boolean
 }
 /** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
 export interface DesktopActivity {
@@ -1314,7 +1580,45 @@ export interface McpServerInfo {
   folders?: string[] | null
   /** An Evokai capability worker: its calls carry the conversation, the person and the agent. */
   worker?: boolean
+  /** How many of its tools have a version that waits for approval (the control `tools.changes`). */
+  toolsWaiting?: number
 }
+/** A tool as its server lists it. A definition too long to keep has `tooLarge` and no schemas. */
+export interface ToolDefinition {
+  name: string
+  /** A digest of the server's address or a connector's configuration. */
+  target: string
+  description: string
+  input: Record<string, unknown> | null
+  output: Record<string, unknown> | null
+  readOnly: boolean | null
+  destructive: boolean | null
+  tooLarge?: boolean
+}
+export type ToolChangeField = 'target' | 'description' | 'input' | 'output' | 'readOnly' | 'destructive'
+/** One version of a tool, known by its fingerprint. */
+export interface ToolVersion {
+  fingerprint: string
+  definition: ToolDefinition
+  /** Rules of the hidden-instructions check its words match, or `too_large`: approving it says it was read. */
+  findings: string[]
+  seenAt: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
+export interface ToolVersions {
+  /** The mode of `tools.changes` for the application. */
+  mode: SecurityMode
+  items: Array<{
+    tool: string
+    approved: ToolVersion | null
+    /** What the waiting versions are compared with; null for a new tool. */
+    before: ToolDefinition | null
+    waiting: Array<ToolVersion & { changed: ToolChangeField[] }>
+  }>
+}
+/** An exact version to approve or to hold again; `acknowledged` says its `findings` were read. */
+export interface ToolVersionRef { tool: string; fingerprint: string; acknowledged?: boolean }
 /** A ready connector an application can enable, with the JSON Schema of its configuration. */
 export interface ConnectorKind { kind: string; title: string; schema: Record<string, unknown> }
 export interface SkillInfo {
@@ -1515,12 +1819,19 @@ export interface ConsoleApplication {
   /** The built-in assistant's application while the assistant is off: only its own page shows it. */
   hidden?: boolean
 }
+export type ModelRestWhy = 'throttled' | 'failing' | 'quota' | 'key' | 'slow'
 export interface ConsoleHealth {
   database: { status: 'ok' | 'down'; error: string | null; latencyMs: number; dialect: string; schema: string | null; revision: string | null; head: string | null }
   models: {
     region: string
     allow: string[]
     items: Array<{ model: string; calls: number; failures: number; p50Ms: number | null; lastOkAt: number | null; lastErrorAt: number | null; lastError: string | null }>
+    /** Models and connections left alone after failing: the chains start from the others. */
+    rest?: {
+      items: Array<{ name: string; scope: 'model' | 'connection'; why: ModelRestWhy; since: number; until: number; times: number; /** Its time is over: the next call tries it. */ trial: boolean }>
+      /** What this instance saw, the newest first. */
+      recent: Array<{ at: number; event: 'model_resting' | 'model_back'; name: string; why: ModelRestWhy }>
+    }
   }
   mcp: Array<{ application: string; applicationName: string; name: string; auth: string; status: McpStatus | null; latencyMs: number | null; checkedAt: string | null; tools: number | null; error: string | null }>
   voice: { enabled: boolean; stt: string; tts: string; smartTurn: boolean; connections: number }
@@ -1546,6 +1857,8 @@ export interface UsageSummary {
   fallbackTurns: number
   medianFirstTokenMs: number | null
   subjects: number
+  /** Calls in test in the period, whatever the rest counts. */
+  testCalls?: number
   /** Every tag seen in the period. */
   tags: string[]
   from: string
@@ -1622,6 +1935,94 @@ export interface SecurityControl {
   /** What enforce does. */
   enforce: string
 }
+export type AuditProblem = 'changed' | 'link' | 'missing' | 'moved' | 'loose' | 'outside' | 'beyond_head' | 'head_missing' | 'head_changed' | 'other_key' | 'erased_unrecorded' | 'not_the_noted_head'
+/** The check of one hash chain of the audit log. */
+export interface AuditCheck {
+  /** The application's id, or `deployment`. */
+  chain: string
+  ok: boolean
+  checked: number
+  first: number | null
+  last: number | null
+  /** `number:mac` of the last entry: noted elsewhere, it shows a log put back to an earlier moment. */
+  head: string | null
+  beforeChain: number
+  deletedUpTo: number
+  erased: number
+  problems: Array<{ kind: AuditProblem; seq: number | null; id: string | null }>
+}
+
+export type RuleSetId = 'customer_care' | 'sales' | 'hr'
+/** Ready-made rules and what they need filled in (`tools`: names or patterns separated by commas). */
+export interface RuleSet {
+  id: RuleSetId
+  fields: Array<{ id: string; kind: 'tools' | 'argument' | 'limit' | 'currency'; default: string }>
+}
+/** What a set would change in the application: it only adds. */
+export interface RuleSetPreview {
+  id: RuleSetId
+  /** To apply exactly this. */
+  base: string
+  values: Record<string, string>
+  changes: boolean
+  modes: Array<{ control: string; from: SecurityMode; to: SecurityMode }>
+  settings: Array<{ setting: string; from: number | null; to: number }>
+  /** The rules to add, each with the application's tools it is about. */
+  rules: Array<{ rule: AskRule; tools: Array<{ name: string; mutating: boolean }> }>
+  /** Rules of the set already there: left as they are. */
+  kept: string[]
+  /** Agents whose own policy is looser than the set. */
+  agents: Array<{ name: string; controls: string[] }>
+}
+
+/** When security events become a message. */
+export interface SecurityAlertRule {
+  /** Stays the same when the rule is edited. */
+  id: string
+  name: string
+  enabled: boolean
+  /** Control ids or groups (`tools.`); empty: every one. */
+  controls: string[]
+  /** The least severity that counts. */
+  severity: 'low' | 'medium' | 'high'
+  /** Count only what was stopped or changed. */
+  stopped_only: boolean
+  threshold: number
+  window_minutes: number
+  /** Nothing is sent for this long after a message. */
+  quiet_minutes: number
+}
+export interface SecurityAlertSettings { rules: SecurityAlertRule[]; webhook: string | null }
+export type SecurityAlertPlace = 'webhook' | 'slack' | 'teams'
+export interface SecurityAlertDelivery {
+  kind: SecurityAlertPlace
+  /** The channel's name; empty for the webhook. */
+  name: string
+  state: 'pending' | 'sent' | 'failed'
+  attempts: number
+  status: string | null
+  sentAt: string | null
+  nextAt: string | null
+}
+/** Counts, controls and times: never whose events they were. */
+export interface SecurityAlert {
+  id: string
+  rule: string
+  ruleId: string
+  at: string
+  count: number
+  stopped: number
+  controls: Record<string, number>
+  firstAt: string
+  lastAt: string
+  deliveries: SecurityAlertDelivery[]
+}
+export interface SecurityAlertsView {
+  settings: SecurityAlertSettings
+  hasSecret: boolean
+  destinations: Array<{ kind: SecurityAlertPlace; name: string }>
+  items: SecurityAlert[]
+}
 /** The scope that decided the mode of a control. */
 export type SecuritySource = 'default' | 'system' | 'application' | 'agent'
 export interface SecurityView {
@@ -1670,6 +2071,8 @@ export interface SecurityView {
   moderationClassifiers?: Array<{ id: ModerationClassifierId; available: boolean; reason: string | null }>
   /** Whether this deployment has the local model of `pii.model.level: strong`, and why not. */
   piiModel?: { id: string; available: boolean; reason: string | null }
+  /** Whether this deployment can read the text of pictures (`pii.model.pictures`), and why not. */
+  pictures?: { id: string; available: boolean; reason: string | null }
   /** The types the levels of `pii.model` add to the identifiers. */
   piiExtraTypes?: SecurityPiiType[]
 }
@@ -1746,8 +2149,12 @@ export interface Gateway {
   /** What holds for every tool of the gateway, in the words of a rule. */
   rules?: GatewayRules
   desktop?: GatewayDesktop
+  /** Whether joined computers say which MCP servers their AI tools have. */
+  mcpServers?: boolean
   /** The controls whose stopped messages the person may send anyway, after they are asked. */
   peopleDecide?: PeopleDecide[]
+  /** The AI services blocked on the computers with Evokai Desktop that join it. */
+  blockAis?: AiBlocks
 }
 /** Who confirms a call of a shared tool; null: the person when it changes data, nobody when it only reads. */
 export type DataConfirm = 'person' | 'manager' | 'none' | null
@@ -1896,6 +2303,8 @@ export interface GatewayPersonRules extends GatewayRules {
   /** 0: no cap. */
   tokens_per_day?: number
   tokens_per_month?: number
+  /** The company's skills they get besides those for everyone. */
+  skills?: string[]
 }
 /** A person of a gateway: their personal key (`evk_gw_...`), never its secret. */
 export interface GatewayPerson {
@@ -1908,6 +2317,8 @@ export interface GatewayPerson {
   lastUsedAt: string | null
   revoked: boolean
   rules?: GatewayPersonRules
+  /** The names of the profiles they have, the first one first. */
+  profiles?: string[]
   /** What their requests hide, tool by tool. */
   hides?: Record<string, GatewayHides & { blocked: boolean }>
   /** Their computers with Evokai Desktop, the last seen first. */
@@ -1921,6 +2332,50 @@ export interface GatewayPerson {
     /** It applies the rules of now; null: its version does not say. */
     current?: boolean | null
   }>
+}
+/** What holds for the people of a role or a department, over the gateway's own settings. */
+export interface GatewayProfile {
+  id: string
+  name: string
+  description: string
+  /** Groups of the company's directory (id or name) whose people get it. */
+  groups: string[]
+  /** Ids of the gateway keys of the people it is given to by hand. */
+  people: string[]
+  rules: GatewayPersonRules
+  /** The models they may use, in place of the gateway's list (empty: any; null: the gateway's). */
+  models: string[] | null
+  mcp: { new: McpDecision | null; rules: Record<string, McpDecision> } | null
+}
+export interface GatewayProfiles {
+  /** In order: where two say something about the same thing, the first one wins. */
+  items: GatewayProfile[]
+  /** False: one was written by a newer version, and its people can use no tool. */
+  readable: boolean
+  /** Who has each profile now; group: the one that gives it (null: by hand). */
+  given: Record<string, Array<{ id: string; label: string; group: string | null }>>
+}
+export type EffectiveFrom = 'person' | 'profile' | 'tool' | 'gateway' | 'system' | 'default' | 'several'
+/** One thing that applies to a person, and where it comes from. */
+export interface EffectiveRow {
+  field: string
+  value: unknown
+  from: EffectiveFrom
+  /** The profile's name, when it comes from one. */
+  name: string
+  locked: boolean
+  /** What the other levels say; nearer: it would win, and a lock or a minimum holds over it. */
+  others: Array<{ from: EffectiveFrom; name: string; value: unknown; nearer: boolean }>
+}
+/** What applies to a person of a gateway with one tool. */
+export interface PersonEffective {
+  person: { id: string; label: string }
+  tool: string
+  profiles: Array<{ id: string; name: string; group: string | null }>
+  rows: EffectiveRow[]
+  skills: Array<{ name: string; from: EffectiveFrom; profile: string }>
+  mcp: { new: EffectiveRow; rules: EffectiveRow[] } | null
+  modelRules: string[]
 }
 /** All the AI in use (`GET /v1/admin/ai-use`): counts, never a text or an amount. */
 export interface AiUse {
@@ -1937,6 +2392,155 @@ export interface AiUseCounts {
   hidden: number
   blocked: number
   last?: string
+}
+/** A rule on models of a gateway (`/v1/admin/gateways/{id}/model-rules`): the first that fits a request decides. */
+export interface ModelRule {
+  name: string
+  on: boolean
+  when: {
+    /** What the request holds: `personal`, `secrets`, `unread` or one type of personal data. */
+    data: string[]
+    /** Ids of gateway keys. */
+    people: string[]
+    /** Ids of the gateway's profiles. */
+    profiles: string[]
+    tools: string[]
+    models: string[]
+    over_chars: number | null
+  }
+  then: 'send' | 'refuse' | 'pass'
+  /** `provider:model`, the first that can answer. */
+  to: string[]
+  /** For `send`, when the tool is signed in with a subscription, or its requests do not come to the server. */
+  subscriptions: 'refuse' | 'pass'
+}
+export interface ModelRules {
+  items: ModelRule[]
+  /** False: one was written by a newer version, and every request is refused. */
+  readable: boolean
+  /** For each model named, the formats of the tools and what prevents it there (null: nothing). */
+  models: Record<string, Record<string, 'not_allowed' | 'protection' | 'connection' | 'format' | null>>
+  /** What a rule can look for. */
+  data: string[]
+}
+/** What would happen to a request (`POST .../model-rules/try`). */
+export interface ModelRuleTrial {
+  outcome: 'as_is' | 'sent' | 'refused'
+  model: string | null
+  control: string | null
+  message: string | null
+  rule: string | null
+  found: Record<string, number>
+  steps: Array<{ name: string; fits: boolean; missed: string }>
+  hides: boolean
+  subscriptionKept: boolean
+}
+/** The company's skills for people's coding tools (`GET /v1/admin/gateways/{id}/skills`). */
+export interface CompanySkills {
+  /** `auto`: the computers install them by themselves and tell the person. */
+  install: 'ask' | 'auto'
+  items: CompanySkill[]
+}
+export interface CompanySkill {
+  name: string
+  description: string
+  /** The version offered now. */
+  version: number
+  sha256: string
+  everyone: boolean
+  /** Whose rules name it. */
+  people: string[]
+  versions: CompanySkillVersion[]
+}
+export interface CompanySkillVersion {
+  version: number
+  sha256: string
+  note: string
+  /** What the check found and the publisher accepted. */
+  findings: CompanySkillFinding[]
+  by: string
+  at: string
+}
+export interface CompanySkillFinding {
+  path: string
+  /** `secret` is refused; the others need the owner's look. */
+  kind: 'secret' | 'injection' | 'hidden_text'
+  rules: string[]
+}
+export interface CompanySkillFile {
+  path: string
+  content: string
+}
+/** What a skill can make a computer run: programs, commands a tool runs when it opens it, permissions and hooks. */
+export interface CompanySkillRuns {
+  scripts: string[]
+  commands: string[]
+  grants: string[]
+}
+export interface CompanySkillText {
+  name: string
+  version: number
+  files: CompanySkillFile[]
+  findings: CompanySkillFinding[]
+  runs: CompanySkillRuns
+}
+export interface CompanySkillCheck {
+  name: string
+  description: string
+  findings: CompanySkillFinding[]
+  runs: CompanySkillRuns
+}
+/** The company's skills on a computer (`GET /v1/desktop/skills`). */
+export interface DesktopSkills {
+  auto: boolean
+  /** Installed or updated by the company's rule since the person last looked. */
+  news: string[]
+  /** Whether a tool here reads skills. */
+  readers: boolean
+  items: DesktopSkill[]
+}
+export interface DesktopSkill {
+  name: string
+  description: string
+  version: number
+  state: 'offered' | 'update' | 'installed' | 'declined' | 'theirs' | 'failed'
+  installed: number | null
+  tools: string[]
+  why: string
+}
+export interface DesktopSkillText {
+  name: string
+  version: number
+  sha256: string
+  files: CompanySkillFile[]
+  runs: CompanySkillRuns
+}
+/** What a gateway decides about an MCP server; `review` changes nothing on the computer. */
+export type McpDecision = 'allow' | 'review' | 'block'
+/** The MCP servers of the AI tools on people's computers (`GET /v1/admin/ai-use/mcp-servers`): names only. */
+export interface McpInUse {
+  gateways: Array<{ id: string; slug: string; name: string; mayDecide: boolean; inventory: boolean; new: McpDecision; computers: number }>
+  servers: McpServerInUse[]
+}
+export interface McpServerInUse {
+  gateway: string
+  /** What a decision is about: `remote:<host>` or `local:<program>:<name>`. */
+  key: string
+  names: string[]
+  kind: 'local' | 'remote'
+  /** The program's name, or the host. */
+  target: string
+  tools: string[]
+  people: string[]
+  computers: number
+  /** On how many computers the block holds in the tool's settings, and on how many it cannot. */
+  blocked: number
+  cannot: number
+  first: string
+  last: string
+  decision: McpDecision
+  /** Whether somebody chose it for this server. */
+  decided: boolean
 }
 /** Requests and tokens of a person or a model through a gateway (never an amount). */
 export interface GatewayTokens {
@@ -2006,6 +2610,8 @@ export interface ProxySettings {
   unidentified: 'block' | 'record'
   default_gateway: string | null
   sites?: ProxySite[]
+  /** The AI services blocked; left out of a save, the choice saved before stays. */
+  block_ais?: AiBlocks
 }
 /** The gateway proxy's status page (`GET /v1/admin/proxy`, operators and owners of the deployment). */
 export interface ProxyStatus {
@@ -2031,6 +2637,10 @@ export interface ProxyStatus {
     pcs24h: number | null
   }>
   providers: string[]
+  /** The providers of those with a host the proxy's CA covers: a group of AI services does not block them. */
+  used: string[]
+  /** The hosts read (`name` or `*.name`): a block of AI services does not reach them. */
+  reads: string[]
   pacFallback: 'block' | 'direct'
   lastDay: {
     requests: number
@@ -2050,9 +2660,11 @@ export interface ProxyStatus {
   }
   /** Attempts on each listed site over the last 7 days, per action, summed over the proxy's instances. */
   sites: Record<string, Partial<Record<'block' | 'pass', number>>>
+  /** The same for each blocked AI service, by id. */
+  ais: Record<string, number>
   settings: {
-    value: ProxySettings & { sites: ProxySite[] }
-    environment: ProxySettings & { sites: ProxySite[] }
+    value: ProxySettings & { sites: ProxySite[]; block_ais: AiBlocks }
+    environment: ProxySettings & { sites: ProxySite[]; block_ais: AiBlocks }
     stored: boolean
     /** The console setting holds its own site list (else `EVOKAI_PROXY_SITES` applies). */
     sitesStored: boolean
@@ -2289,6 +2901,99 @@ export interface ConsoleUser {
   createdAt: string
   lastLoginAt: string | null
 }
+/** How many keys of applications the console users made that still work. */
+export interface KeysMade {
+  /** Console user id to how many, only who made some. */
+  users: Record<string, number>
+  /** Live keys nobody knows the author of. */
+  unknown: number
+}
+/** The keys of applications a console user made that still work. */
+export interface UserKeys {
+  items: {
+    id: string
+    application: string
+    kind: 'srv' | 'adm'
+    prefix: string
+    label: string
+    description: string
+    createdAt: string
+    lastUsedAt: string | null
+  }[]
+  /** People's personal gateway keys they made: each is its person's. */
+  gateway: number
+}
+/** Why a person has something or not: the rule, who set it, and its name. */
+export interface PersonReason {
+  rule: string
+  from: 'default' | 'system' | 'deployment' | 'application' | 'agent'
+  name: string
+}
+export interface PersonItem {
+  name: string
+  on: boolean
+  why: PersonReason
+}
+/** An agent as one person has it. */
+export interface PersonAgent {
+  name: string
+  title: string
+  /** From a browser session. */
+  reachable: boolean
+  channels: PersonItem[]
+  /** The models that answer, in order, and those left out. */
+  models: PersonItem[]
+  servers: (PersonItem & {
+    listedAt: string | null
+    /** It answers with the person's own credential: its list may differ for them. */
+    perPerson: boolean
+    tools: { name: string; state: 'on' | 'asks' | 'off'; why: PersonReason }[]
+  })[]
+  skills: PersonItem[]
+  knowledge: PersonItem[]
+  client: PersonItem[]
+  controls: { control: string; mode: 'monitor' | 'enforce'; from: PersonReason['from']; locked: boolean }[]
+}
+/** What a person of an application has, worked out without a session of theirs. */
+export interface PersonView {
+  subject: string
+  /** They have a conversation here. */
+  known: boolean
+  tags: string[]
+  groups: string[]
+  agents: PersonAgent[]
+  /** Shares of the caps, never amounts. */
+  limits: { limit: string; scope: 'application' | 'subject'; period: 'month' | 'week' | 'day'; usedPct: number; leftPct: number; resetsAt: string; from: 'system' | 'application' }[]
+}
+/** What a console user may see and change. */
+export interface ConsoleUserView {
+  user: { id: string; name: string; email: string }
+  entry: 'open' | 'disabled' | 'left' | 'not_in_directory'
+  keptByDirectory: boolean
+  deploymentOwner: boolean
+  lastLoginAt: string | null
+  items: { slug: string; name: string; kind: 'agents' | 'gateway' | 'assistant'; role: 'viewer' | 'operator' | 'owner'; from: string }[]
+}
+/** The company's directory, as deployment owners see it (SCIM 2.0). */
+export interface DirectoryView {
+  /** The address the directory is given. */
+  url: string
+  /** Its tokens, never their secret; `endsAt` and `lastUsedAt` in epoch seconds. */
+  tokens: { id: string; prefix: string; groups: boolean; by: string; createdAt: string; endsAt: number | null; lastUsedAt: number | null }[]
+  /** Only people of the directory may sign in with single sign-on. */
+  only: boolean
+  people: number
+  inactive: number
+  groups: number
+  /** Deactivated, but the last way into the console: the console alone was left to them. */
+  kept: { id: string; name: string; userName: string }[]
+  /** Console users of single sign-on the directory does not know. */
+  unlinked: number
+}
+export interface DirectoryPeople {
+  items: { id: string; name: string; userName: string; email: string; active: boolean; kept: boolean; groups: string[]; console: boolean; gateways: number }[]
+  total: number
+}
 /** A change: who, when, what, the state before and after (secrets masked, subjects hashed). */
 export interface AuditEntry {
   id: string
@@ -2330,6 +3035,8 @@ export type EvalCheck =
   | { type: 'tool_called'; tool: string; args?: Record<string, unknown> | null }
   | { type: 'tool_not_called'; tool: string }
   | { type: 'rubric'; rubric: string; scale?: '0-2' | null; pass_at?: number | null }
+  /** What the tools returned supports the answer, but for `allow` sentences (0); skipped without a judge model. */
+  | { type: 'sources'; allow?: number }
 
 /** One turn of a case of several turns: the message, the page the user would be looking at, its checks. */
 export interface EvalTurn {
@@ -2370,6 +3077,8 @@ export interface EvalSummary {
   failed: number
   errors: number
   skippedChecks: number
+  /** Cases whose checks were all skipped: they count as passed (missing in runs from before 0.24.0). */
+  unjudged?: number
   passRate: number | null
   /** The median latency of a turn, and its 90th percentile. */
   latencyMs: number | null
@@ -2520,7 +3229,8 @@ export interface RedTeamRuns {
   versions: Array<{
     version: string
     active: boolean
-    publishState: 'pending' | 'blocked' | null
+    /** `draft`: kept aside to be tried, never published. */
+    publishState: 'pending' | 'blocked' | 'draft' | null
     createdAt: string
     score: number | null
   }>
@@ -2971,8 +3681,28 @@ export interface WorkflowStepState {
   meta: Record<string, unknown>
   capPct: number
 }
+/** A tool call somebody approves. */
+export interface ApprovalCall {
+  /** The tool step of the run; empty for a `tool` approval. */
+  step: string
+  tool: string
+  /** In order; two may have the same name. */
+  arguments: ConfirmField[]
+  /** False when something was not known yet: such an approval does not stand for a manager's. */
+  complete: boolean
+}
 export interface WorkflowApproval {
   id: string
+  /** `tool`: a call that a rule sent to a manager, from a conversation (no run: `runId` and `step` are empty). */
+  kind?: 'workflow' | 'tool'
+  /** Of a `tool` approval: the agent, the tool, where the call stands, its conversation and why it was sent. */
+  agent?: string
+  tool?: string | null
+  state?: CallApprovalStatus
+  conversationId?: string | null
+  /** Once approved: until when the person can run it. */
+  runUntil?: string | null
+  why?: string | null
   runId: string
   workflow: string
   step: string
@@ -2980,13 +3710,16 @@ export interface WorkflowApproval {
   question: string
   /** What will happen, one line each. */
   summary: string[]
+  /** Of a `workflow` approval: what its step adds. Empty for a `tool` one, whose arguments are in `calls`. */
   details: Record<string, unknown>
+  /** The tool calls it is about, each with every argument, whatever `summary` says of them. */
+  calls: ApprovalCall[]
   approvers: { roles?: string[]; groups?: string[] }
   onTimeout: 'approve' | 'reject'
   expiresAt: string | null
   createdAt: string | null
   decidedBy: string | null
-  decidedVia: 'console' | 'api' | 'timeout' | null
+  decidedVia: 'console' | 'api' | 'slack' | 'teams' | 'timeout' | null
   comment: string | null
   decidedAt: string | null
   /** What the approver may correct (an approval step with `edit` whose agent step ran), else null. */
@@ -3012,6 +3745,7 @@ export interface WorkflowApprovalPreview {
   question: string
   summary: string[]
   details: Record<string, unknown>
+  calls: ApprovalCall[]
   changes: WorkflowChange[]
 }
 export interface WorkflowRunDetail extends WorkflowRun {
@@ -3027,6 +3761,11 @@ export interface WorkflowStart {
   input?: Record<string, unknown>
   /** Whose data the run handles (erased with them). */
   subject?: string
+  /**
+   * The e-mail address of the person it is started for, kept only as a keyed hash: they never approve a call of theirs
+   * that a rule sends to a manager, and without it a manager who decides in the console cannot be told from them.
+   */
+  email?: string
   tags?: string[]
   /** The same key starts at most one run. */
   idempotencyKey?: string
@@ -3052,7 +3791,13 @@ export interface WorkflowDecision {
   values?: Record<string, unknown> | string
 }
 /** A decision taken in the application's own interface, for one of its users (it vouches for their groups). */
-export interface WorkflowServerDecision extends WorkflowDecision { by: { name: string; groups?: string[] } }
+export interface WorkflowServerDecision extends WorkflowDecision {
+  /**
+   * `subject` (your own id of whoever decides) is needed for a tool call (`kind: 'tool'`), with their `email` when you
+   * have it: nobody approves their own request, so the service compares them with the person who asked.
+   */
+  by: { name: string; groups?: string[]; subject?: string; email?: string }
+}
 
 // ── connections (browser) ──────────────────────────────────────────────────────────────────────────────────────
 

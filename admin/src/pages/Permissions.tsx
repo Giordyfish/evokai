@@ -14,6 +14,8 @@ import { appHref, setTitle, useConsole, useLoad } from '../state'
 import { Btn, Hero, Icon, Panel, Seg, Switch, Tag } from '../ui'
 import { Loads } from './common'
 import { AskRulesPanel } from './AskRules'
+import { PersonPanel } from './PersonView'
+import { RuleSetsPanel } from './RuleSets'
 import { Summary } from './summary'
 import { CapabilityCredentials } from './CapabilityCredentials'
 import { capDescription, capWiring } from '../capabilityText'
@@ -180,6 +182,7 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
   const c = useConsole()
   const [staged, setStaged] = useState(new Map<string, GrantChange>())
   const [groupId, setGroupId] = useState('models')
+  const [rulesStamp, setRulesStamp] = useState(0)
   const [filter, setFilter] = useState<'all' | 'overrides'>('all')
   const [saving, setSaving] = useState(false)
   const cur = view.groups.find((g) => g.id === groupId) ?? view.groups[0]!
@@ -409,7 +412,13 @@ function Editor({ app, view, onSaved }: { app: ConsoleApplication; view: GrantVi
         </Panel>
       </div>
       <div style="margin-top:16px">
-        <AskRulesPanel app={app} />
+        <AskRulesPanel key={rulesStamp} app={app} />
+      </div>
+      <div style="margin-top:16px">
+        <RuleSetsPanel app={app} onApplied={() => setRulesStamp((n) => n + 1)} />
+      </div>
+      <div style="margin-top:16px">
+        <PersonPanel key={app.id} app={app} />
       </div>
       {cur.id === 'capabilities' ? (
         <div style="margin-top:16px">

@@ -352,6 +352,7 @@ class MailTriggers:
             # The text is in the run's input; twice would be twice to protect.
             context={k: v for k, v in data.items() if k != "text"},
             subject=self.mapper.hashed(app.id, ChannelUser("email", msg.sender)),
+            sender=msg.sender,
         )
 
     async def _keep(

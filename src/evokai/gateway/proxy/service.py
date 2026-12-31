@@ -41,7 +41,18 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import checks, force, levels, masking, rules, scan, wire
+from evokai.gateway import (
+    ai_services,
+    checks,
+    force,
+    levels,
+    masking,
+    model_rules,
+    rules,
+    scan,
+    wire,
+)
+from evokai.gateway.ai_services import Blocks
 from evokai.gateway.proxy import ca, catalogue, sites
 from evokai.gateway.proxy.adapters import (
     Adapter,
@@ -241,7 +252,9 @@ class Settings:
     default_gateway: str | None = None
     """The default gateway's id, once resolved from its slug or id."""
     sites: SiteList = field(default_factory=SiteList)
-    """The sites outside the catalogue, blocked or passed unread."""
+    """The listed sites, blocked or passed unread."""
+    ais: Blocks = field(default_factory=Blocks)
+    """The AI services blocked (``evokai.gateway.ai_services``); a host read is never looked up."""
 
 
 class ProxyService:
@@ -275,6 +288,7 @@ class ProxyService:
             allowed_orgs={k: list(v) for k, v in (s.proxy_allowed_orgs or {}).items()},
             unidentified=s.proxy_unidentified,
             sites=SiteList(sites.parse(s.proxy_sites, strict=False)),
+            ais=Blocks(ai_services.blocked(ai_services.chosen(s, None))),
         )
         self.site_counts = SiteCounts()
         """Attempts per listed site and day (written with the heartbeat, ``status.beat``)."""
@@ -299,7 +313,7 @@ class ProxyService:
         self.providers: list[str] = []
         """The catalogue providers served now (enabled on a gateway, with adapters)."""
         self.hosts: tuple[catalogue.Host, ...] = ()
-        self._people: TtlCache[str, tuple[Any, ...] | None] = TtlCache(
+        self._people: TtlCache[str, GatewayPerson | None] = TtlCache(
             max_items=20_000, ttl_seconds=PERSON_TTL
         )
         self.clock = time.time
@@ -327,9 +341,7 @@ class ProxyService:
                 if app.status == "active":
                     enabled.update((app.gateway or {}).get("providers") or [])
         self.providers = catalogue.served(enabled, providers_with_adapters())
-        self.hosts = ca.signable(
-            catalogue.intercepted(self.providers), self.svc.settings.proxy_ca_cert
-        )
+        used, self.hosts = ca.read(self.providers, self.svc.settings.proxy_ca_cert)
         stored = await self.svc.store.console_settings.get(SETTING)
         value = stored
         s = self.svc.settings
@@ -355,10 +367,13 @@ class ProxyService:
             unidentified=mode,
             default_gateway=default_id,
             sites=SiteList(sites.effective(s, stored)),
+            ais=Blocks(ai_services.blocked(ai_services.chosen(s, stored), spare=used)),
         )
 
     async def changed(self, body: dict[str, Any]) -> None:
         """Read the settings again when another instance changed them (``evokai.core.changes``)."""
+        if body["what"] == "keys":
+            self._people.clear()
         if body["what"] in {"proxy", "gateway", "modules"}:
             await self.refresh()
 
@@ -379,8 +394,8 @@ class ProxyService:
     def connect(self, host: str, port: int) -> str | None:
         """What a ``CONNECT`` (or a plain request) to a host gets.
 
-        The catalogue comes first; then the listed sites: ``pass`` is tunnelled unread, ``block``
-        refused. Only port 443 is ever opened or tunnelled.
+        What is read comes first; then the listed sites: ``pass`` is tunnelled unread, ``block``
+        refused, as is any other host. Only port 443 is ever opened or tunnelled.
 
         Returns:
             ``intercept``, ``tunnel``, ``check`` or None (refused).
@@ -392,42 +407,54 @@ class ProxyService:
             return None
         if any(h.matches(host) for h in self.hosts):
             return "intercept"
-        if catalogue.is_tunnelled(host):
-            return "tunnel"
+        action = self._listed(host)[1]
+        if action is None:
+            return "tunnel" if catalogue.is_tunnelled(host) else None
+        return "tunnel" if action == sites.PASS else None
+
+    def _listed(self, host: str) -> tuple[str, str | None]:
+        """The listed site, or the blocked AI service, a host is: a site somebody wrote wins.
+
+        Returns:
+            What its attempts are counted under, and the action (None: neither).
+        """
+        if catalogue.is_tunnelled(host) and catalogue.ANTHROPIC in self.providers:
+            return "", None
         site = self.settings.sites.match(host)
-        if site is not None and site.action == sites.PASS:
-            return "tunnel"
-        return None
+        if site is not None:
+            return site.entry, site.action
+        service = self.settings.ais.match(host)
+        if service is not None:
+            return ai_services.ENTRY + service.id, sites.BLOCK
+        return "", None
 
     def note_site(self, host: str, client: str) -> str | None:
-        """Count an attempt on a listed site (a ``CONNECT``, or a plain request), never its content.
+        """Count an attempt on a listed site or a blocked AI service, never its content.
+
+        An attempt is a ``CONNECT`` or a plain request.
 
         Counted per site and day in memory (``SiteCounts``, written with the heartbeat: no row per
         attempt), and logged with the PC's address once per site, action and address every
         ``SITE_LOG_SECONDS``.
 
         Returns:
-            The site's action, or None for a host that is not listed (or is in the catalogue).
+            The action, or None for a host that is neither (or is read).
         """
         host = host.lower().rstrip(".")
-        if (
-            host == catalogue.CHECK_HOST
-            or any(h.matches(host) for h in self.hosts)
-            or catalogue.is_tunnelled(host)
-        ):
+        if host == catalogue.CHECK_HOST or any(h.matches(host) for h in self.hosts):
             return None
-        site = self.settings.sites.match(host)
-        if site is None:
+        entry, action = self._listed(host)
+        if action is None:
             return None
-        self.site_counts.note(site.entry, site.action, self.clock())
-        key = (host, site.action, client or "")
+        self.site_counts.note(entry, action, self.clock())
+        key = (host, action, client or "")
         if self._site_logged.get(key) is None:
             self._site_logged.set(key, True)
             log.info(
-                "proxy_site_" + ("passed" if site.action == sites.PASS else "blocked"),
-                extra={"host": host, "site": site.entry, "client": client or ""},
+                "proxy_site_" + ("passed" if action == sites.PASS else "blocked"),
+                extra={"host": host, "site": entry, "client": client or ""},
             )
-        return site.action
+        return action
 
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:
         """The adapter of a request on an intercepted host.
@@ -553,20 +580,14 @@ class ProxyService:
         if hit is None and email not in self._people._items:
             rows = await self.svc.store.applications.gateway_keys_by_email(email)
             row = rows[0] if len(rows) == 1 else None
-            hit = (row.application_id, row.id, row.label, row.email, row.rules) if row else None
+            hit = GatewayPerson.of(row) if row else None
             self._people.set(email, hit)
         if hit is None:
             return None
-        gw = await self.gws.gateway(hit[0])
+        gw = await self.gws.gateway(hit.application_id)
         if gw is None:
             return None
-        return gw, GatewayPerson(
-            application_id=gw.id,
-            key_id=hit[1],
-            label=hit[2],
-            email=hit[3] or email,
-            rules=hit[4],
-        )
+        return gw, hit if hit.email else replace(hit, email=email)
 
     async def _unidentified(self, b: Binding | None, key: Key | None) -> Who:
         """An account no gateway person has: on the default gateway, when one is set.
@@ -575,6 +596,8 @@ class ProxyService:
             Who (without a gateway when no default gateway is set).
         """
         gw = None
+        if b and b.email and await self.svc.auth.left(b.email):
+            return Who(None, None, identified=False, binding=b)  # not even as somebody unknown
         if self.settings.default_gateway:
             gw = await self.gws.gateway(self.settings.default_gateway)
         if gw is None:
@@ -810,7 +833,10 @@ class ProxyService:
             decision.verdict = adapter.failed(req, texts.get("org_refused", contact=texts.contact))
             return decision
         if adapter.mask:
-            if found.data is not None:
+            wait = time.monotonic() + (force.WAIT_SECONDS if force.can_wait.get() else 0)
+            if who.person and await self.gws.typed.cancelled(who.person.key_id, found.text, wait):
+                decision.verdict = adapter.failed(req, texts.get("cancelled"))
+            elif found.data is not None:
                 decision.verdict = await self._mask(req, found, who, provider)
             return decision
         if not who.identified and (self.settings.unidentified == "block" or who.gw is None):
@@ -850,6 +876,7 @@ class ProxyService:
             check_model=found.check_model,
             kind=kind,
             surface=found.surface,
+            blind=found.blind or bool(found.unread),
         )
         checked.fingerprint = (
             found.fingerprint
@@ -866,7 +893,9 @@ class ProxyService:
                 found.offending = await self._offending(who.gw, found, provider, who.person) or None
             self.refused(block.control, adapter.name)
             refusal = texts.refusal(block.control, found.model)
-            if (
+            if block.cancelled:
+                refusal = texts.get("cancelled")
+            elif (
                 not kind
                 and block.control in checks.MASKED_CONTROLS
                 and checks.masks(self._policy(who.gw, who.person, provider, found.surface))
@@ -907,7 +936,7 @@ class ProxyService:
             if masked.body is not None:
                 body = masked.body if found.write is None else found.write(found.data)
                 decision.verdict = Rewrite(body, {"accept-encoding": "identity"})
-            if found.write is not None:
+            if found.write is not None and kind == wire.ANY:
                 restore = (kind, masking.Restore(masked.values))
             elif found.record and not found.count:
                 r = await self.gws.restore_for(who.gw, who.person, checked, masked)
@@ -971,17 +1000,31 @@ class ProxyService:
         own = who.person.own() if who.person else ()
         known = self.svc.guard.known_secrets
         label = who.person.label if who.person else ""
+        tool = tool_of(provider, surface)
+
+        def by_rule(texts: list[str], unread: bool) -> str:
+            """The rules on models: nothing can be taken to another one here.
+
+            Returns:
+                Why the message must not go; empty when it may.
+            """
+            if who.person is None or gw.id in self.gws.paused:
+                return ""
+            return model_rules.of_message(
+                gw.gateway, who.person, tool, texts, unread, policy=policy, known=known, own=own
+            )
 
         def read(message: bytes) -> bytes | None:
             events, record = checks.event_rows(gw.id, label, provider, "")
-            stops = False
+            stops, texts, unread = False, [], False
             try:
                 body = wire.read(
                     message, head.header("content-type"), anything.inner_encoding(head)
                 )
             except wire.Unreadable as e:
-                stops = checks.unread(policy, "anything", record, {"why": str(e)})
+                stops, unread = checks.unread(policy, "anything", record, {"why": str(e)}), True
             else:
+                texts, unread = body.texts, bool(body.unread)
                 if body.unread:
                     stops = checks.unread(policy, "unread_content", record, {"kinds": body.unread})
                 level = levels.open_(policy, own)
@@ -997,6 +1040,13 @@ class ProxyService:
                     personal=level.counts(body.texts) if level is not None else None,
                 )
                 stops = stops or block is not None
+            if why := by_rule(texts, unread):
+                stops = True
+                events.append(
+                    checks.gateway_event(
+                        gw.id, label, model_rules.CONTROL, why, {"provider": provider}
+                    )
+                )
             if events and gw.id:
                 for e in events:
                     e["details"].update(surface=surface, host=head.host)
@@ -1015,10 +1065,11 @@ class ProxyService:
         Returns:
             The digests of what is new, to remember once the request goes.
         """
-        if found.write is None:
+        if found.write is None or "texts" not in found.data:
             return []
         policy = self._policy(gw, person, provider, found.surface)
         held = f"{person.key_id}\0{policy.modes}\0{policy.settings.model_dump_json()}"
+        held += f"\0{policy.words!r}" if policy.words else ""
         key = hashlib.sha256(held.encode()).digest()
         out: list[bytes] = []
         new: list[str] = []
@@ -1123,7 +1174,7 @@ class ProxyService:
         """
         return False
 
-    def reread(self, content_type: str, encoding: str) -> Any:  # ruff: ignore[unused-method-parameter] (as above)
+    def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:  # ruff: ignore[unused-method-parameter] (as above)
         """What puts the values back in such an answer (``feed`` and ``finish``).
 
         Returns:
@@ -1385,6 +1436,33 @@ class ProxyService:
             restore.ended()
         return out
 
+    def unsaid(self, pending: Pending, transform: Any, content_type: str, outcome: str) -> None:
+        """An answer ended, or was cut: a notice it did not carry is not lost, and the log says why.
+
+        The log has the shape of the answer in the provider's own field names, never its text.
+        """
+        kind, restore = pending.restore or ("", None)
+        if restore is None or not restore.notice or kind == wire.ANY:
+            return
+        carried = getattr(transform, "carried", None)
+        events = getattr(transform, "events", transform)
+        if carried is None:
+            carried = getattr(events, "carried", restore.notice_used)
+        restore.ended()  # an answer cut half way never came to its end
+        if carried:
+            return
+        handed = bool(getattr(events, "handed", False))
+        log.log(
+            logging.INFO if handed else logging.WARNING,
+            "proxy_notice_elsewhere" if handed else "proxy_notice_not_shown",
+            extra={
+                "surface": pending.surface,
+                "outcome": outcome,
+                "content_type": content_type.partition(";")[0][:60],
+                "shape": list(getattr(events, "shape", ())),
+            },
+        )
+
     def usage(self, pending: Pending, content_type: str, encoding: str) -> Usage | None:
         """A reader of the answer's token counts, when the surface's answers carry them.
 
@@ -1505,6 +1583,7 @@ class ProxyService:
             check_model=found.check_model,
             kind=kind,
             surface=found.surface,
+            blind=found.blind or bool(found.unread),
         )
         checked.fingerprint = (
             found.fingerprint
@@ -1525,7 +1604,8 @@ class ProxyService:
             if masked is None or masked.body is None:
                 return Frame()
             self.keep(masked.values)
-            back = (masked.values, None, None) if generic else None
+            # Kept with the others when something else reads the server's messages.
+            back = (masked.values, None, None) if generic and not self.joiner(adapter) else None
             return Frame(replace=found.write(found.data), restore=back)
         if checked.block is None:
             replace = restore = None
@@ -1550,6 +1630,8 @@ class ProxyService:
             found.offending = await self._offending(who.gw, found, provider, who.person) or None
         self.refused(block.control, adapter.name)
         notice = adapter.notice(texts, block.control, found.model)
+        if block.cancelled:
+            notice = texts.get("cancelled")
         log.info("proxy_refused", extra={"adapter": adapter.name, "control": block.control})
         if found.record:
             self.gws._later(

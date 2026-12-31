@@ -39,7 +39,9 @@ from evokai import policies
 from evokai.core.errors import BadRequest, Conflict
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.desktop import managed, profile
+from evokai.desktop import company_skills, managed, mcp_servers, profile
+from evokai.gateway import mcp_servers as decisions
+from evokai.gateway import model_rules
 from evokai.gateway.desktops import MAX_ROWS, PULSE_SECONDS
 from evokai.gateway.relay import KEY_HEADER
 from evokai.gateway.rules import (
@@ -52,8 +54,10 @@ from evokai.gateway.rules import (
     policy,
     shown,
 )
+from evokai.gateway.skills import SkillFile
 from evokai.gateway.tools import DATA, DOOR, PROVIDERS_OF, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
+from evokai.guard.words import KIND
 from evokai.identity.models import GatewayPerson
 from evokai.protection import DataProtection
 from evokai.version import __version__
@@ -194,6 +198,7 @@ class Answer(BaseModel):
         tokens_per_month: int = 0
         contact: str = ""
         proxy_messages: dict[str, Any] = {}
+        block_ais: dict[str, Any] = {}
 
     company: str = Field(min_length=1, max_length=200)
     group: str = Field(max_length=200)
@@ -207,6 +212,27 @@ class Answer(BaseModel):
     own: PersonRules | None
 
 
+def with_pictures(said: Any) -> Any:
+    """The rules with ``pii.model.pictures`` back in the policies that ask for it.
+
+    A server sends the choice apart, for the computers that do not know it (``desktops``).
+
+    Returns:
+        Them.
+    """
+    asked = said.get("pictures") if isinstance(said, dict) else None
+    if not isinstance(asked, dict):
+        return said
+    out = copy.deepcopy(said)
+    for part in ("system", "gateway"):
+        if asked.get(part) is True and isinstance(out.get(part), dict):
+            security = out[part].get("security") or {}
+            pii = security.get("pii") or {}
+            pii = {**pii, "model": {**(pii.get("model") or {}), "pictures": True}}
+            out[part]["security"] = {**security, "pii": pii}
+    return out
+
+
 def checked(said: Any) -> dict[str, Any]:
     """The rules a server sent, if this version can apply them.
 
@@ -217,6 +243,7 @@ def checked(said: Any) -> dict[str, Any]:
         CannotJoin: They are not rules, or of a version this one does not know.
     """
     try:
+        said = with_pictures(said)
         answer = Answer.model_validate(said)
         for part in (answer.system, answer.gateway):
             SecurityPolicy.model_validate(part.security or {})
@@ -257,6 +284,11 @@ class Company:
         self._lock = asyncio.Lock()
         self._signing: SignIn | None = None
         self._cut = 0
+        self.keeper = mcp_servers.Keeper(desk.home)
+        self.servers: mcp_servers.Found | None = None
+        """The MCP servers of the tools here, while the company lists them."""
+        self.skills = company_skills.Skills(desk.home)
+        self._told: list[str] = []
 
     # What holds now
 
@@ -289,9 +321,11 @@ class Company:
         Returns:
             None when the person decides; else name, group, person, contact, server, since,
             reached, live (a change arrives at once), seen, pause, chats, version, hides (tool by
-            tool) and refuses (the tools it lets nobody or this person use: ``tool``, or
-            ``provider`` when it is their provider that is not enabled). While the person decides,
-            only ``ended`` (a name) when a company has just let this computer go, and ``invited``
+            tool), mcp (the MCP servers of the tools here, exactly as the company is told; None
+            when it does not ask) and refuses (the tools it lets nobody, or not this person, use:
+            ``tool``, or ``provider`` when it is their provider that is not enabled). While the
+            person decides, only ``ended`` (a name) when a company has just let this computer go,
+            and ``invited``
             (an address) when who manages this computer said which company it belongs to.
         """
         said = self.rules
@@ -316,7 +350,17 @@ class Company:
             **{k: v for k, v in self.desktop.model_dump().items() if k != "company"},
             "hides": {t: shown(policy(self.svc.guard, gw, own, t)) for t in TOOLS},
             "refuses": {t: why for t in TOOLS if (why := _refused(said, own, t))},
+            "mcp": self.servers.servers if self.servers is not None else None,
         }
+
+    @property
+    def host(self) -> str:
+        """The host of the company's server: the one joined, or the one this computer names.
+
+        Returns:
+            It, or an empty text.
+        """
+        return urlsplit(self._link()[0] or managed.server()).hostname or ""
 
     def wants_strong(self) -> bool:
         """Whether a rule asks for the local model.
@@ -527,6 +571,9 @@ class Company:
                 log.exception("company_not_applied")
                 self.reached = False
             self._follow()
+        else:
+            await self._mcp(ended=True)  # what could not go back when this computer left
+            await asyncio.to_thread(self.skills.restore)
 
     async def stop(self) -> None:
         """Stop following (the rules stay for the next start)."""
@@ -611,6 +658,8 @@ class Company:
                 await policies.save_system(
                     self.svc, policies.content_of(own["system"]), by=BY, force=True
                 )
+            await self._mcp(ended=True)
+            await asyncio.to_thread(self.skills.restore)
             await apps.rule_key(await self.desk._key_id(), None)
             profile.write(self.desk.home, company=None)
             self.state = {}
@@ -635,6 +684,8 @@ class Company:
         gw = await self.desk._gateway()
         apps = self.svc.store.applications
         settings = {**said["settings"], "personal": False, "contact": said["contact"]}
+        if on_models := said.get(model_rules.SETTING):
+            settings[model_rules.SETTING] = on_models
         if shared := (gw.gateway or {}).get(SHARED):
             settings[SHARED] = shared  # what this computer shares with its own apps stays
         fields = {
@@ -651,9 +702,83 @@ class Company:
             await policies.save_system(
                 self.svc, policies.content_of({**now, **part}), by=BY, force=True
             )
+        await self._mcp()
         await apps.rule_key(await self.desk._key_id(), said["own"] or None)
         self.svc.gateway.forget(gw.id)
         await self.svc.auth.forget_cached_keys()
+
+    async def _mcp(self, *, ended: bool = False) -> None:
+        """Hold the company's decisions about the tools' MCP servers, or put everything back."""
+        decided = decisions.of(self.rules)
+        try:
+            if self.rules is not None and decided.inventory and not ended:
+                self.servers = await asyncio.to_thread(self.keeper.check, decided)
+            else:
+                self.servers = None
+                await asyncio.to_thread(self.keeper.restore)
+        except Exception:  # a file nobody foresaw: the other rules hold all the same
+            log.exception("mcp_servers_not_read")
+        self.svc.gateway.blocked_servers = self.servers.names if self.servers else {}
+
+    async def fetch_skill(self, name: str, version: int) -> list[dict[str, str]]:
+        """The files of a company skill, from its server.
+
+        Returns:
+            path and content of each.
+        """
+        said = await self._call(
+            "GET", *self._link(), f"/skills/{name}", params={"version": version}
+        )
+        return said["files"]
+
+    async def skill_files(self, name: str, version: int) -> list[SkillFile]:
+        """What is in a skill the company offers, for the person to read.
+
+        Returns:
+            Its files, checked.
+
+        Raises:
+            Conflict: No company is followed, or it offers another version now.
+            CannotJoin: Its server cannot be reached.
+        """
+        if self.rules is None:
+            raise Conflict("This computer follows no company.", code="skill_changed")
+        try:
+            return await self.skills.files(name, version, self.fetch_skill)
+        except (httpx.HTTPError, Revoked) as e:
+            raise CannotJoin("The server cannot be reached.", code="company_unreachable") from e
+
+    async def install_skill(self, name: str, version: int) -> None:
+        """Write a skill after the person's yes.
+
+        Raises:
+            BadRequest: A folder cannot be written.
+        """
+        async with self._lock:
+            files = await self.skill_files(name, version)
+            try:
+                await asyncio.to_thread(self.skills.install, name, files)
+            except OSError as e:
+                raise BadRequest("The skill cannot be written.", code="skill_not_written") from e
+
+    async def refuse_skill(self, name: str) -> None:
+        """Take a skill away, or do not install it."""
+        async with self._lock:
+            await asyncio.to_thread(self.skills.decline, name)
+
+    async def _skills(self) -> None:
+        """Hold the skills the company offers now."""
+        async with self._lock:
+            if self.rules is None:
+                return
+            try:
+                await self.skills.follow(self.rules.get("skills"), self.fetch_skill)
+            except Exception:  # a folder nobody foresaw: the rules hold all the same
+                log.exception("company_skills_not_followed")
+            news = self.skills.view()["news"]
+        if news and news != self._told:
+            self.desk.window.say("skills")
+        self._told = news
 
     async def refresh(self) -> None:
         """Apply the rules again (the local model arrived)."""
@@ -675,6 +800,9 @@ class Company:
             due = time.monotonic() - sent >= every
             waiting = bool(wait) and not due and not failed
             try:
+                if self.servers is not None:  # a server added again meanwhile
+                    async with self._lock:
+                        await self._mcp()
                 if waiting:
                     await self.wait(wait)
                 else:
@@ -734,6 +862,7 @@ class Company:
             if changed:
                 await self._save(rules=said)
             await self._apply()  # a choice made here meanwhile gives way too
+        await self._skills()
         if changed:
             await self.desk.apply()
 
@@ -785,7 +914,9 @@ class Company:
             asked = m.GatewayRequest.provider.in_(self._known())
             rows = await self._after(m.GatewayRequest, gw.id, self.state["rows"], asked)
             noted = m.SecurityEvent.details[DOOR].as_boolean().is_(None)
-            events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted)
+            # Nor what the person's own words hid.
+            theirs = m.SecurityEvent.rule != KIND
+            events = await self._after(m.SecurityEvent, gw.id, self.state["events"], noted, theirs)
             await self._call(
                 "POST",
                 url,
@@ -803,7 +934,10 @@ class Company:
                 events=_iso(events[-1].created_at) if events else self.state["events"],
             )
             if len(rows) < MAX_ROWS and len(events) < MAX_ROWS:
-                return
+                break
+        if self.servers is not None:
+            said = {"computer": state["computer"], "servers": self.servers.servers}
+            await self._call("POST", url, key, "/mcp", json=said)
 
     async def _after(self, table: Any, gateway_id: str, start: str, *where: Any) -> list[Any]:
         async with self.svc.store.db.session() as s:

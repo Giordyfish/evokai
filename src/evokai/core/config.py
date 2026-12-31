@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # Models
     model_allow: list[str] = Field(default_factory=lambda: ["bedrock:eu.*", "test:*", "function:*"])
     """Glob patterns over ``provider:model``. Anything else is refused (e.g. Bedrock global.*)."""
+    model_slow_seconds: float = Field(default=0, ge=0, le=600)
+    """``EVOKAI_MODEL_SLOW_SECONDS``: a model whose streamed answers start later than this, three
+    times in two minutes, rests like a failing one (``evokai.llm.rest``). 0: slowness never
+    counts."""
     aws_region: str = "eu-north-1"
     providers_file: str | None = None
     """``EVOKAI_PROVIDERS_FILE``: a YAML file that adds to or overrides the built-in provider
@@ -360,6 +364,14 @@ class Settings(BaseSettings):
     pii_timeout_ms: int = Field(default=10_000, ge=50, le=600_000)
     """How long the local model may read the texts of one model call; what it did not reach
     follows ``security.pii.model.on_error``."""
+    ocr_model: str | None = None
+    """``EVOKAI_OCR_MODEL``: a folder with the networks that read the text of pictures
+    (``scripts/fetch-ocr-model.py``) for ``security.pii.model.pictures``."""
+    ocr_threads: int = Field(default=2, ge=1, le=64)
+    """CPU threads of the reading of pictures."""
+    ocr_timeout_ms: int = Field(default=15_000, ge=50, le=600_000)
+    """How long one picture may take, its wait included; one that was not read in time follows
+    ``input.unread``."""
     azure_content_safety_endpoint: str | None = None
     """``EVOKAI_AZURE_CONTENT_SAFETY_ENDPOINT``: an Azure AI Content Safety resource
     (``https://<name>.cognitiveservices.azure.com``) for ``azure_prompt_shields`` and
@@ -464,6 +476,11 @@ class Settings(BaseSettings):
     (refused) or passed (tunnelled unread, counted): JSON, ``[{"host": "chat.example.com",
     "action": "block"}, {"host": "*.example.org", "action": "pass"}]``. Invalid entries are skipped
     with a warning. The ``sites`` of the ``proxy`` console setting override it."""
+    proxy_block_ais: dict[str, Any] = Field(default_factory=dict)
+    """``EVOKAI_PROXY_BLOCK_AIS``: the AI services the proxy blocks, by group or one by one
+    (``evokai.gateway.ai_services``): JSON, ``{"all": true, "regions": ["cn"], "kinds":
+    ["companions"], "services": ["deepseek"], "allowed": ["deepl"]}``, every key optional. The
+    ``block_ais`` of the ``proxy`` console setting overrides it."""
     proxy_contact: str = ""
     """``EVOKAI_PROXY_CONTACT``: who people should ask, in the proxy's refusals (default: IT)."""
     proxy_locale: str = "en"

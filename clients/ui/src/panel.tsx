@@ -24,13 +24,14 @@ import { reducedMotion } from './orb'
 import { lineCut, stagePhase, Subtitles, VoiceControls, voiceStatus } from './stage'
 import { spotOf, TravelOrb, type TravelHandle } from './travel'
 import { Icon, type IconName } from './icons'
+import { Doubt, NotChecked, withDoubts } from './doubts'
 import { ConnectCard, ConnectionsView } from './connections'
 import { MemoryAsk, MemoryView } from './memory'
 import { fill, type Strings } from './strings'
 import { stepIcon, Thinking, Trace, type Step } from './trace'
 import type { OrbColors, OrbImages } from './theme'
 import { UsageRing } from './usage'
-import { AskCard, ChartView, ConfirmCard, DiagramView, FileCard } from './visuals'
+import { ApprovalCard, AskCard, ChartView, ConfirmCard, DiagramView, FileCard } from './visuals'
 
 export function useController(c: Controller): ControllerState {
   const [s, set] = useState(c.state)
@@ -337,10 +338,12 @@ function Parts({
       data: { 'data-tool': part.name, 'data-count': times > 1 ? times : undefined },
     }
   }
+  const doubts = m.sourceCheck?.sentences
+  const doubt = (n: number, k: string) => (doubts?.[n] ? <Doubt key={k} d={doubts[n]} /> : null)
   const view = (part: Part, i: number): VNode | null => {
     switch (part.kind) {
       case 'text':
-        return <Markdown key={i} text={stripMarkup(part.text, p.st.markup)} cites={cites} cite={(c, k) => <Cite key={k} c={c} />} />
+        return <Markdown key={i} text={withDoubts(stripMarkup(part.text, p.st.markup), doubts)} cites={cites} cite={(c, k) => <Cite key={k} c={c} />} doubt={doubt} />
       case 'reasoning':
         // The model's reasoning (show_reasoning): collapsed, the answer stays in front.
         return (
@@ -387,6 +390,8 @@ function Parts({
         return <ConnectCard key={i} provider={part.provider} title={part.title} c={p.c} state={p.st} />
       case 'confirm':
         return <ConfirmCard key={i} items={part.items} why={part.why} details={part.details} state={part.state} disabled={p.busy} onDecide={(ok) => void p.c.session.confirm(part.actionId, ok)} />
+      case 'approval':
+        return <ApprovalCard key={i} approval={part.approval} disabled={p.busy} onDecide={(run) => void p.c.session.confirm(part.approval.approvalId, run)} />
       case 'error':
         return (
           <div key={i} class="err" part="error" role="alert">
@@ -705,6 +710,7 @@ function SmallBubble(p: { m: ChatMessage | undefined; view: Parameters<typeof Pa
           ) : null}
           {p.m ? <Parts m={p.m} p={p.view} /> : null}
           {p.m && !busy ? <Sources cites={usedCitations(p.m)} /> : null}
+          {p.m && !busy ? <NotChecked check={p.m.sourceCheck} /> : null}
           {p.waiting ? <Thinking /> : null}
         </div>
       ) : null}
@@ -1328,6 +1334,7 @@ export function Panel(props: PanelProps): VNode {
                             <>
                               <Parts m={m} p={{ ...view, steps: props.steps, next: msgs.slice(msgs.findIndex((x) => x.id === m.id)).find((x) => x.role === 'user') }} />
                               {busy && m === last ? null : <Sources cites={usedCitations(m)} />}
+                              <NotChecked check={m.sourceCheck} />
                               <div class="fbrow">
                               {!(busy && m === last) && m.parts.some((p) => p.kind === 'text') ? <CopyButton m={m} /> : null}
                               {m.regenerable && !busy && props.regenerate !== false ? (

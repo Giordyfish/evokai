@@ -40,6 +40,24 @@ describe('EvokaiSession', () => {
     ])
   })
 
+  test('the outcome of a source check is fetched after done, asking again while it is pending', async () => {
+    const events = turn('t1', 1)
+    events[4] = { ...(events[4] as Extract<EvokaiEvent, { type: 'done' }>), sourceCheck: 'pending' }
+    const sentences = [{ text: 'shipped.', why: 'none', source: null }]
+    const m = mockFetch({
+      'POST /agent/v1/session/chat': () => sse(events.map(frame), { turnId: 't1' }),
+      'GET /agent/v1/session/turns/t1/source-check': [() => json({ status: 'pending', sentences: [] }), () => json({ status: 'checked', sentences })],
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch })
+    const checked = new Promise((ok) => s.on('source_check', ok))
+    await s.chat({ text: 'hello' })
+    expect(s.state.busy).toBe(false)
+    await checked
+    expect(s.state.messages[1]!.sourceCheck).toEqual({ status: 'checked', sentences })
+    expect(s.state.messages[1]!.parts).toEqual([{ kind: 'text', text: 'Order 1042 is shipped.' }])
+    expect(s.state.lastSeq).toBe(5)
+  })
+
   test('a dropped stream is completed by replaying the events after the last seq', async () => {
     const events = turn('t1', 11)
     const m = mockFetch({
@@ -413,6 +431,38 @@ describe('EvokaiSession', () => {
     expect(s.usage?.companyPct).toBe(40)
     expect(s.voiceEngine).toBe('server')
     expect(s.state.voiceEngine).toBe('server')
+  })
+
+  test('asks for the state of a call that waits for a manager until it is decided', async () => {
+    const card = { approvalId: 'p1', status: 'pending', item: 'Refund 1200 EUR' }
+    const stored = [{ id: 'm1', role: 'assistant', text: 'Sent.', events: [{ type: 'approval', ...card }], feedback: null }]
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () => json({ messages: stored, pending: null, approvals: [card], lastSeq: 2, runningTurnId: null }),
+      'GET /agent/v1/session/approvals': [
+        () => json({ items: [card] }),
+        () => json({ error: 'internal', message: 'x' }, 500),
+        () => json({ items: [{ ...card, status: 'approved', decidedBy: 'Ada' }] }),
+      ],
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, approvalsEveryMs: 5 })
+    await s.loadConversation()
+    const status = () => s.state.messages.flatMap((x) => x.parts).map((p) => (p.kind === 'approval' ? p.approval.status : ''))
+    await vi.waitFor(() => expect(status()).toContain('approved'))
+    const asked = m.calls.length
+    await new Promise((r) => setTimeout(r, 40))
+    expect(m.calls).toHaveLength(asked)
+    s.dispose()
+  })
+
+  test('approvalsEveryMs: 0 never asks', async () => {
+    const stored = [{ id: 'm1', role: 'assistant', text: '', events: [{ type: 'approval', approvalId: 'p1', status: 'pending', item: 'x' }], feedback: null }]
+    const m = mockFetch({
+      'GET /agent/v1/session/conversation': () => json({ messages: stored, pending: null, lastSeq: 2, runningTurnId: null }),
+    })
+    const s = new EvokaiSession({ baseUrl: BASE, token: 'tok', fetch: m.fetch, approvalsEveryMs: 0 })
+    await s.loadConversation()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(m.calls).toHaveLength(1)
   })
 
   test('confirm and answer helpers send the right bodies', async () => {

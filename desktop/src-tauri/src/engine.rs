@@ -89,6 +89,26 @@ pub fn restore(folder: &Path, home: &Path) {
     let _ = command(folder, home, &["restore"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
 }
 
+/// Say in the terminal what would reach the AI providers now, with the service that is at work.
+pub fn check(home: &Path) -> i32 {
+    let works = crate::state::Remembered::read(home).works;
+    let Some(folder) = works.map(|v| unpacked(home, &v)).filter(|f| whole(f)) else {
+        eprintln!("Evokai Desktop has not been started on this computer yet: nothing is protected.");
+        return 1;
+    };
+    let mut args = vec!["check"];
+    if std::env::args().any(|a| a == "--json") {
+        args.push("--json");
+    }
+    match command(&folder, home, &args).status() {
+        Ok(done) => done.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("the check did not start: {e}");
+            1
+        }
+    }
+}
+
 pub struct Engine {
     folder: PathBuf,
     home: PathBuf,

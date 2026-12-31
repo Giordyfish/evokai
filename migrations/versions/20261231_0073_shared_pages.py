@@ -1,7 +1,7 @@
 """shared pages: an agent's page that opens with a link
 
-Revision ID: 0049
-Revises: 0048
+Revision ID: 0073
+Revises: 0072
 Create Date: 2026-12-31 05:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0049"
-down_revision = "0048"
+revision = "0073"
+down_revision = "0072"
 branch_labels = None
 depends_on = None
 

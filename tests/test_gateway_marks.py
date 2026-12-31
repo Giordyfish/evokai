@@ -31,12 +31,14 @@ def hidden(n: int) -> list[Touched]:
 def test_hidden_and_reported_values_are_told_apart() -> None:
     said = marks.block(EN, hidden(1), [Touched("+39 000 111", "phone")])
     assert said == (
-        "> 🪄 **Evokai** · 1 value hidden, 1 value reported  \n"
-        "> 🔒 Name 0 → `NAME_00000000`  \n"
-        "> 👀 +39 000 111\n\n"
+        "> 🪄 **Evokai** · 1 value hidden: 🔒 Name 0 · 1 value reported: 👀 +39 000 111\n\n"
     )
-    assert marks.block(Texts(locale="it"), hidden(2), []).startswith(
-        "> 🪄 **Evokai** · 2 dati nascosti  \n"
+    # One value alone says what the model read instead; the line is always one.
+    assert marks.block(EN, hidden(1), []) == (
+        f"> 🪄 **Evokai** · 1 value hidden: 🔒 Name 0 → `{hidden(1)[0].token}`\n\n"
+    )
+    assert marks.block(Texts(locale="it"), hidden(2), []) == (
+        "> 🪄 **Evokai** · 2 dati nascosti: 🔒 Name 0, 🔒 Name 1\n\n"
     )
     assert marks.block(EN, [], []) == ""
 
@@ -44,7 +46,7 @@ def test_hidden_and_reported_values_are_told_apart() -> None:
 def test_many_values_are_counted() -> None:
     assert marks.block(EN, hidden(4), []).count("🔒") == 4
     said = marks.block(EN, hidden(9), [])
-    assert said.count("→") == marks.MOST and "> 🔒 +6\n\n" in said
+    assert said.count("🔒") == marks.MOST and said.endswith(" +6\n\n") and "→" not in said
 
 
 def test_a_value_cannot_change_the_block() -> None:
@@ -79,8 +81,7 @@ async def test_a_value_only_reported_is_shown_and_goes_as_it_is(gate: Gate) -> N
     await gate.policy(policy)
     r = await gate.send(message(f"write to {EMAIL}, the key is {SECRET}"))
     block = read_anthropic(r.content)[0].split("\n\n", 1)[0]
-    assert "1 value hidden, 1 value reported" in block and "🔒 AKIA…NOP" in block
-    assert f"👀 {EMAIL}" in block
+    assert f"1 value hidden: 🔒 AKIA…NOP · 1 value reported: 👀 {EMAIL}" in block
     assert EMAIL.encode() in gate.up.bodies[0] and SECRET.encode() not in gate.up.bodies[0]
     await gate.policy({**policy, "gateway": {"action": "mask", "notice": "off"}})
     r = await gate.send(message(f"and to {OTHER}"))
@@ -90,7 +91,9 @@ async def test_a_value_only_reported_is_shown_and_goes_as_it_is(gate: Gate) -> N
 async def test_a_gateway_that_only_reports_says_it_too(gate: Gate) -> None:
     await gate.policy({"modes": {"pii.model": "monitor"}})
     r = await gate.send(message(f"write to {EMAIL}"))
-    assert read_anthropic(r.content)[0].startswith(f"{marks.HEAD} · 1 value reported  \n")
+    assert read_anthropic(r.content)[0].startswith(
+        f"{marks.HEAD} · 1 value reported: 👀 {EMAIL}\n\n"
+    )
     r = await gate.send(message("nothing here"))
     assert "🪄" not in read_anthropic(r.content)[0]
 
@@ -108,7 +111,7 @@ async def test_a_tool_that_shows_the_marks_itself_gets_them(gate: Gate) -> None:
 
     marked = await ask(shown=False)
     assert {i["value"] for i in marked["items"]} == {EMAIL, SECRET}
-    assert marked["line"].startswith("2 values hidden: ") and "EMAIL_" in marked["line"]
+    assert marked["line"].startswith("the AI read [") and "[EMAIL_" in marked["line"]
     assert EMAIL not in marked["line"]
     assert await ask(False, "nothing here") == {"items": [], "line": ""}
     # Shown in the message, the answer does not say it again; another message says its own.
@@ -123,7 +126,11 @@ async def test_a_tool_that_shows_the_marks_itself_gets_them(gate: Gate) -> None:
     assert read_anthropic(r.content)[0].startswith(marks.HEAD)
     # A message a control stops is not marked: the person may still decide.
     await gate.policy({"modes": {"input.secrets": "enforce", "pii.model": "monitor"}})
-    assert await ask(True) == {"items": [], "line": "", "wait": True}
+    stopped = await ask(True)
+    assert (
+        stopped["wait"] and stopped["line"] == "message not sent: it holds a secret or credential"
+    )
+    assert [(i["show"], i["how"]) for i in stopped["items"]] == [("AKIA…NOP", "stopped")]
     marked = await ask(False, f"write to {EMAIL}")
     assert [(i["value"], i["how"]) for i in marked["items"]] == [(EMAIL, "seen")]
     r = await gate.env.client.post("/agent/gw/marks", json={"text": "x"})

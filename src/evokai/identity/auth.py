@@ -19,6 +19,7 @@ from evokai.core.security import (
 from evokai.core.shared import MemoryState, SharedState
 from evokai.core.util import TtlCache
 from evokai.db.repositories import APPLICATION, GATEWAY, Store
+from evokai.environments import enter
 from evokai.identity.models import AppPrincipal, GatewayPerson, SessionPrincipal
 from evokai.privacy import revoked_at, subject_key
 from evokai.shared_pages import policy as shared_pages
@@ -165,13 +166,7 @@ class Authenticator:
             app = await self.store.applications.get(row.application_id)
             if not app or app.kind != GATEWAY or app.status != "active":
                 raise Unauthorized("This gateway is not active.", code="gateway")
-            hit = GatewayPerson(
-                application_id=app.id,
-                key_id=row.id,
-                label=row.label,
-                email=row.email,
-                rules=row.rules,
-            )
+            hit = GatewayPerson.of(row)
             self._gateway_keys.set(presented, hit)
             await self.store.applications.touch_key(row.id)
         return hit
@@ -200,7 +195,9 @@ class Authenticator:
         return issued_at <= await self._revoked_at(application_id, subject)
 
     async def user_active(self, user_id: str) -> bool:
-        """Whether a single sign-on console user exists and is not disabled (cached briefly).
+        """Whether a single sign-on console user may be in the console (cached briefly).
+
+        Not one an owner disabled, nor one the company's directory deactivated.
 
         Returns:
             True for an active user.
@@ -209,7 +206,9 @@ class Authenticator:
         hit = self._alive.get(f"user:{user_id}")
         if hit is None:
             user = await self.store.console_users.get(user_id) if user_id else None
-            hit = bool(user and not user.disabled)
+            hit = bool(
+                user and not user.disabled and await self.store.directory.allows(user.directory_id)
+            )
             self._alive.set(f"user:{user_id}", hit)
         return hit
 
@@ -236,6 +235,20 @@ class Authenticator:
         """A shared page changed: every instance reads it again before its next request."""
         self._pages.clear()
         await self._bump()
+
+    async def left(self, email: str) -> bool:
+        """Whether the company's directory deactivated who has this e-mail (cached briefly).
+
+        Returns:
+            True when it did.
+        """
+        await self._sync()
+        hit = self._alive.get(f"left:{email}")
+        if hit is None:
+            row = await self.store.directory.known((), email, self.keyring.hash_key)
+            hit = row is not None and not row.active
+            self._alive.set(f"left:{email}", hit)
+        return hit
 
     async def forget_user(self, user_id: str) -> None:
         """Re-read a console user's state at once, on every instance (disabled or signed in)."""
@@ -299,10 +312,13 @@ class Authenticator:
         app = await self.store.applications.get(claims.application_id)
         if not app or app.status != "active" or app.kind != APPLICATION:
             raise Unauthorized("Application not active.", code="application")
+        if claims.console_user and not await self.user_active(claims.console_user):
+            raise Unauthorized("Session revoked.", code="token")
         if await self.revoked(claims.application_id, claims.subject, claims.issued_at):
             raise Unauthorized("Session revoked.", code="token")
         if claims.page and not await self._page_open(claims):
             raise Unauthorized("This page is no longer shared.", code="page")
+        enter(claims.environment)
         return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []), app=app)
 
 

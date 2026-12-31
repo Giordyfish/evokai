@@ -49,6 +49,7 @@ from pydantic_ai.tool_manager import ToolManager
 from pydantic_ai.tools import DeferredToolRequests, DeferredToolResults
 from pydantic_ai.usage import UsageLimits
 
+from evokai import environments
 from evokai.agents.definitions import AgentDef, ClientToolDef
 from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import Instructions, split_skills, system_prompt
@@ -79,6 +80,8 @@ from evokai.llm.catalog import bare
 from evokai.llm.policy import agent_settings, output_cap, request_settings
 from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
 from evokai.mcp.client import ToolResult
+from evokai.quality.questions import enabled, signal_of
+from evokai.quality.sources import Job, Search, mode_of, search_of, tool_texts
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
 from evokai.sandbox.tool import NOTE as CODE_NOTE
@@ -175,6 +178,8 @@ class RunResult:
     timings: dict[str, Any] = field(default_factory=dict)
     citations: list[dict[str, Any]] = field(default_factory=list)
     """The knowledge passages found, as ``citation`` events (numbered as the answer cites them)."""
+    searches: list[Search] = field(default_factory=list)
+    """What the knowledge searches read (``evokai.quality.sources``)."""
     waiting: list[dict[str, Any]] = field(default_factory=list)
     """Calls that change data and wait for the person's yes (``confirm`` runs): id, name, input,
     label. The run ended on them; ``ready`` holds what ran in the same step."""
@@ -304,6 +309,7 @@ class AgentRunner:
             channel=guard_channel,
             instructions=instructions.text if instructions else agent.instructions,
             tags=tags,
+            tags_known=channel not in {"a2a", "email"},
         )
         if channel == "email":
             # The reply goes to a person as it is: the controls on what a person reads apply
@@ -390,7 +396,7 @@ class AgentRunner:
             except Exception as e:
                 log.warning("trace_failed", extra={"runId": run_id, "error": type(e).__name__})
             await eng.store_trace(row)
-            if origin is None:
+            if origin is None and environments.current() == environments.PRODUCTION:
                 await self._announce(app, agent, run_id, status, result, subject)
 
     async def _announce(
@@ -475,6 +481,7 @@ class AgentRunner:
             worker_calls=eng.settings.worker_model_calls,
             limits=limits,
             subject_caps=limits is not None,
+            app=app,
         )
         # Nobody can confirm in a server run: tools that change data, and tools an ask rule may
         # make wait for the person, are not offered.
@@ -762,6 +769,49 @@ class AgentRunner:
         if store_conversation:
             result.conversation_id = await self._store(
                 who, agent, tags, text, messages, result, guard, conversation_id
+            )
+        unanswered = signal_of(result.searches, result.text)
+        if unanswered and result.conversation_id is not None and enabled(app):
+            eng.questions.note(
+                unanswered,
+                app=app,
+                agent=agent,
+                who=who,
+                guard=guard,
+                turn_id=run_id,
+                session_id=result.conversation_id,
+                question=text or "",
+                searches=result.searches,
+            )
+        if (
+            mode_of(agent) != "off"
+            and result.searches
+            and isinstance(result.output, str)
+            and result.output.strip()
+        ):
+            # In the background, like after a turn: the caller has its answer already.
+            eng.source_checks.start(
+                Job(
+                    app=app,
+                    agent=agent,
+                    who=who,
+                    grants=grants,
+                    guard=guard,
+                    turn_id=run_id,
+                    answer=result.output,
+                    tags=tags,
+                    session_id=result.conversation_id,
+                    kept=result.conversation_id is not None,
+                    searches=result.searches,
+                    question=text or "",
+                    read=[text or "", *(str(x.get("text") or "") for x in messages or [])]
+                    + [a.text for a in attachments]
+                    + tool_texts(answer.all_messages(), guard),
+                    background=[instructions.text if instructions else agent.instructions],
+                    limits=limits,
+                    subject_caps=limits is not None,
+                    live=False,
+                )
             )
         log.info(
             "server_run",
@@ -1118,6 +1168,7 @@ class AgentRunner:
                 n = cited[f.chunk.id] = len(cited) + 1
                 result.citations.append(eng.knowledge.citation(f, n))
             items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
+        result.searches.append(search_of(query, items))
         return mark_sources(
             await guard.protect(format_results(query, items), KNOWLEDGE_TOOL), guard.mark
         )

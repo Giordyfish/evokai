@@ -30,6 +30,7 @@ export const es: LocalePack = {
     confirmReasons: {
       'confirm.why.writes': 'Esto cambia datos',
       'confirm.why.rule': 'Una regla de este asistente pide tu confirmación',
+      'confirm.why.manager': 'Cuando confirmes, otra persona tiene que aprobarlo',
       'confirm.why.policy': 'La política de seguridad pide tu confirmación',
     },
     rewriteErrors: {

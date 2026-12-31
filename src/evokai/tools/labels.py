@@ -493,6 +493,40 @@ def describe_call(
     return card
 
 
+def call_fields(
+    args: dict[str, Any],
+    *,
+    app: Any = None,
+    session: Any = None,
+    hide: Callable[[str], str] | None = None,
+    mask: Callable[..., str] | None = None,
+) -> list[dict[str, str]]:
+    """Every argument of a call as it was written, for whoever approves it beside its label.
+
+    A label says what its author chose and may leave out the amount: this leaves out nothing. A
+    credential is hidden and says so, personal data is masked where the policy masks it.
+
+    Args:
+        args: The call's arguments.
+        app: The application (its language).
+        session: The session, whose token may have chosen another language.
+        hide: As in ``describe_call``.
+        mask: As in ``describe_call``.
+
+    Returns:
+        ``{name, value}`` for each, in order; two may have the same name.
+    """
+    texts = _Texts(app, session)
+    over = mask or (lambda text: text)
+    return [
+        {
+            "name": over(name),
+            "value": texts("confirm.empty") if _is_empty(value) else over(_printed(value)),
+        }
+        for name, value in _fields(credentials.hide(args, hide))
+    ]
+
+
 def _paths(template: str) -> set[str]:
     """The arguments a label template prints by name, in either grammar (not what a block reads).
 

@@ -15,6 +15,7 @@ import {
 } from '../core/http'
 import type {
   AttachmentRef,
+  CallApproval,
   ChatMode,
   ClientToolEvent,
   ToolPart,
@@ -39,6 +40,8 @@ import type {
   MemoryList,
   MemoryState,
   SessionInfo,
+  SourceCheck,
+  SourceCheckEvent,
   SpeechChoice,
   VoiceEngineKind,
 } from '../core/types'
@@ -54,6 +57,9 @@ import {
   type SpeechStreamEvent,
 } from './speech-server'
 import { localId, seen, SessionStore, type SessionState } from './store'
+
+/** Most times the outcome of a source check is asked for (each request waits for it, up to 25 seconds). */
+const CHECK_ASKS = 4
 
 /** Runs a custom client tool: gets the call's arguments (and the event); its return value is the result. */
 export type ClientToolHandler = (args: Record<string, unknown>, event: ClientToolEvent) => unknown
@@ -107,6 +113,11 @@ export interface EvokaiSessionOptions {
    * always stops its answer. `stop()` and `abort()` stop it either way.
    */
   resumable?: boolean
+  /**
+   * While a call of the conversation waits for a manager, its state is asked this often (ms; default 15000, 0: never)
+   * when the page is visible: the decision is taken elsewhere, so no turn brings it.
+   */
+  approvalsEveryMs?: number
   /** Which voice engine the token chose, when `token`/`getToken` return a bare string. */
   voiceEngine?: VoiceEngineKind
   /** Language of the client's own rules and texts (speech rules, voice, syllables); default `en`. */
@@ -151,6 +162,8 @@ const REFRESH_MARGIN_S = 30
 export const FILE_LINK_MARGIN_S = 15
 /** A turn's stream silent this long (no event, no ping) is checked by replay (`streamIdleMs`). */
 export const STREAM_IDLE_MS = 45_000
+/** How often the state of a call that waits for a manager is asked (`approvalsEveryMs`). */
+export const APPROVALS_EVERY_MS = 15_000
 
 /**
  * Whether a made file's link still lasts long enough to start a download with it (`now` in milliseconds, `margin` in
@@ -181,6 +194,7 @@ export class EvokaiSession {
   /** Turns whose stream this page reads (`chat`); any other running turn is followed by replay. */
   private readonly streamed = new Set<string>()
   private replaying: Promise<void> | null = null
+  private disposed = false
   /** Turns `stop` takes care of. */
   private readonly cancelled = new Set<string>()
   /** The freshest link of each made file this session asked for (`fileLink`). */
@@ -204,6 +218,7 @@ export class EvokaiSession {
       if (st.messages !== messages) {
         messages = st.messages
         if (this.previews.size) this.revokePreviews(st.messages)
+        this.watchApprovals()
       }
       if (st.phase !== phase) {
         const previous = phase
@@ -260,6 +275,22 @@ export class EvokaiSession {
     this.renderEvent(event)
     if (event.type === 'client_tool') void this.runTool(event)
     if (event.type === 'done' && event.messages?.length) this.opts.onMessages?.(event.messages, event)
+    if (event.type === 'done' && event.sourceCheck === 'pending' && event.turnId) void this.sourceCheck(event.turnId)
+  }
+
+  /** Fetch whether what was read supports a turn's answer, once it is known. Without an outcome nothing is marked. */
+  private async sourceCheck(turnId: string): Promise<void> {
+    try {
+      for (let i = 0; i < CHECK_ASKS && !this.disposed; i++) {
+        const r = await this.call<SourceCheck>('/v1/session/turns/' + encodeURIComponent(turnId) + '/source-check')
+        if (r.status === 'pending') continue
+        // The answer may be gone meanwhile (another conversation, a rewrite): the outcome is for that one only.
+        if (this.state.messages.some((m) => m.role === 'assistant' && m.turnId === turnId)) this.ingest({ type: 'source_check', ...r, turnId } as SourceCheckEvent)
+        return
+      }
+    } catch {
+      // Not known: the answer stays as it is, without marks.
+    }
   }
 
   /** Revoke the preview URLs no message shows any more (a reload, a new conversation, a refused rewrite). */
@@ -386,6 +417,36 @@ export class EvokaiSession {
       })
     }
     return c
+  }
+
+  /**
+   * The calls of this conversation that a rule sent to a manager, as they are now (also updates their cards). Asked by
+   * itself while one is pending (`approvalsEveryMs`).
+   */
+  async approvals(): Promise<CallApproval[]> {
+    const { items } = await this.call<{ items: CallApproval[] }>('/v1/session/approvals')
+    this.store.dispatch({ type: 'approvals', items })
+    return items
+  }
+
+  private approvalsTimer: ReturnType<typeof setTimeout> | null = null
+
+  /** Ask again after a while as long as a call waits for somebody else. */
+  private watchApprovals(): void {
+    const every = this.opts.approvalsEveryMs ?? APPROVALS_EVERY_MS
+    if (this.approvalsTimer !== null || this.disposed || every <= 0) return
+    const waits = this.state.messages.some((m) =>
+      m.parts.some((p) => p.kind === 'approval' && (p.approval.status === 'pending' || p.approval.status === 'running')),
+    )
+    if (!waits) return
+    this.approvalsTimer = setTimeout(() => {
+      this.approvalsTimer = null
+      const hidden = (globalThis as { document?: Document }).document?.visibilityState === 'hidden'
+      // A failure (offline, an expired token) is not the conversation's: it is asked again later.
+      const asked = hidden || this.state.busy ? Promise.resolve() : this.approvals().catch(() => undefined)
+      void asked.then(() => this.watchApprovals())
+    }, every)
+    ;(this.approvalsTimer as { unref?: () => void }).unref?.()
   }
 
   /** Events with seq > after, in order (replay). */
@@ -719,7 +780,10 @@ export class EvokaiSession {
     return this.chat({ ...opts, text, rewrite: true, regenerate: true })
   }
 
-  /** Approve or reject an open confirmation. */
+  /**
+   * Approve or reject an open confirmation. With the `approvalId` of a call sent to a manager: run it once it is
+   * approved, or give the request up.
+   */
   confirm(actionId: string, approve: boolean, opts: Omit<ChatInput, 'confirm' | 'text'> = {}): Promise<DoneEvent | null> {
     return this.chat({ ...opts, confirm: { actionId, approve } })
   }
@@ -962,7 +1026,10 @@ export class EvokaiSession {
 
   /** Abort streams and drop listeners. */
   dispose(): void {
+    this.disposed = true
     this.abort()
+    if (this.approvalsTimer !== null) clearTimeout(this.approvalsTimer)
+    this.approvalsTimer = null
     this.listeners.clear()
     this.form?.unbind?.()
   }

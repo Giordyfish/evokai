@@ -8,7 +8,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 
-import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, EvokaiEvent, ReviewNote, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
+import type { AdminConversation, AdminConversationDetail, AdminConversationQuery, Citation, ConsoleApplication, Environment, EvokaiEvent, ReviewNote, SourceCheckView, StoredMessage, TraceDetail, TraceSummary } from '@client/core/types'
 import { Markdown } from '@ui/markdown'
 import { Sources } from '../cite'
 import { shownParts } from '../shown'
@@ -19,10 +19,12 @@ import { Orb } from '../orb'
 import { Back, Pane, Panes, Part, Row, TopActions, useKeys } from '../panes'
 import { Pick } from '../pop'
 import { replayKeys, seenAt, type Seen, StepPanel, stepsOf, Timeline, useClock, useStep } from '../replay'
+import { SourceCheckPart, SourceCheckTag } from '../sourcecheck'
 import { appHref, go, setTitle, useLoad } from '../state'
 import { labelText, LABELS } from '../traces'
 import { Btn, Field, Icon, Panel, Tag } from '../ui'
 import { Loads } from './common'
+import { TestTag } from './Environments'
 import { Filters, Visual } from './shared'
 import { OutcomeTag } from './Traces'
 import { num, t, tn } from '../i18n'
@@ -74,7 +76,7 @@ export function Conversations({ app, id, q }: { app: ConsoleApplication; id: str
     if (to) go(hrefOf(app, query, to.id))
   }
   useKeys({ j: () => move(1), k: () => move(-1) })
-  const active = [query.subject, query.noted].filter(Boolean).length
+  const active = [query.subject, query.noted, query.environment].filter(Boolean).length
   if (load.data?.storage === 'external')
     return (
       <Panes cls="solo">
@@ -111,9 +113,16 @@ export function Conversations({ app, id, q }: { app: ConsoleApplication; id: str
               ]}
               onChange={(v) => set({ feedback: (v || undefined) as AdminConversationQuery['feedback'] })}
             />
-            <Filters active={active} onClear={() => set({ subject: undefined, noted: undefined })}>
+            <Filters active={active} onClear={() => set({ subject: undefined, noted: undefined, environment: undefined })}>
               <Field label={t('cv.subject')}>
                 <input class="in mono" value={query.subject ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ subject: e.currentTarget.value.trim() || undefined })} />
+              </Field>
+              <Field label={t('env.title')}>
+                <select class="in" value={query.environment ?? ''} onChange={(e) => set({ environment: (e.currentTarget.value || undefined) as Environment | undefined })}>
+                  <option value="">{t('tr.any')}</option>
+                  <option value="production">{t('env.production')}</option>
+                  <option value="test">{t('env.test')}</option>
+                </select>
               </Field>
               <label class="affix">
                 <input type="checkbox" checked={!!query.noted} onChange={(e) => set({ noted: e.currentTarget.checked || undefined })} />
@@ -135,6 +144,7 @@ export function Conversations({ app, id, q }: { app: ConsoleApplication; id: str
                   top={c.agent}
                   meta={
                     <>
+                      <TestTag of={c.environment} />
                       {c.thumbsDown ? <span class="bad">{Icon({ name: 'thumbdown' })}</span> : null}
                       {c.thumbsUp ? <span class="ok">{Icon({ name: 'thumbup' })}</span> : null}
                       {c.notes ? Icon({ name: 'note' }) : null}
@@ -290,6 +300,7 @@ function ConversationView({ app, id, focus, href, back }: { app: ConsoleApplicat
 function Reading({ app, c, inspected, focus, href, back, reload }: { app: ConsoleApplication; c: AdminConversationDetail; inspected: boolean; focus: string | null; href: (turn?: string) => string; back: () => void; reload: () => Promise<void> }) {
   const turns = useMemo(() => turnsOf(c), [c])
   const notes = c.notes ?? []
+  const checks = useMemo(() => new Map((c.sourceChecks ?? []).map((x) => [x.turnId, x])), [c])
   const traced = turns.filter((x) => x.trace)
   const [turnId, setTurnId] = useState(focus ?? traced[traced.length - 1]?.id ?? '')
   useEffect(() => {
@@ -341,7 +352,7 @@ function Reading({ app, c, inspected, focus, href, back, reload }: { app: Consol
               <b>{c.agent}</b>
               {t('cv.with', { version: c.agentVersion.slice(0, 7), subject: c.subject })}
             </span>
-            <span class="x">{inspected ? <Tag tone="warn">{t('cv.inspectedTag')}</Tag> : null}</span>
+            <span class="x"><TestTag of={c.environment} /> {inspected ? <Tag tone="warn">{t('cv.inspectedTag')}</Tag> : null}</span>
           </div>
           {turns.map((x, i) => {
             const on = x.id === turnId
@@ -356,6 +367,7 @@ function Reading({ app, c, inspected, focus, href, back, reload }: { app: Consol
                 on={on}
                 live={on && !clock.over ? { now: clock.now, trace } : null}
                 notes={notes.filter((n) => n.turnId === x.id)}
+                check={checks.get(x.id)}
                 pick={() => {
                   if (!x.trace || on) return
                   history.replaceState(null, '', href(x.id))
@@ -382,6 +394,7 @@ function Reading({ app, c, inspected, focus, href, back, reload }: { app: Consol
           </TopActions>
           {turn?.trace ? <TurnFacts app={app} x={turn.trace} /> : null}
           {step ? <StepPanel span={step} /> : null}
+          <SourceCheckPart x={checks.get(turnId)} />
           <Part title={t('cv.notes')} aside={notes.length ? num(notes.length) : null}>
             <Notes notes={notes} can={app.role !== 'viewer'} remove={remove} />
             <NoteForm app={app} conversation={c.id} turnId={turn?.trace ? turn.id : null} onAdded={reload} />
@@ -457,7 +470,7 @@ function Notes({ notes, can, remove }: { notes: ReviewNote[]; can: boolean; remo
 }
 
 /** A question and its answer. While it is replayed (`live`) it shows what the person saw at that moment. */
-function TurnBlock({ agent, turn, on, live, notes, pick, onTool }: { app: ConsoleApplication; agent: string; turn: Turn; on: boolean; live: { now: number; trace: TraceDetail | null } | null; notes: ReviewNote[]; pick: () => void; onTool: (k: number) => void }) {
+function TurnBlock({ agent, turn, on, live, notes, check, pick, onTool }: { app: ConsoleApplication; agent: string; turn: Turn; on: boolean; live: { now: number; trace: TraceDetail | null } | null; notes: ReviewNote[]; check: SourceCheckView | undefined; pick: () => void; onTool: (k: number) => void }) {
   const parts = turn.answers.flatMap((m) => shownParts(m))
   const seen = live
     ? seenAt(
@@ -484,7 +497,7 @@ function TurnBlock({ agent, turn, on, live, notes, pick, onTool }: { app: Consol
           <div>
             <Parts parts={parts} seen={seen} onTool={on ? onTool : undefined} />
             {turn.answers.some((m) => m.interrupted) ? <small class="s">{t('cv.interrupted')}</small> : null}
-            {!live && (feedback != null || notes.length) ? (
+            {!live && (feedback != null || notes.length || check) ? (
               <p class="marks">
                 {feedback != null ? (
                   <span class={feedback > 0 ? 'ok' : 'bad'}>
@@ -492,6 +505,7 @@ function TurnBlock({ agent, turn, on, live, notes, pick, onTool }: { app: Consol
                     {t(feedback > 0 ? 'tr.fb.up' : 'tr.fb.down')}
                   </span>
                 ) : null}
+                {check ? <SourceCheckTag x={check} /> : null}
                 {notes.map((n) => (
                   <Tag key={n.id} tone="vi" title={n.note || undefined}>
                     {n.label ? labelText(n.label) : t('cv.noteTag')}
@@ -574,6 +588,9 @@ function Parts({ parts, seen, onTool }: { parts: EvokaiEvent[]; seen: Seen | nul
         break
       case 'confirm':
         out.push(<Aside key={i}>{t('cv.confirmAsked', { items: (e.items ?? []).join('; ') })}</Aside>)
+        break
+      case 'approval':
+        out.push(<Aside key={i}>{t('cv.approval', { item: e.item, state: t(`ap.c.${e.status}`) })}</Aside>)
         break
       case 'confirmed':
         out.push(<Aside key={i}>{e.approve ? t('cv.confirmed') : t('cv.refused')}</Aside>)

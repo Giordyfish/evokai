@@ -26,7 +26,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import NameOID
 
-from evokai.gateway.proxy.catalogue import NAME_CONSTRAINTS, Host
+from evokai.gateway.proxy.catalogue import INTERCEPTED, NAME_CONSTRAINTS, Host, intercepted
 
 EcKey = ec.EllipticCurvePrivateKey
 ROOT_YEARS = 10
@@ -266,6 +266,22 @@ def signable(hosts: Iterable[Host], cert_value: str | None) -> tuple[Host, ...]:
     except CaError:
         names = None
     return tuple(h for h in hosts if names is None or covers(names, h.name))
+
+
+def read(providers: Iterable[str], cert_value: str | None) -> tuple[list[str], tuple[Host, ...]]:
+    """What the proxy can read of the providers served.
+
+    Args:
+        providers: The catalogue providers served.
+        cert_value: The intermediate's certificate, inline or as a path.
+
+    Returns:
+        The providers with at least one host left, and the hosts (:func:`signable`). A provider
+        that joined the catalogue after the CA was made is not in use yet: a block on it holds.
+    """
+    providers = list(providers)
+    hosts = signable(intercepted(providers), cert_value)
+    return [p for p in providers if any(h in hosts for h in INTERCEPTED.get(p, ()))], hosts
 
 
 def load(key_value: str | None, cert_value: str | None) -> Authority:

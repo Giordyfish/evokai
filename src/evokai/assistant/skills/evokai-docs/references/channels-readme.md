@@ -55,6 +55,11 @@ mapping:
 A thread of a channel belongs to one subject: a reply, a card or a button from someone else never continues another
 person's conversation.
 
+## Trying a version first
+
+`"environment": "test"` in a channel's configuration makes it answer with the version its agent has
+[in test](../environments.md): give the people who try it a channel of their own. A thread stays where it began.
+
 ## Limits and the guard
 
 Each channel has `rate: {per_user_per_hour: 60, per_channel_per_minute: 120}`; beyond them a person is told to try
@@ -126,6 +131,45 @@ What the owner registers: the mailbox and an app password (or an IMAP/SMTP accou
 an Entra app registration with **application** permissions `Mail.Send` and `Mail.ReadWrite`, admin consent, and a limit to
 the agent's mailbox in Exchange Online (RBAC for Applications, or the older application access policies).
 
+## Approvals on Slack and Teams
+
+A tool call that a rule [sends to a manager](../security.md#a-managers-approval) can be decided from a conversation of
+the channel. Name it in the channel's configuration (nothing is sent without it):
+
+```yaml
+config:                      # slack
+  approvals: C0123456789     # the id of a channel the app was added to
+config:                      # teams
+  approvals: {service_url: "https://smba.trafficmanager.net/emea/", conversation_id: "19:...@thread.tacv2"}
+```
+
+- The message says what would run and every argument, with **Approve** and **Reject**. When there is no room for all of them it
+  says how many are left out and has no **Approve**: that request is approved in the console, which it links when
+  `EVOKAI_PUBLIC_URL` is set. It can still be rejected there. Everybody in that conversation reads it: choose one
+  for managers only.
+- A click counts only for a full member of the workspace or tenant whose profile address is the one of a single enabled console
+  user who signed in with single sign-on in the last 30 days. Their console role decides, and never on their own request.
+  Anybody else is told no, and the request stays open.
+- The person who asked is told in their own thread: **Run now** or **Give up** once it is approved.
+- Slack needs the scopes `users:read` and `users:read.email`. On Teams the bot must be a member of the conversation; it
+  reads the address from the conversation's members.
+- Requests from the web chat of the same application go there too.
+
+## Security alerts on Slack and Teams
+
+The messages of the application's [security alerts](../security.md#security-alerts) are posted where the channel's configuration
+says, with `alerts`:
+
+```yaml
+slack:
+  alerts: C0123456789     # the id of a channel the app was added to
+teams:
+  alerts: {service_url: "https://smba.trafficmanager.net/emea/", conversation_id: "19:..."}
+```
+
+They have counts, controls and times, as plain text, and nothing to press. Use a channel only the people who look after the
+application can read.
+
 ## Microsoft Teams
 
 ```yaml
@@ -194,5 +238,6 @@ What the owner registers (Slack):
    into `SLACK_BOT_TOKEN` and **Basic Information → Signing Secret** into `SLACK_SIGNING_SECRET`.
 3. When Slack verifies the event URL, the channel must already be saved in Evokai and the variables set.
 
-Scopes: `app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`. Add `users:read.email` only if a
+Scopes: `app_mentions:read`, `chat:write`, `im:history`, `im:read`, `im:write`. Add `users:read` and
+`users:read.email` for [approvals](#approvals-on-slack-and-teams), or if a
 mapping webhook needs the person's e-mail (the channel then has to look it up; not done by default).

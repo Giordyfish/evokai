@@ -25,6 +25,35 @@ describe('EvokaiServer', () => {
     expect(call.body).toEqual({ subject: 'u-42', agent: 'assistant', tags: ['beta'], ttlSeconds: 600, limits: { subject_daily_usd: 1 }, voiceEngine: 'server' })
   })
 
+  test('asks for the version in test, and moves versions between environments', async () => {
+    const m = mockFetch({
+      'POST /agent/v1/session-tokens': () => json({ token: 'tok', expiresAt: 1, conversationId: 'c1', environment: 'test' }),
+      'PUT /agent/v1/admin/agents/desk': () => json({ version: 'v2', created: true, environment: 'test' }),
+      'GET /agent/v1/admin/agents/desk/environments': () => json({ production: { version: 'v1' }, test: null, minPassRate: null }),
+      'PUT /agent/v1/admin/agents/desk/environments/test': () => json({ version: 'v2' }),
+      'DELETE /agent/v1/admin/agents/desk/environments/test': () => json({ ok: true }),
+      'POST /agent/v1/admin/agents/desk/promote': () => json({ version: 'v2', published: true }),
+      'POST /agent/v1/admin/agents/desk/rollback': () => json({ version: 'v1', published: true }),
+      'GET /agent/v1/usage': () => json({ rows: [] }),
+    })
+    const srv = new EvokaiServer({ baseUrl: BASE, serverKey: 'srv', adminKey: 'adm', fetch: m.fetch })
+    expect((await srv.mintSessionToken({ subject: 'u', agent: 'desk', environment: 'test' })).environment).toBe('test')
+    expect(m.calls[0]!.body).toEqual({ subject: 'u', agent: 'desk', environment: 'test' })
+    await srv.admin.agents.putInTest({ name: 'desk', model: 'm' })
+    expect(new URL(m.calls[1]!.url).searchParams.get('environment')).toBe('test')
+    const { environments } = srv.admin
+    expect((await environments.get('desk')).test).toBeNull()
+    await environments.setTest('desk', 'v2')
+    expect(m.calls[3]!.body).toEqual({ version: 'v2' })
+    await environments.clearTest('desk')
+    await environments.promote('desk', 'v2')
+    expect(m.calls[5]!.body).toEqual({ version: 'v2' })
+    await environments.rollback('desk')
+    expect(m.calls[6]!.body).toEqual({})
+    await srv.usage({ environment: 'all' })
+    expect(new URL(m.calls[7]!.url).searchParams.get('environment')).toBe('all')
+  })
+
   test('mints a token with prompt modules and a locale, sent unchanged', async () => {
     const m = mockFetch({ 'POST /agent/v1/session-tokens': () => json({ token: 'tok', expiresAt: 1, conversationId: 'c1' }) })
     const srv = new EvokaiServer({ baseUrl: BASE, serverKey: 'srv_x', fetch: m.fetch })

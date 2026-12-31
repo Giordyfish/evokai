@@ -44,8 +44,10 @@ from evokai.core import schemas
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound, Unauthorized
 from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
+from evokai.environments import within
 from evokai.grants import NotGranted, grants_of
 from evokai.guard import credentials, pii, secrets
+from evokai.guard.approvers import Decider
 from evokai.i18n import message
 from evokai.identity.roles import at_least
 from evokai.inheritance import defaults_of
@@ -53,7 +55,8 @@ from evokai.knowledge.fetch import FetchRefused
 from evokai.llm.catalog import bare
 from evokai.observability.tracing import Span, Trace, content_mode
 from evokai.privacy import subject_key
-from evokai.tools.labels import clip_text, describe_call, render_label
+from evokai.sessions.approvals import asked_by
+from evokai.tools.labels import call_fields, clip_text, describe_call, render_label
 from evokai.workflows import expressions as ex
 from evokai.workflows import webhooks
 from evokai.workflows.corrections import TEXT_SCHEMA, apply_correction
@@ -178,6 +181,33 @@ def mask_value(value: Any, keep: frozenset[str] = frozenset()) -> Any:
     if isinstance(value, list):
         return [mask_value(v, keep) for v in value]
     return value
+
+
+def calls_view(calls: list[Any] | None) -> list[dict[str, Any]]:
+    """The tool calls an approval covers, as whoever decides reads them.
+
+    Returns:
+        ``{step, tool, arguments, complete}`` each; not complete: something was not known yet.
+    """
+    return [
+        {
+            "step": c.get("step") or "",
+            "tool": c.get("tool") or "",
+            "arguments": c.get("arguments") or [],
+            "complete": bool(c.get("digest")),
+        }
+        for c in calls or []
+    ]
+
+
+def run_tags(run: m.WorkflowRun, defn: WorkflowDef) -> list[str]:
+    """The tags of what a run does: its agent steps' usage, and the rules about people with a tag.
+
+    Returns:
+        The workflow's name, its own tags and the run's.
+    """
+    tags = [f"workflow:{run.workflow_name}", *defn.tags, *(run.tags or [])]
+    return list(dict.fromkeys(tags))[:20]
 
 
 def own_addresses(defn: WorkflowDef) -> frozenset[str]:
@@ -359,6 +389,7 @@ class WorkflowService:
         trigger_key: str | None = None,
         context: dict[str, Any] | None = None,
         created_by: str | None = None,
+        requester: dict[str, Any] | None = None,
         strict: bool = True,
     ) -> tuple[m.WorkflowRun, bool]:
         """Start a run of the active version of a workflow.
@@ -373,6 +404,8 @@ class WorkflowService:
             trigger_key: Makes the start idempotent (the same key returns the same run).
             context: What started it (``trigger`` in templates).
             created_by: Who started it (audit).
+            requester: Who asked for it (``approvals.asked_by``): they never approve a call that a
+                rule sends to a manager, and without it nobody does.
             strict: Refuse an invalid input (an automatic trigger records a failed run instead).
 
         Returns:
@@ -431,6 +464,7 @@ class WorkflowService:
             retention_days=defn.retention_days,
             cost_micro_usd=0,
             created_by=(created_by or None) and created_by[:200],
+            requester=requester,
             started_at=now,
             updated_at=now,
             finished_at=now if problems else None,
@@ -500,6 +534,7 @@ class WorkflowService:
         now: datetime | None = None,
         context: dict[str, Any] | None = None,
         subject: str | None = None,
+        sender: str | None = None,
     ) -> tuple[m.WorkflowRun, bool]:
         """Start a run for a trigger.
 
@@ -515,6 +550,7 @@ class WorkflowService:
             now: The time of the start.
             context: What the run keeps of the payload (default all of it).
             subject: Whose data it is, when the trigger does not say.
+            sender: The address a message says it comes from: anybody can write it.
 
         Returns:
             The run, and whether it was created now.
@@ -527,8 +563,11 @@ class WorkflowService:
             "vars": defn.vars,
         }
         inp = ex.render(trig.input, ctx) if trig.input is not None else default_input
+        own = bool(trig.subject)
         if trig.subject:
             subject = ex.render_text(trig.subject, ctx)
+        email = ex.render_text(trig.email, ctx) if trig.email else None
+        asked = self.svc.approvals.identities.of(subject, sender, email=email)
         return await self.start_run(
             app,
             defn.name,
@@ -538,6 +577,7 @@ class WorkflowService:
             trigger_key=key[:200],
             context={"kind": kind, **(payload if context is None else context)},
             created_by=kind,
+            requester=asked_by(asked, own=own, nobody=kind == "schedule" and not asked),
             strict=strict,
         )
 
@@ -1172,7 +1212,7 @@ class WorkflowService:
         if isinstance(sdef, AgentStep):
             return await self._agent(app, run, defn, sdef, ctx, row)
         if isinstance(sdef, ToolStep):
-            return await self._tool(app, run, sdef, row, ctx)
+            return await self._tool(app, run, defn, sdef, row, ctx)
         if isinstance(sdef, ApprovalStep):
             return await self._approval(app, run, defn, sdef, ctx)
         if isinstance(sdef, ConditionStep):
@@ -1199,7 +1239,7 @@ class WorkflowService:
         from evokai.sessions.runs import AgentRunner, Attachment, LimitReached
 
         try:
-            agent = await self.svc.agents.active(app.id, sdef.agent)
+            agent = await self.svc.agents.active(app.id, sdef.agent, sdef.environment)
         except NotFound as e:
             raise StepFailed(
                 f"Unknown agent {sdef.agent}.", code="unknown_agent", retry=False
@@ -1236,19 +1276,18 @@ class WorkflowService:
                 app, run, defn, sdef, row, value, text, messages, attachments
             )
         try:
-            result = await AgentRunner(self.svc.engine).run(
-                app,
-                agent,
-                text=text,
-                messages=messages,
-                attachments=attachments,
-                subject=run.subject or f"system:workflow:{run.workflow_name}",
-                tags=list(
-                    dict.fromkeys([f"workflow:{run.workflow_name}", *defn.tags, *(run.tags or [])])
-                )[:20],
-                groups=sdef.groups,
-                origin="workflow",
-            )
+            with within(sdef.environment):
+                result = await AgentRunner(self.svc.engine).run(
+                    app,
+                    agent,
+                    text=text,
+                    messages=messages,
+                    attachments=attachments,
+                    subject=run.subject or f"system:workflow:{run.workflow_name}",
+                    tags=run_tags(run, defn),
+                    groups=sdef.groups,
+                    origin="workflow",
+                )
         except LimitReached as e:
             raise StepFailed(e.message, code="limit", retry=False) from e
         except AppError as e:
@@ -1303,15 +1342,14 @@ class WorkflowService:
         payload = {
             "applicationId": app.id,
             "agent": sdef.agent,
+            "environment": sdef.environment,
             "text": text,
             "messages": messages,
             "attachments": [
                 {"name": a.name, "media_type": a.media_type, "text": a.text} for a in attachments
             ],
             "subject": run.subject or f"system:workflow:{run.workflow_name}",
-            "tags": list(
-                dict.fromkeys([f"workflow:{run.workflow_name}", *defn.tags, *(run.tags or [])])
-            )[:20],
+            "tags": run_tags(run, defn),
             "groups": sdef.groups,
             "outputSchema": defn.output_schema(sdef),
         }
@@ -1331,6 +1369,7 @@ class WorkflowService:
         self,
         app: m.Application,
         run: m.WorkflowRun,
+        defn: WorkflowDef,
         sdef: ToolStep,
         row: m.WorkflowStep,
         ctx: dict[str, Any],
@@ -1358,13 +1397,20 @@ class WorkflowService:
                 retry=False,
             )
         stub = AgentDef(name="workflow", model="none", instructions="-", mcp_servers=[sdef.server])
-        box = await self.svc.mcp.toolbox(app.id, stub, None, grants)
+        box = await self.svc.mcp.toolbox(app.id, stub, None, grants, app=app)
         name = f"{server.tool_prefix}{sdef.tool}"
         tool = next((t for t in box.tools if t.name == name), None)
         if tool is None:
             if sdef.server in box.unavailable:
                 raise StepFailed(
                     f"The MCP server {sdef.server} did not answer.", code="unavailable"
+                )
+            if name in box.held:
+                raise StepFailed(
+                    f"The tool {sdef.tool} is new or has changed and waits for approval "
+                    f"(MCP servers, {sdef.server}).",
+                    code="tool_unapproved",
+                    retry=False,
                 )
             raise StepFailed(
                 f"The tool {sdef.tool} is unknown or not granted.", code="not_granted", retry=False
@@ -1376,13 +1422,31 @@ class WorkflowService:
             session_id=None,
             turn_id=row.id,
             channel="server",
+            tags=run_tags(run, defn),
         )
         args = ex.render(sdef.arguments, ctx)
+        ruled = await guard.judge(name, args, row.id)
+        if ruled is not None and ruled.refused:
+            await guard.dropped(row.id)
+            text = guard.refused(name, ruled)
+            await guard.flush()
+            raise StepFailed(text, code="blocked", retry=False)
+        if ruled is not None and ruled.manager:
+            decided = await self._decision(run, sdef.approval)
+            call = self.svc.approvals.digest(sdef.server, sdef.tool, args)
+            if why := self.svc.approvals.approver_problem(
+                ruled.approvers, decided, run, sdef.id, call
+            ):
+                await guard.dropped(row.id)
+                await guard.flush()
+                raise StepFailed(
+                    f"A rule sends {sdef.tool} to a manager: {why}.",
+                    code="approval_required",
+                    retry=False,
+                )
         # A tool an ask rule makes wait for a person needs an approval step, like one that
         # changes data.
-        mutating = (
-            tool.mutating or guard.forced_confirmation(name) or guard.asks(name, args) is not None
-        )
+        mutating = tool.mutating or guard.forced_confirmation(name) or ruled is not None
         if mutating:
             by_timeout = isinstance(approval, dict) and approval.get("via") == "timeout"
             autonomous = grants.workflow("autonomous")
@@ -1390,6 +1454,7 @@ class WorkflowService:
                 autonomous and (sdef.safe or (approved and by_timeout))
             )
             if not allowed:
+                await guard.dropped(row.id)
                 raise StepFailed(
                     f"The tool {sdef.tool} changes data: it needs an approval step decided by a "
                     "person (or safe: true and the workflows.autonomous grant).",
@@ -1398,10 +1463,12 @@ class WorkflowService:
                 )
         decision = await guard.check_call(name, args, tool.input_schema)
         if not decision.allowed:
+            await guard.dropped(row.id)
             await guard.flush()
             raise StepFailed(
                 f"Blocked by the security policy: {decision.reason}", code="blocked", retry=False
             )
+        await guard.sent(row.id)
         result = await box.call(name, guard.call_args(args))
         text = await guard.tool_result(name, result.text)
         await guard.flush()
@@ -1409,19 +1476,44 @@ class WorkflowService:
             raise StepFailed(f"The tool answered with an error: {text[:200]}", code="tool_error")
         return Outcome(output=_json_or_text(text), input=args, meta={**meta, "mutating": mutating})
 
+    async def _decision(self, run: m.WorkflowRun, step: str | None) -> m.WorkflowApproval | None:
+        """The latest decision of a run's approval step.
+
+        Returns:
+            The approval, or None.
+        """
+        if not step:
+            return None
+        a = m.WorkflowApproval
+        async with self.db.session() as s:
+            q = (
+                sa
+                .select(a)
+                .where(a.run_id == run.id, a.step_id == step, a.status != "cancelled")
+                .order_by(a.created_at.desc())
+                .limit(1)
+            )
+            return (await s.execute(q)).scalar_one_or_none()
+
     @staticmethod
     def _known_args(
         app: m.Application, arguments: Any, ctx: dict[str, Any], deciding: str
-    ) -> dict[str, Any]:
+    ) -> tuple[dict[str, Any], bool]:
         """A tool step's arguments as far as they are known before it runs.
 
         An argument that reads a step still to run is shown as not known yet, never left out. Of
         the approval being decided (``deciding``) only the proposal it corrects is known.
 
         Returns:
-            The arguments by name.
+            The arguments by name, and whether all of them are known.
         """
         unknown = message(app, "confirm.unknown")
+        whole = True
+
+        def missing() -> str:
+            nonlocal whole
+            whole = False
+            return unknown
 
         def known(value: Any) -> Any:
             if isinstance(value, dict):
@@ -1432,16 +1524,16 @@ class WorkflowService:
                 return value
             used = _STEP_READ.findall(value.replace(f"steps.{deciding}.output.values", ""))
             if deciding in used:
-                return unknown
+                return missing()
             if _OWN_STEP.search(value) or any(s not in ctx["steps"] for s in used):
-                return unknown
+                return missing()
             try:
                 return ex.render(value, ctx)
             except ex.ExpressionError:
-                return unknown
+                return missing()
 
         args = known(arguments)
-        return args if isinstance(args, dict) else {"arguments": args}
+        return (args if isinstance(args, dict) else {"arguments": args}), whole
 
     def _hide_secrets(self, text: str) -> str:
         return secrets.redact(text, known=self.svc.guard.known_secrets)
@@ -1467,7 +1559,7 @@ class WorkflowService:
                 continue
             card = describe_call(
                 t.tool,
-                self._known_args(app, t.arguments, ctx, sdef.id),
+                self._known_args(app, t.arguments, ctx, sdef.id)[0],
                 [t.label] if isinstance(t.label, str) else list(t.label),
                 t.label_values,
                 render=render_label,
@@ -1477,6 +1569,30 @@ class WorkflowService:
                 limit=SUMMARY_MAX,
             )
             out.append(card["label"])
+        return out
+
+    def _calls(
+        self, app: m.Application, defn: WorkflowDef, sdef: ApprovalStep, ctx: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """The calls an approval covers, each with every argument, whatever its label says.
+
+        Returns:
+            ``{step, tool, arguments, digest}``; no digest when something is not known yet.
+        """
+        guard = self.svc.guard.turn(
+            app, None, subject=None, session_id=None, turn_id=None, channel="server"
+        )
+        out = []
+        for t in defn.all_steps():
+            if not isinstance(t, ToolStep) or t.approval != sdef.id:
+                continue
+            args, whole = self._known_args(app, t.arguments, ctx, sdef.id)
+            fields = call_fields(args, app=app, hide=guard.hide_secrets, mask=guard.card_mask)
+            digest = None
+            if whole:
+                call = ex.render(t.arguments, ctx)
+                digest = self.svc.approvals.digest(t.server, t.tool, call)
+            out.append({"step": t.id, "tool": t.tool, "arguments": fields, "digest": digest})
         return out
 
     def _card(
@@ -1494,8 +1610,8 @@ class WorkflowService:
         the templates read it where the later steps will: ``steps.<id>.output.values``.
 
         Returns:
-            question, summary, details, as stored (masked in a masked run, but for the addresses
-            the definition itself names).
+            question, summary, details and calls, as stored (masked in a masked run, but for the
+            addresses the definition itself names).
         """
         if values is not None:
             here = {**(ctx["steps"].get(sdef.id) or {}), "output": {"values": values}}
@@ -1508,6 +1624,10 @@ class WorkflowService:
             ),
             "summary": self._stored(run, self._summary(app, defn, sdef, ctx), keep),
             "details": self._stored(run, details, keep),
+            "calls": [
+                {**c, "arguments": self._stored(run, c["arguments"], keep)}
+                for c in self._calls(app, defn, sdef, ctx)
+            ],
         }
 
     async def _approval(
@@ -1606,7 +1726,9 @@ class WorkflowService:
         schema = defn.output_schema(src)
         if schema is None:
             try:
-                schema = (await self.svc.agents.active(app.id, src.agent)).output_schema
+                schema = (
+                    await self.svc.agents.active(app.id, src.agent, src.environment)
+                ).output_schema
             except NotFound:
                 return None
         return schema or TEXT_SCHEMA, sdef.edit.fields, proposal
@@ -1789,6 +1911,7 @@ class WorkflowService:
         role: str | None = None,
         groups: list[str] | None = None,
         values: Any = None,
+        ids: frozenset[str] = frozenset(),
     ) -> m.WorkflowApproval:
         """Approve or reject: the run goes on from the approval step.
 
@@ -1801,6 +1924,8 @@ class WorkflowService:
             via: ``console`` or ``api``.
             role: The console role of whoever decided (``console``).
             groups: The groups the application vouches the user is in (``api``).
+            ids: What is known of whoever decides, hashed (``evokai.guard.approvers``): a tool step
+                whose call a rule sends to a manager needs an approval of someone else.
             values: The approver's correction of the proposal (``edit``): the changed fields, or
                 the whole text of a text answer. Refused (400) with a rejection
                 (``values_on_reject``), on an approval with nothing to correct (``not_editable``)
@@ -1818,7 +1943,7 @@ class WorkflowService:
         a, st = m.WorkflowApproval, m.WorkflowStep
         async with self.db.session() as s:
             row = await s.get(a, approval_id)
-            if row is None or row.application_id != app_id:
+            if row is None or row.application_id != app_id or row.kind != "workflow":
                 raise NotFound("Unknown approval.", code="unknown_approval")
             if row.status != "pending":
                 raise Conflict("This approval was already decided.", code="decided")
@@ -1849,6 +1974,7 @@ class WorkflowService:
                     status="approved" if approve else "rejected",
                     decided_by=by[:200],
                     decided_via=via,
+                    decider=Decider(by, via, role, tuple(groups or ()), ids).stored(),
                     comment=(comment or None) and comment[:2000],
                     decided_at=now,
                 )
@@ -1876,7 +2002,7 @@ class WorkflowService:
         """What an approval shows once its proposal is corrected.
 
         Returns:
-            question, summary, details; nothing when the definition is gone or cannot say.
+            question, summary, details and calls; nothing when the definition is gone or cannot say.
         """
         run = await s.get(m.WorkflowRun, row.run_id)
         app = await self.svc.store.applications.get(row.application_id)
@@ -1888,7 +2014,14 @@ class WorkflowService:
             if not isinstance(sdef, ApprovalStep):
                 return {}
             tz = self.timezone(app, defn)
-            ctx = self._context(run, defn, await self.repo.steps(run.id), tz)
+            # As when it was asked: what another branch has found since then, nobody was shown.
+            asked = _aware(row.created_at) or self.now()
+            steps = [
+                x
+                for x in await self.repo.steps(run.id)
+                if x.finished_at is not None and (_aware(x.finished_at) or asked) <= asked
+            ]
+            ctx = self._context(run, defn, steps, tz)
             return self._card(app, run, defn, sdef, ctx, corrected)
         except (NotFound, ex.ExpressionError):
             return {}
@@ -1897,7 +2030,7 @@ class WorkflowService:
         """What approving with a correction would do, without deciding anything.
 
         Returns:
-            question, summary, details, changes.
+            question, summary, details, calls, changes.
 
         Raises:
             NotFound: No such approval.
@@ -1905,14 +2038,19 @@ class WorkflowService:
         """
         async with self.db.session() as s:
             row = await s.get(m.WorkflowApproval, approval_id)
-            if row is None or row.application_id != app_id:
+            if row is None or row.application_id != app_id or row.kind != "workflow":
                 raise NotFound("Unknown approval.", code="unknown_approval")
             if row.status != "pending":
                 raise Conflict("This approval was already decided.", code="decided")
-            shown = {"question": row.question, "summary": row.summary, "details": row.details}
+            shown: dict[str, Any] = {
+                "question": row.question,
+                "summary": row.summary,
+                "details": row.details,
+            }
             correction = await self._correction(s, row, True, values)
             if correction:
                 shown |= await self._recorded(s, row, correction["corrected"])
+        shown["calls"] = calls_view(shown.get("calls") or row.calls)
         return {**shown, "changes": correction.get("changes") or []}
 
     @staticmethod

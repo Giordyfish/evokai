@@ -282,6 +282,21 @@ class MemoryDef(BaseModel):
     """Semantic facts and episodes recalled per turn (preferences are always recalled)."""
 
 
+class SourceCheckDef(BaseModel):
+    """Whether answers are compared with the sources they were made from (``evokai.quality``)."""
+
+    mode: Literal["off", "monitor", "show"] = "off"
+    """``monitor`` records the sentences no source supports, for the console; ``show`` also marks
+    them for the person. The answer is never changed, held back or delayed."""
+    model: str = Field(default="", max_length=200)
+    """The model that compares (empty: the agent's own). It must be one the application may use."""
+
+    @field_validator("mode", mode="before")
+    @classmethod
+    def _mode(cls, v: Any) -> Any:
+        return "off" if v is None or v is False else v  # YAML reads a bare off as false
+
+
 FileKind = Literal["xlsx", "docx", "pptx", "pdf", "csv", "png"]
 """Kinds of files the agent may give the person (``evokai.sandbox.files.KINDS``)."""
 _ALL_FILE_KINDS: list[FileKind] = ["xlsx", "docx", "pptx", "pdf", "csv", "png"]
@@ -430,6 +445,7 @@ _LATER_DEFAULTS: dict[str, Any] = {
     "batch_tool_calls": False,
     "azure_api": "chat",
     "inherit": [],
+    "source_check": None,
 }
 """Options added after the first versions, with their defaults (see ``AgentDef.content``)."""
 
@@ -518,6 +534,9 @@ class AgentDef(BaseModel):
     """The agent's security policy, over the application's (``evokai.guard.SecurityPolicy``)."""
     knowledge: KnowledgeDef | None = None
     """Knowledge bases the agent searches, and whether it searches before answering."""
+    source_check: SourceCheckDef | None = None
+    """Whether the sentences of an answer made from the knowledge bases are compared with what was
+    read (None: off)."""
     memory: MemoryDef | None = None
     """Episodes and how many memories a turn recalls (None: the defaults, no episodes). Whether
     anything is remembered at all is the application's ``memory_mode`` and the person's consent."""

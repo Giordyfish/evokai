@@ -206,6 +206,9 @@ header{position:relative;display:flex;align-items:center;gap:10px;min-height:62p
 .cite{position:relative;font-size:.68em;line-height:0;margin:0 1px;font-weight:600}
 .cite>a,.cite>span:first-child{display:inline-block;min-width:1.7em;padding:.75em .4em;border-radius:5px;background:var(--ek-tint);color:color-mix(in oklab,var(--ek-accent) 55%,var(--ek-text));text-decoration:none;text-align:center;cursor:default}
 .cite>a{cursor:pointer}.cite>a:hover,.cite>a:focus-visible{background:var(--ek-brand);color:var(--ek-on-brand)}
+.doubt>button{appearance:none;min-width:1.7em;padding:.75em .4em;border:0;border-radius:5px;background:none;box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--ek-subtle) 55%,transparent);color:var(--ek-subtle);font:inherit;line-height:0;text-align:center;cursor:help}
+.doubt>button:is(:hover,:focus-visible){background:var(--ek-tint);color:var(--ek-text)}
+.unchecked{margin:0;color:var(--ek-subtle);font-size:13px;line-height:1.45}
 .citecard{position:fixed;z-index:5;display:flex;flex-direction:column;gap:6px;padding:12px 14px;border-radius:14px;background:var(--ek-raised);box-shadow:var(--ek-lift),0 18px 40px -18px rgb(0 0 0/.45);font:400 13px/1.45 var(--ek-font);text-align:left;pointer-events:none;animation:ekin .14s ease-out}
 .sources{font-size:13px;line-height:1.45}
 .sources-title{display:inline-flex;align-items:center;gap:7px;margin-left:-6px;padding:4px 8px 4px 6px;border-radius:9px;color:var(--ek-subtle);cursor:pointer;list-style:none}

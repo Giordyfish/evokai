@@ -23,6 +23,7 @@ from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.identity.models import AppPrincipal
 from evokai.privacy import subject_key
+from evokai.quality.sources import view as check_view
 from evokai.services import Services
 from evokai.sessions.limits import month_cap_usd, share_pct
 
@@ -68,6 +69,7 @@ def summary(row: Any, app: m.Application) -> dict[str, Any]:
         "subjectKey": row.subject_key,
         "agent": row.agent_name,
         "version": row.agent_version,
+        "environment": row.environment,
         "mode": row.mode,
         "status": row.status,
         "reason": row.reason,
@@ -124,6 +126,7 @@ async def traces(
     feedback: Annotated[str | None, Query(pattern="^(up|down|any)$")] = None,
     minMs: Annotated[int | None, Query(ge=0)] = None,
     errors: bool = False,
+    environment: Annotated[str | None, Query(pattern="^(production|test)$")] = None,
     before: datetime | None = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> dict[str, Any]:
@@ -159,6 +162,7 @@ async def traces(
         feedback=feedback,
         min_ms=minMs,
         errors=errors,
+        environment=environment,
     )
     items = [summary(r, app) for r in rows]
     return {
@@ -174,7 +178,8 @@ async def trace(trace_id: str, svc: Svc, a: Admin) -> dict[str, Any]:
 
     Returns:
         The summary, ``spans`` (id, parent, kind, name, start and ms from the trace's start,
-        status, attrs, content), ``conversation`` (whether it can be opened) and its notes.
+        status, attrs, content), ``conversation`` (whether it can be opened), its notes, and
+        ``sourceCheck`` (whether what was read supports the answer).
 
     Raises:
         NotFound: Not a trace of this application.
@@ -197,11 +202,13 @@ async def trace(trace_id: str, svc: Svc, a: Admin) -> dict[str, Any]:
             for n in await svc.store.review_notes.for_session(app.id, row.session_id)
             if n.turn_id == row.id
         ]
+    check = (await svc.store.quality.checks(app.id, [row.id])).get(row.id)
     return {
         **summary(row, app),
         "spans": [_no_cost(s) for s in row.spans or []],
         "conversation": {"id": row.session_id, "readable": readable} if row.session_id else None,
         "notes": notes,
+        "sourceCheck": check_view(check) if check else None,
     }
 
 
@@ -240,17 +247,20 @@ async def version_stats(
     a: Admin,
     start: Annotated[datetime | None, Query(alias="from")] = None,
     end: Annotated[datetime | None, Query(alias="to")] = None,
+    environment: Annotated[str, Query(pattern="^(production|test|all)$")] = "production",
 ) -> dict[str, Any]:
     """Each version of an agent side by side, over a period (default: the last 30 days).
 
+    Production only, unless ``environment`` is ``test`` or ``all``.
     Eval cases are left out (they are not people's turns). Shares only: ``usageShare`` is the
     version's part of the agent's usage in the period, in percent.
 
     Returns:
         items per version (newest first): version, active, createdAt, turns, medianMs, p95Ms,
         medianFirstTokenMs, errorRate, toolCalls, toolErrorRate, guardTurns, guardRate,
-        thumbsUp, thumbsDown, feedbackRatio, usageShare, avgInputTokens, avgOutputTokens,
-        outcomes; and from, to.
+        thumbsUp, thumbsDown, feedbackRatio, sourceChecks (answers whose sources were checked),
+        unsupportedRate (sentences no source supports, in percent), usageShare, avgInputTokens,
+        avgOutputTokens, outcomes; and from, to.
 
     Raises:
         NotFound: No such agent.
@@ -261,7 +271,9 @@ async def version_stats(
         raise NotFound()
     end = end or utcnow() + timedelta(seconds=1)
     start = start or end - timedelta(days=30)
-    rows = await svc.store.traces.for_versions(app.id, name, start, end)
+    wanted = None if environment == "all" else environment
+    rows = await svc.store.traces.for_versions(app.id, name, start, end, environment=wanted)
+    checks = await svc.store.quality.check_totals(app.id, name, start, end, wanted)
     total_cost = sum(r.cost_micro_usd for r in rows) or 0
     by: dict[str, list[Any]] = {}
     for r in rows:
@@ -280,6 +292,8 @@ async def version_stats(
             key = r.reason or r.status
             outcomes[key] = outcomes.get(key, 0) + 1
         rec = known.get(version)
+        checked = checks.get(version, {})
+        unsupported = checked.get("unsupported", 0)
         items.append({
             "version": version,
             "active": bool(rec and rec.active),
@@ -298,12 +312,21 @@ async def version_stats(
             "thumbsUp": up,
             "thumbsDown": down,
             "feedbackRatio": _rate(up, up + down),
+            "sourceChecks": checked.get("answers", 0) - checked.get("notChecked", 0),
+            "unsupportedRate": _rate(unsupported, unsupported + checked.get("supported", 0)),
             "usageShare": _rate(sum(r.cost_micro_usd for r in rs), total_cost),
             "avgInputTokens": round(sum(r.input_tokens for r in rs) / n) if n else None,
             "avgOutputTokens": round(sum(r.output_tokens for r in rs) / n) if n else None,
             "outcomes": outcomes,
         })
-    return {"agent": name, "items": items, "from": start.isoformat(), "to": end.isoformat()}
+    in_test = await svc.store.traces.count_test(app.id, name, start, end)
+    return {
+        "agent": name,
+        "items": items,
+        "testTurns": in_test,
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+    }
 
 
 class NoteBody(BaseModel):

@@ -24,6 +24,7 @@ from evokai.core.errors import AppError, BadRequest, NotFound
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Who
+from evokai.environments import within
 from evokai.guard import pii, secrets
 from evokai.inheritance import defaults_of
 from evokai.knowledge.embeddings import pack, unpack
@@ -542,7 +543,9 @@ class MemoryService:
             if app is None or memory_mode(app) == "off":
                 continue
             try:
-                if await self.summarize(app, session):
+                with within(session.environment):
+                    kept = await self.summarize(app, session)
+                if kept:
                     written += 1
             except Exception as e:
                 log.warning(

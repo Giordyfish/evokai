@@ -147,7 +147,9 @@ def nothing_read(surface: str, *, record: bool) -> Inspection:
     Returns:
         What to check.
     """
-    return Inspection(text="", check_model=False, count=not record, record=record, surface=surface)
+    return Inspection(
+        text="", check_model=False, count=not record, record=record, surface=surface, blind=True
+    )
 
 
 class Anything(Adapter):

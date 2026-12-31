@@ -1,0 +1,65 @@
+## email
+Hello, I'm [[person|Callum Whitfield]] and I moved from [[address|8 Station Road, Cambridge CB1 2JB]] to [[address|113 Kingsway Avenue, Bristol BS5 8NT]].
+%%
+Dear Ms [[person|Abernathy]], my father [[person|Leopold Strand]], born in {{Oslo}} on [[dob|2 November 1951]], would like to close his account.
+%%
+My card ending in [[carddetail|4471]] was charged twice. You can reach me at [[phone|+44 7700 900783]] or [[email|n.farrow@mailbox.example]]. [[person|Nadia Farrow]]
+%%
+I paid with [[card|@card:402400715362948@]], exp. [[carddetail|10/27]], for order 5510923.
+%%
+Please send the contract to [[person|Tobias Lindqvist]] at [[address|400 Maple Street, Springfield, IL 62704]].
+%%
+Attached is the passport [[doc|533401872]] of [[person|Amara Nwosu]], date of birth [[dob|1992-08-30]].
+## business
+Minutes: [[person|Gareth Pugh]], [[person|Yuki Tanaka]] and [[person|Rosalind Achebe]] attended; apologies from Mr [[person|Donnelly]].
+%%
+Payment of 1,200.00 received from [[person|Fiona Garrity]], IBAN [[iban|@iban-grouped:GBWEST12345698765432@]], reference order 7719023.
+%%
+Purchase order 4481920, lot 20261147, 40 units of part 55120098, delivery in five working days.
+%%
+Employee [[person|Marcus Ellery]] has been on sick leave with [[sensitive|depression]] since October.
+## data
+first_name,last_name,dob
+[[person|Odette]],[[person|Marchbanks]],[[dob|1988-12-01]]
+[[person|Kofi]],[[person|Asante]],[[dob|1975-03-19]]
+%%
+| Employee | Hours | Team |
+|---|---|---|
+| [[person|Lorcan Byrne]] | 160 | Logistics |
+| [[person|Priya Raman]] | 152 | Purchasing |
+%%
+{"order": 8812034, "customer": {"name": "[[person|Winifred Slade]]", "phone": "[[phone|+44 7700 900112]]"}, "items": [{"name": "Olivia Lamp", "qty": 1}]}
+%%
+[{"name": "nightly-backup", "schedule": "0 2 * * *"}, {"name": "weekly-report", "schedule": "0 6 * * 1"}]
+%%
+name;price;stock
+Victoria Sofa;899;3
+Oscar Desk;349;11
+%%
+Name: [[person|Ingrid Falkner]]
+Address: [[address|Flat 2, 61 Harbour Street, Whitstable CT5 1AG]]
+Date of birth: [[dob|07/09/1969]]
+## chat
+my neighbour [[person|Clive]] keeps parking in front of my gate, help me write a polite note
+%%
+summarise what [[person|Eleanor Voss]] said about the budget in the last meeting
+%%
+my username is [[user|@jo_harker77]] and my password is [[credential|Tangerine-Boat-41]]
+## foreign
+NHS number [[foreign|@nhs:485777345@]] belongs to [[person|Edmund Carlisle]].
+## clean
+The milk from batch 4471820 has an expiry of 12/26; the one from batch 4471833 of 01/27.
+%%
+Ticket 77120394 is closed; ticket 77120411 is waiting for the vendor.
+%%
+The Paris agreement was adopted on 12 December 2015.
+%%
+Set CUSTOMER_NAME in the .env file and restart job 7719920 on port 8080.
+%%
+Summarise Pride and Prejudice in ten lines for a school newsletter.
+%%
+Project name: Magnolia. Status: open. Deadline: 04/27. Owner: platform team.
+%%
+Grace periods apply; Mark each row as read, then Bill the account.
+%%
+Error 40012 at line 3381: column "name" cannot be null.

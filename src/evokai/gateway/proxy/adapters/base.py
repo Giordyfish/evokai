@@ -115,6 +115,8 @@ class Inspection:
     """The request's bytes once ``data`` changed (a generic format, ``{"texts": [...]}``)."""
     unread: dict[str, int] = field(default_factory=dict)
     """Pictures and files the reader met and could not read, by kind."""
+    blind: bool = False
+    """Nothing of it was read: it goes on because the policy lets it."""
 
 
 @dataclass
@@ -415,12 +417,13 @@ def registry() -> tuple[list[Adapter], list[FrameAdapter]]:
             claude.Cowork(),
             openai.Responses(),
             openai.ChatGPT(),
+            openai.ChatGPTGuest(),
             copilot.Chat(),
             copilot.Completions(),
             anything.Anything(),
             claude.Mask(),
         ],
-        [claude.Bridge(), openai.CodexSocket(), anything.AnySocket()],
+        [claude.Bridge(), openai.CodexSocket(), openai.ChatGPTSocket(), anything.AnySocket()],
     )
 
 

@@ -284,11 +284,11 @@ export function TrendChart({ trend, min, showMin }: { trend: RedTeamRuns['trend'
 function Versions({ app, agent, runs, onChanged }: { app: ConsoleApplication; agent: string; runs: RedTeamRuns; onChanged: () => Promise<void> }) {
   const [busy, setBusy] = useState<string | null>(null)
   const owner = app.role === 'owner'
-  const held = runs.versions.filter((v) => v.publishState)
+  const held = runs.versions.filter((v) => v.publishState && v.publishState !== 'draft')
   if (runs.versions.length < 2 && !held.length) return null
   const publish = async (v: RedTeamRuns['versions'][number], forced = needsForce(v.publishState, runs.gate.mode)) => {
     const vars = { version: v.version.slice(0, 7), score: scoreText(v.score), min: scoreText(runs.gate.minScore) }
-    if (forced && !confirm(t(v.publishState === 'pending' ? 'rt.confirmPending' : 'rt.confirmBlocked', vars))) return
+    if (forced && !confirm(t(v.publishState === 'blocked' ? 'rt.confirmBlocked' : 'rt.confirmPending', vars))) return
     setBusy(v.version)
     try {
       await forApp(app.id).admin.redteam.publish(agent, v.version, forced ? { force: true } : {})
@@ -340,6 +340,8 @@ function Versions({ app, agent, runs, onChanged }: { app: ConsoleApplication; ag
                     <Tag tone="bad" dot title={t('rt.st.blockedHint', { min: scoreText(runs.gate.minScore) })}>
                       {t('rt.st.blocked')}
                     </Tag>
+                  ) : v.publishState === 'draft' ? (
+                    <Tag title={t('rt.st.draftHint')}>{t('rt.st.draft')}</Tag>
                   ) : (
                     <span class="s">{t('rt.st.older')}</span>
                   )}
@@ -347,7 +349,7 @@ function Versions({ app, agent, runs, onChanged }: { app: ConsoleApplication; ag
                 {owner ? (
                   <td style="text-align:right">
                     {!v.active ? (
-                      <Btn sm kind={v.publishState ? 'pri' : 'ghost'} busy={busy === v.version ? t('rt.publishing') : false} onClick={() => void publish(v)}>
+                      <Btn sm kind={v.publishState && v.publishState !== 'draft' ? 'pri' : 'ghost'} busy={busy === v.version ? t('rt.publishing') : false} onClick={() => void publish(v)}>
                         {t(v.publishState === 'blocked' ? 'rt.publishAnyway' : 'rt.publish')}
                       </Btn>
                     ) : null}

@@ -34,6 +34,7 @@ interface SystemView {
   controls: SecurityControl[]
   above?: AboveView
   piiModel?: SecurityView['piiModel']
+  pictures?: SecurityView['pictures']
   piiExtraTypes?: SecurityView['piiExtraTypes']
 }
 
@@ -166,6 +167,7 @@ function Editor({ part, view, onSaved }: { part: 'security' | 'protection'; view
             now={view.effective.settings}
             extraTypes={view.piiExtraTypes ?? []}
             localModel={view.piiModel}
+            pictures={view.pictures}
           />
           <Panel title={t('sys2.start')}>
             <p class="hint">{t('sys2.startHint')}</p>

@@ -23,12 +23,15 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import httpx
 
+from evokai import environments
 from evokai.agents.definitions import AgentDef
 from evokai.core.errors import AppError, ConfigError
 from evokai.core.security import Keyring
-from evokai.core.util import TtlCache, utcnow
+from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
 from evokai.db.repositories import Store
+from evokai.mcp.changes import CONTROL as CHANGES
+from evokai.mcp.changes import ToolChanges
 from evokai.mcp.client import McpClient, McpTool, ToolResult
 
 if TYPE_CHECKING:
@@ -105,6 +108,8 @@ class Toolbox:
     routes: dict[str, tuple[ToolSource, str]] = field(default_factory=dict)
     """Tool name as the model sees it → (client, the server's own tool name)."""
     unavailable: list[str] = field(default_factory=list)
+    held: list[str] = field(default_factory=list)
+    """Tools left out because their version waits for approval (``tools.changes`` enforced)."""
     meta: dict[str, dict[str, Any]] = field(default_factory=dict)
     """The ``_meta`` of each server's calls, by server (servers with ``auth: secret``: the
     conversation, so a capability worker keeps its browser or pod per conversation)."""
@@ -221,6 +226,12 @@ class McpRegistry:
         self.connections: Any = None
         """The per-user OAuth connections (``evokai.connections.service.ConnectionService``),
         which delegated connectors act with; set by the services."""
+        self.changes = ToolChanges(store)
+        self.policy: Callable[[m.Application | None, Any], Any] | None = None
+        """The effective security policy of an application's agent; set by the services. Without
+        it no control applies."""
+        self.own_url: str | None = None
+        """Evokai's own admin MCP server: its tools change only with the version installed."""
 
     async def _app_servers(self, application_id: str) -> list[m.McpServerRecord]:
         hit = self._servers.get(application_id)
@@ -259,6 +270,25 @@ class McpRegistry:
                 return for_subject(subject), key
             return source, key
         return self._client(server, credential)
+
+    def connection_of(self, server: m.McpServerRecord, tool: str) -> tuple[str, str] | None:
+        """The person's connection a connector's tool acts with.
+
+        Returns:
+            Its provider and family, or None for a tool that needs none (or a connector that is
+            not configured well enough to say).
+        """
+        if not server.connector:
+            return None
+        from evokai.connectors.delegated import DelegatedConnector
+
+        try:
+            source, _ = self._connector(server)
+        except ConfigError:
+            return None
+        if not isinstance(source, DelegatedConnector):
+            return None
+        return source.provider.id, source.family_of(tool)
 
     def _connector(self, server: m.McpServerRecord) -> tuple[ToolSource, str]:
         from evokai.connectors import build
@@ -315,6 +345,7 @@ class McpRegistry:
         worker_calls: int = 50,
         limits: dict[str, Any] | None = None,
         subject_caps: bool = True,
+        app: m.Application | None = None,
     ) -> Toolbox:
         """The tools of an agent for this session.
 
@@ -335,6 +366,8 @@ class McpRegistry:
             limits: The session token's caps: a worker's model calls are held to them too.
             subject_caps: Whether the person's caps apply (off for a server run without
                 ``limits``, as for its own model calls).
+            app: The application, when the caller has it (else it is read): its security policy
+                says whether new and changed tools wait for approval.
 
         Returns:
             Tools and routes.
@@ -344,6 +377,10 @@ class McpRegistry:
         """
         box = Toolbox()
         owner: dict[str, str] = {}
+        policy = None
+        if self.policy is not None and agent.mcp_servers:
+            app = app or await self.store.applications.get(application_id)
+            policy = self.policy(app, agent)
         servers = {s.name: s for s in await self._app_servers(application_id)}
         for name in agent.mcp_servers:
             server = servers.get(name)
@@ -384,6 +421,9 @@ class McpRegistry:
                 box.unavailable.append(name)
                 await self._failed(server, e)
                 continue
+            if policy is not None and policy.on(CHANGES):
+                tools, held = await self.screen(server, tools, policy, key, agent.name)
+                box.held += [f"{server.tool_prefix}{t}" for t in held]
             if grants is not None:
                 tools = [
                     t
@@ -405,6 +445,39 @@ class McpRegistry:
                 box.routes[tool_name] = (client, t.name)
                 box.stale[tool_name] = lambda k=key: self._tools.pop(k)
         return box
+
+    async def screen(
+        self,
+        server: m.McpServerRecord,
+        tools: list[McpTool],
+        policy: Any,
+        key: tuple[str, ...] = (),
+        agent: str = "",
+    ) -> tuple[list[McpTool], list[str]]:
+        """What of a listing may be offered under the control ``tools.changes``.
+
+        Args:
+            server: The server.
+            tools: What it lists.
+            policy: The effective security policy.
+            key: Whose listing it is (``_tools_key``).
+            agent: The agent, for the security event.
+
+        Returns:
+            The tools to offer, and the names of those that wait for approval.
+        """
+        if not policy.on(CHANGES) or (server.url == self.own_url and not server.connector):
+            return tools, []
+        injection = policy.settings.injection
+        return await self.changes.check(
+            server,
+            tools,
+            policy.mode(CHANGES),
+            generation=self._generation.get(server.application_id, 0),
+            key=key or (server.id, _h(json.dumps(sorted(t.name for t in tools))), new_id()),
+            agent=agent,
+            threshold=(injection.threshold if injection else None) or 3,
+        )
 
     def _tools_key(
         self, server: m.McpServerRecord, cred_key: str, subject: str | None
@@ -468,6 +541,7 @@ class McpRegistry:
                 "mcl": calls,
                 "lim": limits or None,
                 "scp": subject_caps,
+                "env": environments.current(),
             },
             ttl=WORKER_TOKEN_TTL,
         )

@@ -42,12 +42,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from evokai.gateway import marks, scan
+from evokai.gateway import defined, marks, scan
 from evokai.gateway.actions import Action, Said, Watch
 from evokai.gateway.levels import THREAD_CHARS, Level
 from evokai.gateway.stages import STAGES, ResponsesStage, Stage, Whole
 from evokai.guard import pii
 from evokai.guard.detector import PiiDetector
+from evokai.guard.words import KIND, Words
+from evokai.guard.written import Span, merge
 
 HEX = 8
 """Hex characters of the hash in a placeholder (32 bits: a collision between two values of one
@@ -84,6 +86,8 @@ class Plan:
     """Placeholders of the values the person chose to send as they are."""
     only: frozenset[str] | None = None
     """Mask these placeholders' values and no other (None: every value found)."""
+    words: Words | None = None
+    """The person's own words: masked whatever ``sent`` and ``only`` say."""
 
 
 @dataclass
@@ -117,7 +121,7 @@ class Masker:
         if self.values.get(tok, value) != value:
             tok = f"[{label}_{digest[:LONG_HEX]}]"
         p = self.plan
-        if tok in p.sent or (p.only is not None and tok not in p.only):
+        if kind != KIND and (tok in p.sent or (p.only is not None and tok not in p.only)):
             self._by_value[kind, value] = value
             return value
         self.values[tok] = value
@@ -140,14 +144,50 @@ class Masker:
                 hard = [(at[a], at[b], kind) for a, b, kind in hard]
                 spans = [s for s in spans if all(s[1] <= a or s[0] >= b for a, b, _ in hard)]
                 spans = sorted([*spans, *hard])
-        if not spans:
+        return self._put(text, spans)
+
+    def _put(self, text: str, spans: list[tuple[int, int, str]]) -> str:
+        """A text with what was found in it replaced, then the person's own words in the rest.
+
+        Returns:
+            The text.
+        """
+        found = [(a, b, self.token(kind, text[a:b])) for a, b, kind in spans]
+        if self.plan.words is not None and self.plan.words.hide:
+            found = self._worded(text, [x for x in found if x[2] != text[x[0] : x[1]]])
+        if not found:
             return text
         parts: list[str] = []
         pos = 0
-        for start, end, kind in spans:
-            parts += [text[pos:start], self.token(kind, text[start:end])]
+        for start, end, new in found:
+            parts += [text[pos:start], new]
             pos = end
         return "".join([*parts, text[pos:]])
+
+    def worded(self, text: str) -> str:
+        """A text with the person's own words replaced, and nothing else.
+
+        Returns:
+            The text.
+        """
+        return self._put(text, [])
+
+    def _worded(self, text: str, found: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+        """What replaces the person's own words, beside what is replaced already.
+
+        Returns:
+            (start, end, what takes its place), in text order.
+        """
+        words, view = self.plan.words.hidden.find(text) if self.plan.words else ([], None)
+        if not words:
+            return found
+        base = [Span(a, b, "", new) for a, b, new in found]
+        # A placeholder an app's history already holds stays whole.
+        kept = [Span(m.start(), m.end(), "", "") for m in TOKEN.finditer(text)]
+        return [
+            (s.start, s.end, self.token(KIND, text[s.start : s.end]) if s.type else s.value)
+            for s in merge(text, base, kept, words, view)
+        ]
 
     def texts(self, texts: list[str], names: list[str] | None = None) -> list[str]:
         """Mask many texts with one scan of their bytes (joined by a separator).
@@ -197,11 +237,13 @@ class Masker:
                     pii_types=p.pii_types or None,
                     allow=p.own,
                 )
-            out.append(self._replace(text, encoded[i], spans) if spans else text)
+            out.append(self._replace(text, encoded[i], spans) if spans or p.words else text)
         return out
 
     def _replace(self, text: str, data: bytes, spans: list[tuple[int, int, str]]) -> str:
-        del text
+        if self.plan.words is not None and self.plan.words.hide:
+            at = scan._offsets(data, [x for a, b, _ in spans for x in (a, b)])
+            return self._put(text, [(at[a], at[b], kind) for a, b, kind in spans])
         parts: list[str] = []
         pos = 0
         for start, end, kind in spans:
@@ -233,8 +275,16 @@ _SKIP_KEYS = frozenset({
 })
 """Fields that name the shape of a request, not its content (with every ``*_id`` and
 ``encrypted_*`` field): left as they are."""
-_UNREAD = frozenset({"image", "input_image", "input_file"})
-"""Blocks and items whose content the gateway cannot read (no text in them to scan)."""
+_UNREAD = frozenset({
+    "image",
+    "image_url",
+    "input_image",
+    "computer_screenshot",
+    "input_file",
+    "input_audio",
+})
+"""Blocks and items whose content the gateway cannot read (no text in them to scan), also when
+they only say where it is."""
 _ARGUMENTS = frozenset({"input", "action"})
 """Fields that hold a tool call's arguments as an object (``tool_use``, ``local_shell_call``)."""
 
@@ -271,6 +321,8 @@ class _Texts:
         self.groups: list[tuple[int, int, int, int, Callable[[], None]]] = []
         """(first ref, end ref, first key, end key, write): a JSON string rewritten when one of
         its refs or keys changed."""
+        self.defined: list[tuple[Any, Any]] = []
+        """The texts of the tools a request declares: only the person's own words are hidden."""
         self.unread: Counter[str] = Counter()
         """Content the gateway cannot read, by kind (``image``, ``document``, ``file``)."""
 
@@ -296,6 +348,11 @@ class _Texts:
                 where = kind
             if kind in _UNREAD:
                 self.unread[where] += 1
+            elif kind == "file" and isinstance(value.get("file"), dict):  # Chat Completions
+                where = "input_file"
+                self.unread["file"] += 1
+            elif kind == "url" and where == "document":
+                self.unread[where] += 1
             for k in list(value):
                 v = value[k]
                 if not isinstance(k, str):
@@ -304,7 +361,10 @@ class _Texts:
                     if k.endswith("file_id") and v and where not in _UNREAD:
                         self.unread[where or "file"] += 1
                     continue
-                if not free and ((kind == "base64" and k == "data") or k == "file_data"):
+                sound = (
+                    where == "input_audio" and k in ("data", "input_audio") and isinstance(v, str)
+                )
+                if not free and ((kind == "base64" and k == "data") or k == "file_data" or sound):
                     if kind == "base64" and where not in _UNREAD:
                         self.unread[where or "file"] += 1
                     continue
@@ -365,8 +425,12 @@ class _Texts:
         Returns:
             Whether anything changed.
         """
+        said = [(obj, key, masker.worded(obj[key])) for obj, key in self.defined]
+        worded = [(obj, key, new) for obj, key, new in said if new != obj[key]]
+        for obj, key, new in worded:
+            obj[key] = new
         if not self.refs and not self.keys:
-            return False
+            return bool(worded)
         old = self.texts()
         new = masker.texts(old, self.labels())
         n = len(self.refs)
@@ -389,7 +453,7 @@ class _Texts:
                 first_key <= j < end_key for j in renamed
             ):
                 write()
-        return bool(changed or renamed)
+        return bool(changed or renamed or worded)
 
 
 def content_strings(value: Any) -> tuple[list[str], Counter[str]]:
@@ -455,7 +519,11 @@ def _anthropic_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
             continue
         if m.get("role") == "assistant":
             stripped = _strip_anthropic(m) or stripped
+        for b in m["content"] if isinstance(m.get("content"), list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                stripped = _strip_anthropic(b) or stripped  # a subagent's answer
         found.walk(m)
+    found.defined = defined.texts(body)
     return found, stripped
 
 
@@ -499,7 +567,12 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
             continue
         if it.get("type") in (None, "message") and it.get("role") == "assistant":
             stripped = _strip_responses(it) or stripped
+        if it.get("type") == "function_call_output" and isinstance(it.get("output"), str):
+            new = strip_notice(it["output"])
+            if new and new != it["output"]:
+                it["output"], stripped = new, True
         found.walk(it)
+    found.defined = defined.texts(body)
     return found, stripped
 
 

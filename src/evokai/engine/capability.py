@@ -51,6 +51,7 @@ from evokai.llm.caching import cache_label, cache_settings
 from evokai.llm.catalog import bare
 from evokai.llm.errors import is_capacity_error, is_context_overflow
 from evokai.llm.policy import enforce_settings
+from evokai.llm.rest import refuses_key
 from evokai.observability.logging import error_class, provider_operation_extra
 from evokai.observability.tracing import provider_of
 
@@ -241,7 +242,7 @@ class EvokaiCapability(AbstractCapability[RunState]):
         if st.health is not None:
             st.health.record(bare(name), ok=False, error=error_class(error))
         if st.rest is not None:
-            await st.rest.failed(bare(name), error)
+            await st.rest.failed(name, error)
         log.warning(
             "model_failed",
             extra={
@@ -263,7 +264,8 @@ class EvokaiCapability(AbstractCapability[RunState]):
                 st.extra["model_error"] = None
                 st.extra["reviewed"] = True
                 raise RetryModelRequest(model=request_context.model) from error
-        if not st.shown and is_capacity_error(error) and (following := await next_model(st)):
+        next_may = is_capacity_error(error) or refuses_key(error)
+        if not st.shown and next_may and (following := await next_model(st)):
             st.extra["model_error"] = None
             raise RetryModelRequest(model=following[1]) from error
         raise error
@@ -322,6 +324,9 @@ async def finish_attempt(
     )
     if st.health is not None:
         st.health.record(bare(name), ok=True, latency_ms=latency)
+    if st.rest is not None:
+        # After a failed attempt the time to the first word is not this model's alone.
+        await st.rest.answered(name, None if a.index else st.first_ms)
     st.answered = name
     if a.index or _is_fallback(st, name):
         st.fallback = True
@@ -332,7 +337,7 @@ async def finish_attempt(
 async def next_model(st: RunState) -> tuple[str, Any] | None:
     """The model of the chain this step tries next: the first one not tried yet that is not resting.
 
-    Resting models (``evokai.llm.health.ModelRest``) come after the others, in the chain's order.
+    Resting models (``evokai.llm.rest.ModelRest``) come after the others, in the chain's order.
 
     Returns:
         Its name and model, or None when all were tried.
@@ -340,8 +345,8 @@ async def next_model(st: RunState) -> tuple[str, Any] | None:
     left = [(n, m) for n, m in st.models if n not in st.tried]
     if len(left) < 2 or st.rest is None:
         return left[0] if left else None
-    resting = await st.rest.resting([bare(n) for n, _ in left])
-    return next(((n, m) for n, m in left if bare(n) not in resting), left[0])
+    chosen = await st.rest.choose([n for n, _ in left])
+    return next((n, m) for n, m in left if n == chosen)
 
 
 def _is_fallback(st: RunState, name: str) -> bool:

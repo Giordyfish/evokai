@@ -12,11 +12,11 @@ passes as it came, so the worst case is a placeholder shown in the answer, never
 from __future__ import annotations
 
 import json
-import re
 import zlib
 from typing import Any
 
-from evokai.gateway import marks
+from evokai.gateway import defined, marks
+from evokai.gateway.chatgpt_stream import ChatGPTEvents, without_plain
 from evokai.gateway.masking import (
     FORMATS,
     MAX_JSON,
@@ -31,14 +31,16 @@ from evokai.gateway.masking import (
     restore_any,
     strip_notice,
 )
+from evokai.gateway.proxy.texts import Texts
 
 CLAUDE_CHAT = "claude_chat"
 CHATGPT = "chatgpt"
+CHATGPT_GUEST = "chatgpt_guest"
 COMPLETIONS = "completions"
 
 
 def _unmark(holder: Any, key: Any) -> bool:
-    """Take ``marks.under`` out of a message.
+    """Take ``marks.within`` out of a message.
 
     Returns:
         Whether it was there.
@@ -71,6 +73,7 @@ def _claude_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for style in body.get("personalized_styles") or []:
         if isinstance(style, dict) and isinstance(style.get("prompt"), str):
             found.add(style, "prompt")
+    found.defined = defined.texts(body)
     return found, marked
 
 
@@ -130,114 +133,27 @@ def _chatgpt_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     return found, marked
 
 
-_PART = re.compile(r"^/message/content/(?:parts/\d+(?:/text)?|text)$")
+def _guest_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
+    """What a visitor without an account wrote, and every other text of the form.
 
+    The earlier messages are among them: the page may send them again, with the values and the
+    marks it shows.
 
-class ChatGPTEvents:
-    """ChatGPT's stream: patches to a message (``p``, ``o``, ``v``), or the whole text so far.
-
-    A patch without a path goes on with the last one, so an event is never dropped: while the start
-    of a placeholder is held back its text is empty.
+    Returns:
+        The texts, and whether a mark was taken out of them.
     """
-
-    def __init__(self, r: Restore) -> None:
-        """Start an answer."""
-        self.r = r
-        self.ch = Channels(r.values, r.said)
-        self.path = ""
-        self.op = ""
-        self.open = ""
-        """The text path that may still hold the start of a placeholder."""
-        self.spoken = True
-        """Whether the message being written is the answer a person reads."""
-        self.mark = ""
-
-    def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
-        """One event.
-
-        Returns:
-            What goes out for it.
-        """
-        if not isinstance(payload, dict):
-            # ``[DONE]``, the encoding's name: what is held goes out before the end.
-            tail = self._tail() if b"[DONE]" in raw else []
-            return self._patches(tail) + raw if tail else raw
-        if isinstance(payload.get("message"), dict):
-            # The older stream: every event has the whole text so far.
-            new = restore_any(payload, self.r.values)
-            self._opening(new["message"], again=True)
-            return _sse(name, new)
-        if "v" not in payload:
-            return raw
-        many = isinstance(payload["v"], list) and payload.get("o", self.op) == "patch"
-        moved = self.open and payload.get("p") not in (None, self.open)
-        tail = self._tail() if moved and not many else []
-        new = self._patch(payload)
-        if not tail and new == payload:
-            return raw
-        return self._patches(tail, name) + _sse(name, new)
-
-    @staticmethod
-    def _patches(events: list[dict[str, Any]], name: str | None = "delta") -> bytes:
-        return b"".join(_sse(name, e) for e in events)
-
-    def _tail(self) -> list[dict[str, Any]]:
-        path, self.open = self.open, ""
-        text = self.ch.flush(path) if path else ""
-        return [{"p": path, "o": "append", "v": text}] if text else []
-
-    def _patch(self, patch: dict[str, Any]) -> dict[str, Any]:
-        """One patch (or a list of them), with the values back.
-
-        Returns:
-            The patch.
-        """
-        path = patch["p"] if isinstance(patch.get("p"), str) else self.path
-        op = patch["o"] if isinstance(patch.get("o"), str) else self.op
-        value = patch.get("v")
-        if op == "patch" and isinstance(value, list):
-            out: list[Any] = []
-            for item in value:
-                if not isinstance(item, dict):
-                    out.append(item)
-                    continue
-                if self.open and item.get("p") not in (None, self.open):
-                    out += self._tail()
-                out.append(self._patch(item))
-            self.path, self.op = path, op
-            return {**patch, "v": out}
-        self.path, self.op = path, op
-        if isinstance(value, str) and op == "append" and _PART.match(path):
-            text = self.ch.push(path, value, said=True)
-            self.open = path
-            if text and self.spoken:
-                text = self.r.take_notice() + text
-            return {**patch, "v": text}
-        if isinstance(value, dict | list | str):
-            new = restore_any(value, self.r.values)
-            if isinstance(new, dict) and isinstance(new.get("message"), dict):
-                self._opening(new["message"])
-            return {**patch, "v": new}
-        return patch
-
-    def _opening(self, message: dict[str, Any], *, again: bool = False) -> None:
-        """A message begins: the notice opens it when it is the answer and has text already.
-
-        ``again``: every event has the whole message, so each one carries the notice.
-        """
-        content = message.get("content")
-        content = content if isinstance(content, dict) else {}
-        self.spoken = (
-            (message.get("author") or {}).get("role", "assistant") == "assistant"
-            and message.get("recipient", "all") == "all"
-            and content.get("content_type", "text") == "text"
-        )
-        parts = content.get("parts")
-        if self.spoken and isinstance(parts, list) and parts and isinstance(parts[0], str):
-            if parts[0] and not (again and self.mark):
-                self.mark = self.r.take_notice()
-            if parts[0]:
-                parts[0] = self.mark + parts[0]
+    found = _Texts()
+    marked = _unmark(body, "prompt")
+    if isinstance(body.get("prompt"), str):
+        found.add(body, "prompt")
+    rest: list[str] = body.get("rest") or []
+    for i, text in enumerate(rest):
+        new = without_plain(marks.without_under(strip_notice(text)))
+        if new != text:
+            rest[i] = new
+            marked = True
+        found.add(rest, i, always=True)
+    return found, marked
 
 
 # GitHub Copilot (the chat completions format, and inline suggestions)
@@ -269,6 +185,7 @@ def _completions_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for key in ("prompt", "suffix"):
         if isinstance(body.get(key), str):
             found.add(body, key)
+    found.defined = defined.texts(body)
     return found, stripped
 
 
@@ -386,6 +303,7 @@ def _completion(data: Any, r: Restore) -> Any:
 FORMATS.update({
     CLAUDE_CHAT: Format(_claude_texts, ClaudeChatEvents, _any),
     CHATGPT: Format(_chatgpt_texts, ChatGPTEvents, _any),
+    CHATGPT_GUEST: Format(_guest_texts, ChatGPTEvents, _any),
     COMPLETIONS: Format(_completions_texts, CompletionsEvents, _completion),
 })
 
@@ -397,15 +315,21 @@ class Reread:
     """
 
     def __init__(
-        self, values: dict[str, str], encoding: str, kinds: dict[str, str] | None = None
+        self,
+        values: dict[str, str],
+        encoding: str,
+        kinds: dict[str, str] | None = None,
+        locale: str = "en",
     ) -> None:
         """Start an answer.
 
         Args:
             values: Placeholder to value.
             encoding: Empty, ``gzip`` or ``deflate``.
-            kinds: Placeholder to kind, of those to name beneath the person's messages.
+            kinds: Placeholder to kind, of those to mark in the person's messages.
+            locale: The language of the mark.
         """
+        self.texts = Texts(locale=locale)
         self.values = values
         self.kinds = kinds or {}
         self.decompresses = encoding in ("gzip", "deflate")
@@ -448,7 +372,7 @@ class Reread:
         return restore(self._marked(text), self.values, escape=True).encode()
 
     def _marked(self, text: str) -> str:
-        """The conversation, with what was hidden named beneath each message of the person.
+        """The conversation, with what was hidden marked in each message of the person.
 
         Returns:
             Its JSON (unchanged when nothing was hidden, or in another shape).
@@ -461,11 +385,10 @@ class Reread:
             return text
         found = False
         for holder, key in _own_messages(data):
-            tokens = dict.fromkeys(t for t in TOKEN.findall(holder[key]) if t in self.kinds)
-            hidden = [
-                marks.Touched(self.values[t], self.kinds[t], t) for t in tokens if t in self.values
-            ]
-            holder[key] += marks.under(hidden)
+            hidden = dict.fromkeys(
+                t for t in TOKEN.findall(holder[key]) if t in self.kinds and t in self.values
+            )
+            holder[key] = marks.within(self.texts, holder[key], hidden)
             found = found or bool(hidden)
         return json.dumps(data) if found else text
 

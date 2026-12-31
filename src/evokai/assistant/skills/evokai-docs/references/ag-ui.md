@@ -39,6 +39,7 @@ abuse limit) is an HTTP error before the stream starts, with Evokai's usual `{er
 | `text` | `TEXT_MESSAGE_START` (role `assistant`), `TEXT_MESSAGE_CONTENT`, `TEXT_MESSAGE_END` before a tool call or at the end |
 | `tool` start, done or error | `TOOL_CALL_START` and `TOOL_CALL_END` (no arguments are streamed), then `TOOL_CALL_RESULT` whose `content` is `{"status": "done"}` or `{"status": "error"}`: a tool's output never reaches the browser. A call that has not run (`args`, `waiting`, `skipped`, an agent with `show_tool_args`) sends nothing |
 | `confirm` | `CUSTOM evokai.confirm` `{actionId, items, why, details?}`, and an interrupt at the end of the run |
+| `approval` | `CUSTOM evokai.approval` `{approvalId, status, tool, item, details?, createdAt, expiresAt, decidedBy?, decidedAt?, comment?}`: a call [sent to a manager](security.md#a-managers-approval), or its new state; the run is not interrupted |
 | `ask` | `CUSTOM evokai.ask` `{askId, question, options, multiple, other}`, and an interrupt at the end of the run |
 | `chart`, `diagram`, `component`, `file`, `navigate`, `say`, `speech`, `citation`, `reasoning` | `CUSTOM evokai.chart`, `evokai.diagram`, `evokai.component` (an [interface component](components.md): its checked data and the same content in words), `evokai.file` (a file the agent made, with its link), `evokai.citation` (a knowledge base passage the answer cites), `evokai.reasoning` (an agent that [shows its reasoning](streaming.md))... with the same payload as the session chat |
 | `usage` | `CUSTOM evokai.usage` and `STATE_DELTA` `[{op: add, path: /evokai/usage, value}]`: shares of the caps (`dayPct`, `weekPct`, `monthPct`, `companyPct`, `monthOut`, `out`, `binding`, `resetsAt`, `caps`), never amounts |
@@ -89,6 +90,10 @@ The client resumes on the same thread:
 `payload.approved: false`, or `status: "cancelled"`, refuses the change; a question is answered with
 `payload: {"answer": "September"}`. Unlike the protocol's strict reading, a new user message without `resume` is
 accepted: as in the session chat, it leaves the open confirmation unconfirmed and starts a new turn.
+
+A call that a rule [sends to a manager](security.md#a-managers-approval) is confirmed like the others, then announced with
+`CUSTOM evokai.approval`. Ask `GET {base}/v1/session/approvals` for its state; once `approved`, the person runs it with
+a `resume` whose `interruptId` is the `approvalId` (`approved: false` gives it up).
 
 Frontends that do not handle interrupts yet can render the `CUSTOM evokai.confirm` and `evokai.ask` events with their
 own components and send the decision back as `resume`.

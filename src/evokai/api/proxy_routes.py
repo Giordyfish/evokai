@@ -2,7 +2,8 @@
 
 - ``GET {base}/proxy.pac``: the PAC file PCs are configured with: the AI hosts of the providers
   enabled on active gateways (and served by this build's adapters), the listed sites (``block``
-  and ``pass``, ``evokai.gateway.proxy.sites``) and the check host go to
+  and ``pass``, ``evokai.gateway.proxy.sites``), the blocked AI services
+  (``evokai.gateway.ai_services``) and the check host go to
   ``EVOKAI_PROXY_PUBLIC_ADDRESS``, everything else direct. 404 until that address is set.
 - ``GET {base}/proxy/ca.crt``: the root to distribute (``?format=der`` for DER), read from
   ``EVOKAI_PROXY_CA_CERT``. The API never reads the CA's key.
@@ -23,6 +24,7 @@ from starlette.responses import Response
 
 from evokai.core.errors import NotFound
 from evokai.db.kinds import GATEWAY
+from evokai.gateway import ai_services
 from evokai.gateway.proxy import ca, catalogue, sites
 from evokai.gateway.proxy.adapters import providers_with_adapters
 
@@ -57,11 +59,11 @@ async def _enabled(svc: Any) -> list[str]:
     return served
 
 
-async def _sites(svc: Any) -> list[sites.Site]:
-    """The sites that apply (cached for ``PAC_TTL`` seconds).
+async def _refused(svc: Any) -> tuple[list[sites.Site], ai_services.AiBlocks]:
+    """The sites and the choice of AI services that apply (cached for ``PAC_TTL`` seconds).
 
     Returns:
-        The sites.
+        Them.
     """
     from evokai.gateway.proxy.service import SETTING
 
@@ -69,9 +71,9 @@ async def _sites(svc: Any) -> list[sites.Site]:
     if hit is not None and hit[0] > time.monotonic():
         return hit[1]
     stored = await svc.store.console_settings.get(SETTING)
-    listed = sites.effective(svc.settings, stored)
-    _cache["sites"] = (time.monotonic() + PAC_TTL, listed)
-    return listed
+    found = (sites.effective(svc.settings, stored), ai_services.chosen(svc.settings, stored))
+    _cache["sites"] = (time.monotonic() + PAC_TTL, found)
+    return found
 
 
 @router.get("/proxy.pac")
@@ -88,14 +90,16 @@ async def proxy_pac(request: Request) -> Response:
     address = (svc.settings.proxy_public_address or "").strip()
     if not address:
         raise NotFound("The gateway proxy is not configured.", code="proxy_not_configured")
-    hosts = ca.signable(catalogue.intercepted(await _enabled(svc)), svc.settings.proxy_ca_cert)
-    listed = await _sites(svc)
+    used, hosts = ca.read(await _enabled(svc), svc.settings.proxy_ca_cert)
+    listed, ais = await _refused(svc)
+    blocks = ai_services.Blocks(ai_services.blocked(ais, spare=used))
     text = catalogue.pac(
         hosts,
         address,
         fallback=svc.settings.proxy_pac_fallback,
         blocked=[x.host for x in listed if x.action == sites.BLOCK],
         passed=[x.host for x in listed if x.action == sites.PASS],
+        services=blocks.domains,
     )
     return Response(
         text,

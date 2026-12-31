@@ -12,7 +12,7 @@ tool gets:
 - a tool that writes waits for the person's confirmation: a tool of a hosted MCP server (the
   integrations: GitHub, Linear, Notion, Slack...) is read-only only when its server marks it so
   (``readOnlyHint``), the tool policy can force a confirmation on any tool (``tools.confirm``) and
-  an ask rule can ask for any call (``guard.asks``), with the same reason the person reads; a
+  an ask rule can ask for any call (``guard.judge``), with the same reason the person reads; a
   tool that wrote marks the turn as written (no rewrite of its question);
 - its text result is untrusted content, scanned and marked by the guard before the model reads it.
 
@@ -42,6 +42,7 @@ from evokai.engine.tools import (
     blocked_text,
     confirm_reason,
 )
+from evokai.sessions.approvals import ELSEWHERE, gate
 
 OWN_TOOLS = frozenset({"run_code", "delegate_task"})
 """Tools of Evokai's own capabilities (Code Mode, subagents): they keep their own spans."""
@@ -133,7 +134,7 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
             attrs["capability"] = meta["evokai_capability"]
         if meta.get("evokai_acts_as"):
             attrs["actsAs"] = meta["evokai_acts_as"]
-        asked = guard.asks(name, args)
+        asked = await guard.judge(name, args, cid)
         if asked is not None:
             attrs.update(askedBy="rule", askRule=asked.rule, askRuleLevel=asked.level)
         if approved and st.confirm is not None:
@@ -153,6 +154,12 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
             if not decision.allowed:
                 ts.set(outcome="blocked", rule=decision.rule)
                 out: Any = blocked_text(decision)
+            elif asked is not None and asked.refused:
+                ts.set(outcome="blocked", rule=asked.rule)
+                out = guard.refused(name, asked)
+            elif asked is not None and asked.manager and st.approvals is None:
+                ts.set(outcome="blocked", rule=asked.rule)
+                out = ELSEWHERE
             elif shared and writes(tool.tool_def) and approved and st.confirm is None:
                 # A write through a shared account is confirmed by the person, never by a
                 # capability (approval_reviewer).
@@ -179,7 +186,11 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
                         "why": confirm_reason(guard, name, asked, st.locale),
                     })
                     raise ApprovalRequired()
+            elif approved and (held := await gate(st, name, args, cid, asked)) is not None:
+                ts.set(outcome="approval", rule=asked.rule if asked else "approval")
+                out = held
             else:
+                await guard.sent(cid)
                 if st.emit is not None:
                     st.emit({"type": "tool", "name": name, "status": "start"})
                 try:
@@ -191,6 +202,8 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
                         st.wrote.add(cid)
                     if st.emit is not None:
                         st.emit({"type": "tool", "name": name, "status": "done" if ok else "error"})
+                    if ok and st.approvals is not None:
+                        await st.approvals.ended(cid, True)
                 if isinstance(out, str):
                     out = clip(await guard.tool_result(name, out), st.settings.tool_result_chars)
                 ts.set(outcome="ok")
@@ -209,6 +222,7 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
                     await st.expired(str(provider))
             raise
         finally:
+            await guard.dropped(cid)
             tr.pop(ts)
             tr.end(ts)
             if st.on_tool is not None and ts.attrs.get("outcome") != "confirm":

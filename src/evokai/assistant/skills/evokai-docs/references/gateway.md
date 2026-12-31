@@ -120,6 +120,7 @@ In order, before anything is forwarded; the first that refuses ends them.
 | A personal key, not revoked, of an active gateway | 401 `authentication_error` |
 | The provider is enabled on the gateway | 400, 451 on the Anthropic door (control `gateway.provider`) |
 | The model is allowed (the gateway's allowed models, globs such as `claude-sonnet-*`; none set: every model) | 400, 451 on the Anthropic door (`gateway.model`) |
+| [The rules on models](#rules-on-models), when there are some: they stop a request or choose another model | 400, 451 on the Anthropic door (`gateway.route`) |
 | Data protection: the gateway's profile and the system policy's both let the provider have the data | 400, 451 on the Anthropic door (`gateway.protection`, with the reasons) |
 | The person's requests per minute (`abuse.requests_per_minute` of the policy, control `abuse.rate`) | 429 with `retry-after` |
 | The person's token caps on this gateway, per day and per month (UTC), when set | 429 (`gateway.cap`) |
@@ -154,10 +155,11 @@ before the person's newest one (what the person or their files add now), with ev
 results, documents and their titles, search results, MCP results, and any block a tool sends), and an assistant
 message the tool put after it (a prefill). For Codex: the `user` messages and the tool outputs (every `*_output` item)
 since the model's last item before the person's newest one, and the model's items the tool put after it; its
-`instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images and
-files sent as bytes cannot be read: what happens to a request whose new text carries one is the `input.unread`
+`instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images,
+sound and files cannot be read, whether they are in the request, at an address or known to the provider by an id: what happens to a request whose new text carries one is the `input.unread`
 control's choice (below). The conversation's history was checked when it was new and is not
-checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked.
+checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked,
+and neither are the definitions of the tools a request declares.
 A secret pasted early in a conversation is refused on that request; once refused it never reaches the history.
 Masking is the exception: it replaces the values of the **whole** request on every request (see below), because the
 history the tool re-sends still holds them.
@@ -289,14 +291,19 @@ gets the real value. The provider never sees it.
   The final events (`output_text.done`, `output_item.done`, `response.completed`) and non-streamed JSON answers are
   restored too. The request asks the provider for an uncompressed answer (`accept-encoding: identity`); a gzip or
   deflate answer is decompressed, and an answer in another encoding passes as it came (with placeholders).
-- **The person is told.** The answer to a message with values that were touched begins with a short block, in the
-  gateway's language: `🪄 Evokai · 1 value hidden, 1 value reported`, then a line for each (three at most, the others are
-  counted): 🔒 the value and the placeholder the model read, 👀 a value only reported (`monitor`), ⚠️ one the person chose
-  to send. A secret shows its ends only. It comes once for each message of the person, however many steps the tool takes;
-  when that answer has no text, the next one that has carries it. The block is taken out of the history on the next
-  request, so the model never reads it and the cached prefix is not disturbed. A security event per control records it in
+- **The person is told.** The answer to a message with values that were touched begins with one line, in the
+  gateway's language: `🪄 Evokai · 1 value hidden: 🔒 ... · 1 value reported: 👀 ...` (three values of each at most, the others
+  are counted): 🔒 a value the model did not read, with its placeholder when it is the only one, 👀 a value only reported
+  (`monitor`), ⚠️ one the person chose to send. A secret shows its ends only. It comes once for each message of the person, however many steps the tool takes;
+  when that answer has no text, the next one that has carries it. The line is taken out of the history on the next
+  request, so the model never reads it and the cached prefix is not disturbed; also out of the answer of a
+  subagent. A summary the tool writes of the conversation may still quote it. A security event per control records it in
   the console (action `tokenized`, mode `enforce`, the kinds and counts, no values). `gateway.notice` in the policy is
   `on` (the default) or `off`; `full` and `mark`, the levels before 0.23, are read as `on`.
+- **The model is told.** A request that holds placeholders carries a short instruction beside the tool's own: Evokai put them
+  there, the person did not write them, and a placeholder is written as it is where its value is needed. The words are always
+  the same, so the cached prefix changes once, on the message that brings the first placeholder. The chats, the requests
+  that ask for JSON and Gemini's token counts and cached contents do not get it.
 - **What it costs.** Measured on a workstation with Claude Code-like bodies: the whole-body masking adds about 2 ms
   on 127 KB, 8 ms on 528 KB without values, 13 ms on 532 KB holding 666 values and 24 ms on 1 MB holding 1,160 (the
   same RE2 detectors as the checks, linear in the text, one scan of every string of the request at once).
@@ -308,8 +315,10 @@ Limits:
 - A value the model writes itself (not a placeholder) is masked in the history of the next request: the model then
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
-- Images, PDFs and files sent as bytes (or by a provider file id) are neither read nor masked: what they show reaches
-  the provider as it is, unless `input.unread` is on `enforce`. On `monitor` (the default) the request is recorded.
+- What the declared tools say of themselves (names, descriptions, schemas) is not masked: only the person's own words are, in
+  [Evokai Desktop](desktop.md#your-words).
+- PDFs and files sent as bytes (or by a provider file id) are neither read nor masked, nor are images unless
+  [the text in pictures](security.md#text-in-pictures) is read: what they show reaches the provider as it is, unless `input.unread` is on `enforce`. On `monitor` (the default) the request is recorded.
 - Only the formats Evokai knows are masked: the base URL door (Anthropic Messages, OpenAI Responses over HTTP), and on
   the [proxy](gateway-proxy.md#adapters-and-refusals) the adapters marked so; the others refuse, saying the
   format cannot be masked.
@@ -346,8 +355,8 @@ input (`tests/test_gateway.py`).
 
 ## Rules by tool and by person
 
-The gateway's policy holds for everyone. On top of it, the nearest rule wins, first the person's, then the tool's; the
-system policy's minimums and locks hold whatever they say.
+The gateway's policy holds for everyone. On top of it, the nearest rule wins, first the person's, then their
+[profiles'](#profiles), then the tool's; the system policy's minimums and locks hold whatever they say.
 
 | | What it can change |
 | --- | --- |
@@ -361,6 +370,94 @@ A rule may also hold `controls` (`{"tools.policy": "enforce"}`, for `input.size`
 What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
 enable stays off for everybody.
 
+## Profiles
+
+A profile is what holds for a role or a department, given to several people at once (**Profiles** in the gateway's page; none
+at first). It can change what a person's own rules can, and also:
+
+- `models`: the models they may use. The list **takes the place** of the gateway's `allowed_models`; an empty one allows every
+  model, none at all follows the gateway;
+- `mcp`: decisions about the [MCP servers](#the-mcp-servers-on-peoples-computers) of their tools (`new`, and one per server),
+  over the gateway's;
+- `rules.skills`: [company skills](#the-companys-skills) that are not for everyone.
+
+What a profile does not say follows the gateway, also when the gateway changes.
+
+**Who gets it.** People you name by hand, and people in the groups of the company's directory you name. A group is written as the
+sign-in sends it in the claim of the [console's sign-in provider](configuration.md#single-sign-on) (`role_claim`, `groups` by default):
+Microsoft Entra ID sends the group's object id. Upper and lower case do not matter. The groups are read when a person signs in
+with their work account, to a gateway's pages or to join with Evokai Desktop; **a change in the directory, or a group you add to
+a profile, counts from their next sign-in**. A person who only uses their gateway key never signs in: name them by hand. Entra
+does not list the groups of who is in more than 200: such a sign-in changes nothing, and is logged
+(`directory_groups_not_listed`). Only the groups that a profile of the gateway names are kept about a person. When the
+[company's directory](directory.md#groups) sends its groups, those count instead, by name or external id, and a change counts at once.
+
+**Two profiles.** Who has more than one gets them all. Where two say something about the same thing, the one that comes
+**first in the list** wins, whether it was given by hand or by a group; what only one says, holds. Controls, tools and MCP
+servers are compared one by one, lists (topics, commands, models) are taken whole, and skills add up.
+
+**What holds over a profile.** The person's own rules, what the gateway's or the system policy locks, the system policy's
+minimums and its data protection profile. A profile written by a newer version of Evokai cannot be read: until the server is
+updated, the people who have it can use no tool.
+
+**What applies**, on each person's row, shows what holds for them with one tool, which level it comes from, and what the
+other levels say, with a note where a lock or a minimum holds something back. It is worked out from the same rules a request
+meets: nobody signs in as the person. Every look is in the audit log (`gateway.person_view`).
+
+## Rules on models
+
+Under *Policy*, *Rules on models*: an ordered list that says which model answers a request. The first rule that fits
+decides. There are none at first, and nothing changes until an owner writes one.
+
+A rule fits when every condition it sets holds:
+
+| Condition | Holds when |
+| --- | --- |
+| `data` | the request holds one of these: `personal` (any personal data), `secrets` (passwords and access keys), `unread` (images, files or a shape Evokai does not know; an image counts even when [its text is read](security.md#text-in-pictures), because these rules look at the texts only), or one type (`iban`, `health_card`...) |
+| `people` | it comes from one of these people |
+| `tools` | it comes from one of these tools |
+| `models` | the tool asks for one of these models (`claude-opus-*`) |
+| `over_chars` | its texts are longer than this, all together |
+
+Then it does one thing:
+
+- `send`: the request goes to another model, the first of up to five that can answer.
+- `refuse`: it goes nowhere, and the person reads the name of the rule.
+- `pass`: it goes to the model it asks for, and the rules below are not read (an exception).
+
+What is looked for is looked for in the **whole request**, its history included, before anything is replaced: a tool sends
+its history again with every message, so what was kept from a provider yesterday must not reach it with today's question.
+The detectors are the guard's; no detector finds everything, so a rule on data lowers a risk and does not remove it.
+
+**Where a request can be sent.** To a model this deployment allows (`EVOKAI_MODEL_ALLOW`) and is connected to, with an
+endpoint of its [provider catalog](data-protection.md#the-provider-catalog) or the provider's usual variables
+(`OLLAMA_BASE_URL`, `AZURE_OPENAI_ENDPOINT`, `ANTHROPIC_API_KEY`...). It goes with the deployment's own key: the person's
+credentials, cookies and account headers stay behind. Nothing is translated: the model must be served in the format the tool
+speaks, Anthropic's Messages for Claude Code, OpenAI's Responses for Codex, chat completions, or Gemini's. Many servers of open
+models answer more than one of them. Bedrock and Vertex are not reached this way. What a model thought in earlier turns is
+signed for its own provider, so it is left out when another provider's model answers.
+
+**What a rule never does:**
+
+- It does not lift a control. The data protection profile is checked on the model that gets the data, and the other controls
+  read the request as before: a gateway that masks still masks what goes to your own model.
+- It does not take a **subscription sign-in** elsewhere. A tool signed in with a subscription (Claude Code with a Claude
+  account, Codex with ChatGPT, Gemini CLI with Google) belongs to its provider. The same holds where the request does not come to
+  this server's own address: a computer with Evokai Desktop, which calls the provider by itself, and the apps read by the
+  [gateway proxy](gateway-proxy.md). For these a `send` rule says what happens (`subscriptions`): `refuse`, the default, or
+  `pass`, to their own provider. Evokai Desktop applies the rules from version 0.24; older ones do not know them.
+- It does not go back. When none of its models can be reached, the request is refused (502 when they do not answer), never sent
+  to the one it was taken from.
+
+*Try a request* shows what would happen to a text with the rules on screen, saved or not: which rule decides, what it found,
+who would answer. It runs the same checks as a real request, calls no model and keeps nothing.
+
+A model that is throttled, down or refuses the key is [left alone](configuration.md#models-in-trouble) for a while, and the next one
+of the rule is asked. When only one is left, the tool gets its answer, the error included.
+
+The usage counts such a request under the model that answered (`ollama:qwen3:8b`), and it counts towards the person's token
+caps. A rule written by a newer version that this one cannot read makes the gateway refuse every request until it is replaced.
+
 ## Computers with Evokai Desktop
 
 A person can also join from [Evokai Desktop](desktop.md#in-a-company): the same rules, applied on their computer, with
@@ -372,6 +469,7 @@ the requests going straight to the provider. The code to join is shown once, wit
 | `POST {base}/gw/desktop/enter` | the computer's own key, for the code the browser brought back and the secret only that computer has (PKCE) |
 | `GET {base}/gw/desktop/rules` | with `have` (a `revision`) and `wait` (seconds) it is answered when the rules change; everything that holds for that person: the system's and the gateway's policy, the tools' and their own rules, what the gateway decides for the computers (`desktop`) |
 | `POST {base}/gw/desktop/activity` | the computer's state and the counts since the last time: request rows and security events as below, never a text. The same row sent twice is kept once |
+| `POST {base}/gw/desktop/mcp` | the MCP servers of the computer's AI tools, names only; nothing is kept while the gateway does not list them |
 | `DELETE {base}/gw/desktop?computer=` | the computer has left |
 
 `desktop` on a gateway: `company` (the name people read), `pause` (`true`: they may pause), `chats` (`choice`, `on`,
@@ -380,11 +478,62 @@ the requests going straight to the provider. The code to join is shown once, wit
 What a computer sends is its word: whoever controls it could send less, or something else. Rows are accepted for the
 last 90 days only, always under the person's own name.
 
+## The company's skills
+
+The **Skills** tab of a gateway publishes skills for people's coding tools: a folder with a `SKILL.md` (front matter with
+`name` and `description`) and text files beside it. They reach the computers with
+[Evokai Desktop](desktop.md#the-companys-skills), which installs them; nothing is offered until an owner publishes the
+first one.
+
+- **Only an owner publishes**, offers an older version again, or withdraws a skill: it is instructions for an AI agent on
+  people's computers. Each change is in the audit log with the skill's hash.
+- **Every file is checked** with the guard's own rules. A password or an access key is refused. Text that reads as an attack on
+  the model, or hidden characters, must be looked at and accepted; what was accepted stays written on the version. The check
+  is a set of rules, not a review: read what you publish.
+- **For everyone, or for some**: a skill is for everyone in the gateway, or only for the people whose rules name it (`skills`).
+- **How it arrives** (`install`): `ask`, the default, waits for each person's yes; `auto` installs and updates by itself, and
+  tells the person.
+
+A name has small letters, digits and `-`, at most 64 characters; a skill has at most 50 files besides `SKILL.md` and 1 MB in all.
+Versions are never changed; the last 50 are kept. Applications' own skills are another thing: they stay on the server.
+
+| Route | Role |
+| --- | --- |
+| `GET {gateway}/skills`, `GET {gateway}/skills/{name}?version=` | viewer |
+| `POST {gateway}/skills/check`: `{files: [{path, content}]}`, what the check finds and what would run; keeps nothing | operator |
+| `PUT {gateway}/skills/{name}`: `{files, note?, everyone?, accept?}`; `skill_secret`, `skill_findings` when refused | owner |
+| `PATCH {gateway}/skills/{name}`: `{version?, everyone?}` | owner |
+| `PATCH {gateway}/skills`: `{install}` | owner |
+| `DELETE {gateway}/skills/{name}` | owner |
+| `GET {base}/gw/desktop/skills/{name}?version=`, with the person's key: the files, only of what is offered to them | the person |
+
+`{gateway}` is `/v1/admin/gateways/{id}`.
+
 ## All the AI in use
 
 **Gateways, AI use** (`GET /v1/admin/ai-use?days=30`) puts on one page every way AI is used: the people's tools, through
 the gateway, the proxy or Evokai Desktop, and the applications' agents. Requests, tokens, hidden values and refusals by
 tool, person, gateway and agent; never a text, never an amount. Each login sees the gateways and applications it can see.
+
+### The MCP servers on people's computers
+
+The same page lists the MCP servers in the settings of the AI tools, on the computers with Evokai Desktop
+(`GET /v1/admin/ai-use/mcp-servers`): what is read, what is never read and where a block cannot reach is in
+[Evokai Desktop](desktop.md#the-mcp-servers-of-the-ai-tools). It is **off** until an owner of the gateway turns it on, because it is
+one more thing recorded about people: the **Notice** page has the paragraph to give them.
+
+`PATCH /v1/admin/gateways/{id}/mcp` (owner):
+
+| Field | Meaning |
+| --- | --- |
+| `inventory` | whether the computers say which servers they have. Off, the list is deleted and the blocked servers go back |
+| `new` | what holds for a server nobody decided about: `allow` (the default), `review` (it works, and is marked), `block` |
+| `rules` | decisions by server: `remote:<host>`, whatever name each person gave it, or `local:<program>:<name>`; `null` removes one |
+
+A local server is known by its program's name and its own: whoever renames it makes a new one, which `new` decides
+about. With `block` for the new ones, only what was allowed works. A server no longer on any computer stays in the list with the
+day it was last seen, as long as the gateway's records are kept. A person's servers are in their export and are
+deleted with them.
 
 ## Records
 
@@ -414,6 +563,10 @@ tool, person, gateway and agent; never a text, never an amount. Each login sees 
 | `GET /v1/admin/gateways/{id}` (id or slug) | viewer |
 | `PATCH /v1/admin/gateways/{id}`: `name`, `status` (`active`, `disabled`), `providers`, `allowed_models`, `tokens_per_day`, `tokens_per_month` (0 removes a cap), `blocked_tools`, `tool_rules`, `desktop`, `security`, `data_protection`, `note`, `force` | owner |
 | `GET`/`POST /v1/admin/gateways/{id}/people`, `DELETE .../people/{key_id}` | viewer / operator |
+| `PATCH /v1/admin/gateways/{id}/mcp`: the [MCP servers](#the-mcp-servers-on-peoples-computers) of the AI tools | owner |
+| `GET /v1/admin/gateways/{id}/profiles`, `PUT` (`items`, whole, in order): the [profiles](#profiles) | viewer / owner |
+| `GET /v1/admin/gateways/{id}/people/{key_id}/effective?tool=`: what applies to a person, and where it comes from | viewer |
+| `GET /v1/admin/gateways/{id}/model-rules`, `PUT` (`items`, whole), `POST .../model-rules/try`: the [rules on models](#rules-on-models) | viewer / owner / operator |
 | `GET /v1/admin/gateways/{id}/usage?days=` | viewer |
 | `POST /v1/admin/gateways/{id}/privacy/export`, `POST .../privacy/erase`: `{key_id?, email?}`, one person's data ([privacy](privacy.md#gateway-people)) | operator |
 

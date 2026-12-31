@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import type { AgentDef, ConsoleApplication, ModuleChoice, PromptVersion } from '@client/core/types'
+import type { AgentDef, ConsoleApplication, Environment, ModuleChoice, PromptVersion } from '@client/core/types'
 import { forApp } from '../api'
 import { modelName } from '../format'
 import { Empty, toast } from '../magic'
@@ -49,10 +49,10 @@ export function Playground({ q }: { q: URLSearchParams }) {
         </Pane>
       </Panes>
     )
-  return <Pg key={app.id} app={app} agentName={q.get('agent')} say={q.get('say')} onApp={setAppSlug} />
+  return <Pg key={app.id} app={app} agentName={q.get('agent')} say={q.get('say')} env={q.get('env') === 'test' ? 'test' : 'production'} onApp={setAppSlug} />
 }
 
-function Pg({ app, agentName, say, onApp }: { app: ConsoleApplication; agentName: string | null; say: string | null; onApp: (s: string) => void }) {
+function Pg({ app, agentName, say, env, onApp }: { app: ConsoleApplication; agentName: string | null; say: string | null; env: Environment; onApp: (s: string) => void }) {
   const c = useConsole()
   const api = forApp(app.id)
   const agents = useLoad(() => api.admin.agents.list(), [app.id])
@@ -66,6 +66,8 @@ function Pg({ app, agentName, say, onApp }: { app: ConsoleApplication; agentName
   const [subject, setSubject] = useState('playground:console')
   const [tags, setTags] = useState('playground')
   const [mode, setMode] = useState<'text' | 'voice'>('text')
+  const [environment, setEnvironment] = useState(env)
+  useEffect(() => setEnvironment(env), [env])
   const [text, setText] = useState(say ?? '')
   useEffect(() => {
     if (say) setText(say)
@@ -75,8 +77,10 @@ function Pg({ app, agentName, say, onApp }: { app: ConsoleApplication; agentName
   const [locale, setLocale] = useState<(typeof LOCALES)[number]>('')
   /** The assistant is typing here (its `playground` tool). */
   const [driven, setDriven] = useState(false)
-  const talk = useTalk({ app, agent: current, subject, tags, mode, choices, locale, onEnd: () => void c.reloadApps() })
+  const talk = useTalk({ app, agent: current, subject, tags, mode, choices, locale, environment, onEnd: () => void c.reloadApps() })
   useEffect(() => setChoices({}), [current?.name])
+  const places = useLoad(() => (current ? api.admin.environments.get(current.name).catch(() => null) : Promise.resolve(null)), [app.id, current?.name])
+  const inTest = places.data?.test?.version
   const sessionModules = (current?.modules ?? []).filter((m) => m.session)
   const promptOf = (name: string, version?: number | null): PromptVersion | undefined => {
     const all = (prompts.data ?? []).filter((x) => x.name === name)
@@ -189,7 +193,7 @@ function Pg({ app, agentName, say, onApp }: { app: ConsoleApplication; agentName
               <dd>
                 {current ? (
                   <a class="lnk" href={appHref(app.slug, 'agents', current.name)}>
-                    <code>{current.version.slice(0, 7)}</code>
+                    <code>{(environment === 'test' && inTest ? inTest : current.version).slice(0, 7)}</code>
                   </a>
                 ) : (
                   t('common.none')
@@ -198,6 +202,11 @@ function Pg({ app, agentName, say, onApp }: { app: ConsoleApplication; agentName
             </div>
           </dl>
           <div class="setform">
+            {inTest || environment === 'test' ? (
+              <Field label={t('env.title')} hint={environment === 'test' && !inTest ? t('env.testEmpty') : undefined}>
+                <Seg options={['production', 'test'] as const} labels={{ production: t('env.production'), test: t('env.test') }} value={environment} onChange={setEnvironment} />
+              </Field>
+            ) : null}
             <Field label={t('pg.answers')} hint={mode === 'voice' ? t('pg.voiceNote').trim() : undefined}>
               <Seg options={['text', 'voice'] as const} labels={{ text: t('pg.text'), voice: t('pg.voice') }} value={mode} onChange={setMode} />
             </Field>

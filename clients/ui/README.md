@@ -473,7 +473,7 @@ in voice mode, `minimize-button`), `menu`,
 `error`, `chart`, `file` (a file the agent made, with `data-kind` = `sheet`, `doc`, `slides`, `pdf`, `csv`, `image`
 or `other`), `file-name`, `file-info`, `file-download` (its button), `file-error` (when it can no longer be saved),
 `card` (with `ask-card`, whose options are `ask-option` and whose free answer is `ask-free`;
-`confirm-card` or `connect-card`, whose button is `connect-button`), `confirm-reason` (why an item waits, when an
+`confirm-card`, `approval-card` or `connect-card`, whose button is `connect-button`), `confirm-reason` (why an item waits, when an
 ask rule asked), `edit-message` (the button that edits the last question while it can be rewritten), `editing` (the
 notice while it is being edited),
 `feedback`, `thinking`, `notice`, `composer`, `field`, `input`, `composer-button` (with `attach-button`,

@@ -1,0 +1,123 @@
+## email
+Buongiorno, sono [[person|Elena Ferrarini]], codice fiscale [[cf|@cf:FRRLNE84D52F205@]]. Non riesco più ad accedere all'area clienti, potete scrivermi a [[email|elena.ferrarini@example.it]]?
+%%
+Ciao [[person|Marco]], ti giro il contatto di [[person|Giuseppina Lo Cascio]]: [[phone|347 812 4456]]. Chiamala domani mattina, grazie. [[person|Tommaso]]
+%%
+Gentile dott.ssa [[person|De Santis]], le confermo l'appuntamento di giovedì alle 15:30 presso la nostra sede di {{Bologna}}. Cordiali saluti, [[person|Andrea Pellizzari]]
+%%
+Mi chiamo [[person|Ndeye Fatou Diop]] e abito in [[address|via Cesare Battisti 14, 35121 Padova]]. Vorrei disdire l'abbonamento.
+%%
+Per il rimborso usate questo conto: [[iban|@iban:ITX0542811101000000123456@]] intestato a [[person|Riccardo Zanon]].
+%%
+Il pacco è arrivato rotto. L'ordine è il 2026-88213, comprato il {{3 dicembre}}. Potete sostituirlo? Il mio numero è [[phone|+39 333 9021147]].
+%%
+Allego la patente numero [[doc|U1K47R902M]] e la carta d'identità [[doc|CA47193KD]] per la pratica di noleggio.
+%%
+in riferimento alla telefonata di ieri con la signora [[person|paola bernasconi]], confermo che il sopralluogo in [[address|piazza Garibaldi 7, Como]] è rimandato.
+%%
+Il nuovo referente è [[person|Sorin Popescu]], raggiungibile allo [[phone|02 4871 9930]] interno 12 oppure a [[email|s.popescu@fornitore.example]].
+%%
+Buonasera, il mio passaporto [[doc|YB4821790]] scade a marzo: posso partire lo stesso?
+## business
+Fattura n. 118/2026. Cliente: [[person|Marco Bianchetti]], C.F. [[cf|@cf:BNCMRC79H11L219@]], [[address|Corso Francia 212, 10146 Torino]]. Imponibile 1.240,00 euro, IVA 22%.
+%%
+Spett.le {{Officine Meccaniche Valtrona S.r.l.}}, P.IVA [[vat|@vat:0381245096@]], pagamento a 60 giorni su IBAN [[iban|@iban-grouped:ITK0306909606100000048213@]].
+%%
+Il contratto tra {{Aurora Impianti S.p.A.}} e il sig. [[person|Luigi Quaranta]], nato a {{Lecce}} il [[dob|14/07/1972]], decorre dal {{1 gennaio 2027}}.
+%%
+Anagrafica fornitore: Partita IVA {{IT}}[[vat|@vat:1129087034@]], referente amministrativo [[person|Chiara Montanari]], tel. [[phone|051 6320188]].
+%%
+Pagamento con carta [[card|@card:453201511283036@]], scadenza [[carddetail|09/28]], CVV [[carddetail|417]].
+%%
+Bonifico estero disposto verso [[iban|@iban-grouped:DE370400440532013000@]], beneficiario [[person|Jürgen Hoffmann]], causale saldo lavori.
+%%
+Verbale del 12/11: presenti [[person|Rossana Iovine]], [[person|Pietro Dal Molin]] e [[person|Yusuf Kaya]]. Assente giustificato [[person|Bertolini]].
+%%
+L'immobile di [[address|Viale dei Mille 88, Firenze]] è censito al foglio [[cadastral|42]], particella [[cadastral|317]], subalterno [[cadastral|5]].
+%%
+Il furgone targato [[plate|GH482LM]] è assegnato a [[person|Ivano Cattaneo]] fino a venerdì.
+%%
+Elenco soci: 1) [[person|Giovanna Esposito]] [[cf|@cf:SPSGNN91S70G273@]] 2) [[person|Tommaso Galli]] [[cf|@cf:GLLTMS66A01D612@]].
+## chat
+ieri ho sentito [[person|Federica]] dice che [[person|Matteo Riva]] lascia l'azienda a fine mese
+%%
+Riassumimi la situazione del cliente [[person|Alessio Fontana]]: ha pagato a ottobre ma non a novembre.
+%%
+puoi scrivere una mail a [[person|Beatrice Colombo]] per dirle che la riunione è spostata alle 11?
+%%
+mia moglie [[person|Silvia]] è nata il [[dob|3 marzo 1988]] e vorrei farle un regalo, idee?
+%%
+il vicino, un certo [[person|Gualtiero Marchesin]], sta in [[address|via Roma 3]] e fa rumore tutta la notte
+%%
+scrivi un messaggio whatsapp al [[phone|3286650917]] per confermare la consegna
+%%
+Che tempo farà a {{Roma}} domani? Devo andarci con [[person|Lorenzo]].
+%%
+la tessera sanitaria di mio figlio è [[health|80380001234567890123]], dove trovo la scadenza?
+%%
+il mio username è [[user|@ale_rossi88]] e la password è [[secret|Tramonto!2026]], perché non entro?
+%%
+Controlla se [[email|info.rossi@pec.example.it]] è una PEC valida
+## data
+nome;cognome;email;telefono
+[[person|Laura]];[[person|Marchetti]];[[email|laura.m@example.com]];[[phone|3401122334]]
+[[person|Karim]];[[person|Haddad]];[[email|k.haddad@example.com]];[[phone|3472233445]]
+%%
+{"cliente": {"nome": "[[person|Stefania Greco]]", "codice_fiscale": "[[cf|@cf:FRRLNE84D52F205@]]", "indirizzo": "[[address|Via Appia Nuova 560, Roma]]"}, "totale": 89.5}
+%%
+Nome: [[person|Davide Rinaldi]]
+Telefono: [[phone|0444 518822]]
+Indirizzo: [[address|Contrà Porti 21, 36100 Vicenza]]
+Note: consegna al piano
+%%
+| Dipendente | Ore | Reparto |
+|---|---|---|
+| [[person|Moreno Tessari]] | 162 | Logistica |
+| [[person|Agnese Vitali]] | 158 | Acquisti |
+%%
+2026-12-14 09:12:44 INFO login ok user=[[email|r.conti@example.org]] ip=[[ip|93.41.128.77]] durata=182ms
+## foreign
+Il cliente spagnolo [[person|Javier Ortega Ruiz]] ha inviato il suo NIF [[foreign|@nif:48216735@]] per la fattura.
+%%
+Per la collega polacca serve il PESEL: [[foreign|@pesel:8503124479@]].
+%%
+Il codice personale finlandese del nuovo assunto è [[foreign|@hetu:120385417@]].
+%%
+NHS number del paziente: [[foreign|@nhs:943476581@]].
+%%
+Numero personale svedese [[foreign|19790412-2384]], residente a {{Malmö}}.
+%%
+National Insurance number [[foreign|QQ123456C]] trovato nel modulo inglese, da correggere; quello giusto è [[foreign|AB123456C]].
+## clean
+La riunione è confermata per martedì. All'ordine del giorno: budget 2027, nuove assunzioni e piano ferie.
+%%
+Il prodotto ART-20931 è disponibile in 14 colori; il lotto 7782341 scade nel 2028.
+%%
+Abbiamo dato il via libera al progetto. Via e-mail arriveranno i dettagli.
+%%
+def calcola_totale(righe):
+    return sum(r.prezzo * r.quantita for r in righe)
+
+print(calcola_totale(ordini))
+%%
+Ordine 3401982 spedito con tracking 1Z999AA10123456784, peso 2,4 kg, consegna prevista in 48 ore.
+%%
+Aggiorna la libreria alla versione 2.2.366 e riavvia il servizio sulla porta 8080.
+%%
+Il fatturato è passato da 1.204.500 a 1.386.200 euro, con un margine del 18,4%.
+%%
+Scrivi una poesia sul mare in autunno, in quattro strofe, con rime alternate.
+%%
+La norma UNI EN ISO 9001:2015 richiede il riesame della direzione almeno una volta l'anno.
+%%
+SELECT id, stato FROM ordini WHERE creato > '2026-01-01' AND stato = 'aperto' LIMIT 100;
+%%
+La Divina Commedia è divisa in tre cantiche: Inferno, Purgatorio e Paradiso.
+%%
+Per la caldaia Modello Serena 24 il codice errore E04 indica pressione bassa: riportarla a 1,5 bar.
+%%
+Marca, Rosa e Viola sono i tre reparti; Viola chiude alle 18, Rosa alle 20.
+%%
+Il commit 9f3c2ab corregge il bug nel modulo pagamenti; i test passano tutti.
+%%
+Grazie mille, buona giornata! Resto in attesa di un vostro gentile riscontro.

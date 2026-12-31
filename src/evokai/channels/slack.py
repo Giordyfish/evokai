@@ -98,6 +98,29 @@ class Slack:
             raise ValueError(f"Slack {method}: {answer.get('error') or r.status_code}")
         return answer
 
+    async def person(self, cfg: SlackConfig, user_id: str) -> dict[str, Any]:
+        """A person of the workspace (needs ``users:read`` and ``users:read.email``).
+
+        Returns:
+            Slack's user.
+
+        Raises:
+            ValueError: Slack refused.
+        """
+        r = await self.http.get(
+            f"{cfg.api_url.rstrip('/')}/users.info",
+            params={"user": user_id},
+            headers={"Authorization": f"Bearer {secret(cfg.bot_token_env, 'Slack bot token')}"},
+            timeout=15,
+        )
+        try:
+            answer = r.json()
+        except ValueError:
+            answer = {}
+        if r.status_code >= 300 or not answer.get("ok"):
+            raise ValueError(f"Slack users.info: {answer.get('error') or r.status_code}")
+        return dict(answer.get("user") or {})
+
 
 def button(text: str, action_id: str, value: dict[str, Any], style: str | None = None) -> dict:
     """A button block element.

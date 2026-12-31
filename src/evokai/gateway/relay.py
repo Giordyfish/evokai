@@ -19,11 +19,13 @@ through a transform that puts the real values back in place of the placeholders,
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import time
 import zlib
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
 import anyio
@@ -322,6 +324,7 @@ class Relay(Response):
         usage: Usage,
         done: Callable[[str], Awaitable[None]],
         transform: Any = None,
+        hold: Callable[[Callable[[], None]], AbstractContextManager[None]] | None = None,
     ) -> None:
         """Hold the provider's answer.
 
@@ -332,7 +335,10 @@ class Relay(Response):
                 ``cancelled``) when the answer has ended, whatever happened.
             transform: Changes the answer's bytes on the way (``masking.Transform``: ``feed``
                 and ``finish``), or None to pass them as they came.
+            hold: What may end the answer before its end while it is streamed
+                (``ending.Running``: the person's key was revoked).
         """
+        self.hold = hold or (lambda _: contextlib.nullcontext())
         self.upstream = upstream
         self.usage = usage
         self.done = done
@@ -360,7 +366,8 @@ class Relay(Response):
                             return
 
                 tg.start_soon(watch)
-                outcome = await self._stream(send)
+                with self.hold(tg.cancel_scope.cancel):
+                    outcome = await self._stream(send)
                 tg.cancel_scope.cancel()
         finally:
             with anyio.CancelScope(shield=True):

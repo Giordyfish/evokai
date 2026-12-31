@@ -7,6 +7,9 @@
 import type { SecurityControl, SecurityMode, SecurityPolicy, SecurityView } from '@client/core/types'
 import { settingsOf } from './security'
 
+/** Controls that only their own mode turns on, never a policy's `mode` (`evokai.guard.config.BY_NAME`). */
+export const BY_NAME: ReadonlySet<string> = new Set(['tools.changes'])
+
 export const RANK: Record<SecurityMode, number> = { off: 0, monitor: 1, enforce: 2 }
 export const stricter = (a: SecurityMode, b: SecurityMode): SecurityMode => (RANK[a] >= RANK[b] ? a : b)
 
@@ -103,7 +106,7 @@ export interface Resolved {
 export function resolveControl(id: string, up: Inherited, policy: SecurityPolicy | null | undefined): Resolved {
   const inherited = up.modes[id] ?? 'off'
   const own = policy?.modes?.[id] ?? null
-  const asked = own ?? policy?.mode ?? null
+  const asked = own ?? (BY_NAME.has(id) ? null : (policy?.mode ?? null))
   const floor = up.floors[id]
   const lock = up.locked.has(id) && inherited !== 'off'
   const least = lock ? { mode: inherited, by: 'lock' as const } : floor && floor !== 'off' ? { mode: floor, by: 'floor' as const } : null

@@ -85,6 +85,14 @@ export interface Strings {
   reasoning: string
   /** Knowledge: the sources under an answer, a passage's page, the search tool's label. */
   sources: string
+  /** A sentence nothing read supports: why, by case; and an answer that could not be compared with its sources. */
+  doubtNone: string
+  doubtContradicted: string
+  doubtSource: string
+  doubtNumber: string
+  doubtDate: string
+  doubtNegation: string
+  sourcesNotChecked: string
   sourcePage: string
   searching: string
   /** Evokai's own tools, when the application gives them no label of its own (`toolLabels`). */
@@ -126,6 +134,21 @@ export interface Strings {
   closed: string
   confirm: string
   cancel: string
+  /** A call that waits for a manager, by its status; `{who}` and `{when}` are filled in. */
+  approvalPending: string
+  approvalApproved: string
+  approvalRejected: string
+  approvalExpired: string
+  approvalWithdrawn: string
+  approvalRunning: string
+  approvalDone: string
+  approvalFailed: string
+  approvalUnknown: string
+  approvalBy: string
+  approvalUntil: string
+  approvalRun: string
+  approvalDrop: string
+  approvalSent: string
   /** Usage (shares only). */
   usageTitle: string
   usageOut: string
@@ -338,6 +361,13 @@ export const en: Strings = {
   toolRetried: 'tried again',
   reasoning: 'Reasoning',
   sources: 'Sources',
+  doubtNone: 'None of the sources read says this.',
+  doubtContradicted: 'A source says otherwise.',
+  doubtSource: 'Source {n} says otherwise.',
+  doubtNumber: 'This figure is not in the sources read.',
+  doubtDate: 'This date is not in the sources read.',
+  doubtNegation: 'A source says the opposite.',
+  sourcesNotChecked: 'Not checked against the sources.',
   sourcePage: 'p. {page}',
   searching: 'Searching the documents',
   toolRunCode: 'Working through the data',
@@ -368,6 +398,20 @@ export const en: Strings = {
   closed: 'Request closed',
   confirm: 'Confirm',
   cancel: 'Cancel',
+  approvalPending: 'Waiting for someone to approve it',
+  approvalApproved: 'Approved: you can run it',
+  approvalRejected: 'Not approved',
+  approvalExpired: 'The request has expired',
+  approvalWithdrawn: 'Request withdrawn',
+  approvalRunning: 'Running',
+  approvalDone: 'Approved and done',
+  approvalFailed: 'Approved, but it ended with an error',
+  approvalUnknown: 'Interrupted: check whether it was done',
+  approvalBy: 'Decided by {who}',
+  approvalUntil: 'Until {when}',
+  approvalRun: 'Run now',
+  approvalDrop: 'Give up',
+  approvalSent: 'Sent for approval',
   usageTitle: 'Use of the assistant',
   usageOut: 'Monthly limit reached',
   usageToday: 'Today, you',
@@ -548,6 +592,13 @@ export const it: Strings = {
   toolRetried: 'riprovato',
   reasoning: 'Ragionamento',
   sources: 'Fonti',
+  doubtNone: 'Nessuna delle fonti lette lo dice.',
+  doubtContradicted: 'Una fonte dice altro.',
+  doubtSource: 'La fonte {n} dice altro.',
+  doubtNumber: 'Questa cifra non è nelle fonti lette.',
+  doubtDate: 'Questa data non è nelle fonti lette.',
+  doubtNegation: 'Una fonte dice il contrario.',
+  sourcesNotChecked: 'Non confrontata con le fonti.',
   sourcePage: 'p. {page}',
   searching: 'Ricerca nei documenti',
   toolRunCode: 'Elaboro i dati',
@@ -578,6 +629,20 @@ export const it: Strings = {
   closed: 'Richiesta chiusa',
   confirm: 'Conferma',
   cancel: 'Annulla',
+  approvalPending: 'In attesa di approvazione',
+  approvalApproved: 'Approvata: puoi eseguirla',
+  approvalRejected: 'Non approvata',
+  approvalExpired: 'La richiesta è scaduta',
+  approvalWithdrawn: 'Richiesta ritirata',
+  approvalRunning: 'In esecuzione',
+  approvalDone: 'Approvata ed eseguita',
+  approvalFailed: 'Approvata, ma è terminata con un errore',
+  approvalUnknown: 'Interrotta: verifica se è stata eseguita',
+  approvalBy: 'Decisione di {who}',
+  approvalUntil: 'Fino al {when}',
+  approvalRun: 'Esegui ora',
+  approvalDrop: 'Rinuncia',
+  approvalSent: 'Inviata per l’approvazione',
   usageTitle: 'Uso dell’assistente',
   usageOut: 'Limite del mese raggiunto',
   usageToday: 'Oggi, tu',

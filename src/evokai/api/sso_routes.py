@@ -19,13 +19,13 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel
 
-from evokai import audit
+from evokai import audit, audit_chain
 from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import admin_app, operator, services
 from evokai.core import changes
 from evokai.core.errors import BadRequest, NotFound
 from evokai.db import models as m
-from evokai.identity import console, sso
+from evokai.identity import console, made_keys, provisioning, sso
 from evokai.identity.models import AppPrincipal
 from evokai.services import Services
 from evokai.shared_pages import visitors
@@ -183,11 +183,19 @@ async def sso_callback(
             response.delete_cookie(FLOW_COOKIE, path=f"{_base(svc)}/v1/console/sso")
             return response
         who = sso.identity(cfg, claims)
+        person = await provisioning.admit(svc, claims, console=True)
         user = await svc.store.console_users.signed_in(
-            who.issuer, who.sub, who.email, who.name, who.roles
+            who.issuer,
+            who.sub,
+            who.email,
+            who.name,
+            who.roles,
+            object_id=provisioning.object_id(claims),
+            verified_email=provisioning.verified_email(claims),
         )
         if user.disabled:
             raise sso.SsoError("disabled")
+        await provisioning.signed_in(svc, user, person)
     except sso.SsoError as e:
         log.warning("sso_refused", extra={"code": e.code, "detail": e.detail})
         action = "console.login_failed" if door is None else "data.login_failed"
@@ -340,13 +348,15 @@ async def patch_user(user_id: str, body: UserPatch, request: Request, svc: Svc) 
     if before is None or not await svc.store.console_users.set_disabled(user_id, body.disabled):
         raise NotFound()
     await svc.auth.forget_user(user_id)
+    made = await made_keys.of(svc.store, [user_id]) if body.disabled else {}
     await audit.record(
         request,
         deployment_actor(request, svc),
         "console_user.disable" if body.disabled else "console_user.enable",
         target=before.email,
         before={"disabled": before.disabled},
-        after={"disabled": body.disabled},
+        # The keys they made go on working.
+        after={"disabled": body.disabled} | (made[user_id].noted() if made else {}),
     )
     after = await svc.store.console_users.get(user_id)
     assert after is not None  # ruff: ignore[assert] (just updated)
@@ -404,6 +414,43 @@ async def app_audit(
         "items": [_entry(e) for e in rows],
         "next": rows[-1].at.isoformat() if len(rows) == limit else None,
     }
+
+
+async def _checked(svc: Services, application_id: str | None, expect: str | None) -> dict[str, Any]:
+    try:
+        report = await svc.store.audit.verify(application_id, expect)
+    except ValueError as e:
+        raise BadRequest(str(e), code="audit_head") from e
+    return report.view()
+
+
+@router.get("/v1/admin/audit/verify")
+async def verify_app_audit(
+    svc: Svc, a: Admin, expect: Annotated[str | None, Query(max_length=100)] = None
+) -> dict[str, Any]:
+    """Check the hash chain of the application's audit log.
+
+    ``expect`` is a ``head`` noted at an earlier check: it must still be in the chain.
+
+    Returns:
+        ok, how many entries were checked, the head, and where the chain breaks (``problems``).
+    """
+    return await _checked(svc, a.application_id, expect)
+
+
+@router.get("/v1/console/audit/verify", dependencies=Owner)
+async def verify_audit(svc: Svc) -> dict[str, Any]:
+    """Check every hash chain of the audit log: the deployment's and each application's.
+
+    Returns:
+        ok, and items (one report for each chain, with the application's slug).
+    """
+    slugs = {x.id: x.slug for x in await svc.store.applications.all(kind=None)}
+    items = []
+    for chain in await audit_chain.chains(svc.db):
+        app_id = None if chain == audit_chain.DEPLOYMENT else chain
+        items.append({**await _checked(svc, app_id, None), "application": slugs.get(chain)})
+    return {"ok": all(x["ok"] for x in items), "items": items}
 
 
 @router.get("/v1/console/audit", dependencies=Owner)

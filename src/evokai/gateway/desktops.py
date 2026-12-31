@@ -37,7 +37,7 @@ from evokai.core.security import (
 )
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.gateway import force, rules
+from evokai.gateway import ai_services, force, model_rules, profiles, rules, skills
 from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
@@ -166,15 +166,39 @@ def _before_023(security: dict[str, Any] | None) -> dict[str, Any] | None:
     return {**security, "gateway": {**said, "notice": "mark"}}
 
 
+def _reads_pictures(security: dict[str, Any] | None) -> bool:
+    return bool((((security or {}).get("pii") or {}).get("model") or {}).get("pictures"))
+
+
+def _before_024(security: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A policy without ``pii.model.pictures``, a word that computers before 0.24 do not know.
+
+    Such a computer refuses all the rules at a word it does not know: it gets the choice apart
+    (``pictures``), and a newer one puts it back (``evokai.desktop.company``).
+
+    Returns:
+        The policy.
+    """
+    said = _before_023(security)
+    model = ((said or {}).get("pii") or {}).get("model") or {}
+    if said is None or "pictures" not in model:
+        return said
+    rest = {k: v for k, v in model.items() if k != "pictures"}
+    return {**said, "pii": {**said["pii"], "model": rest}}
+
+
 def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, Any]:
     """Everything a person's computer applies.
 
     Returns:
         company, group, person, contact, locale, every (seconds), wait (seconds a request may
         wait for a change), desktop (what the company decides there), updates (``person`` or
-        ``company``: who decides the program's version), system and gateway (their
-        policies), settings, models, own (the person's rules), and revision (which rules these
-        are).
+        ``company``: who decides the program's version), pictures (which of the two policies has
+        them read), system and gateway (their policies), settings, models, own (the person's
+        rules, their profiles' included), mcp (the decisions about the tools' MCP servers, while
+        the gateway lists them), skills (the company's for this person, when there are some),
+        model_rules (those that may concern this person, as a computer applies them), and
+        revision (which rules these are).
     """
     settings = gw.gateway or {}
     sp = policies.system()
@@ -192,12 +216,16 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         "wait": WAIT_SECONDS,
         "desktop": decided,
         "updates": "person" if by_person else "company",
+        "pictures": {
+            "system": _reads_pictures(sp.security.stored() if sp.security else None),
+            "gateway": _reads_pictures(gw.security),
+        },
         "system": {
-            "security": _before_023(sp.security.stored()) if sp.security else None,
+            "security": _before_024(sp.security.stored()) if sp.security else None,
             "data_protection": sp.data_protection.stored() if sp.data_protection else None,
         },
         "gateway": {
-            "security": _before_023(gw.security),
+            "security": _before_024(gw.security),
             "data_protection": gw.data_protection,
         },
         "settings": {
@@ -211,12 +239,26 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
                 "contact",
                 "proxy_messages",
                 force.SETTING,
+                ai_services.SETTING,
             )
             if settings.get(k)
         },
-        "models": gw.allowed_models or [],
-        "own": rules.of_person(person.rules).stored(),
+        "models": profiles.models(gw, person),
+        "own": rules.own(settings, person).for_computer(),
     }
+    if (servers := profiles.servers(settings, person)).inventory:
+        said["mcp"] = servers.model_dump()
+    offered = skills.of(settings)
+    if mine := offered.for_person(settings, person):
+        said["skills"] = {
+            "install": offered.install,
+            "items": [
+                {"name": n, **s.model_dump(include={"version", "description", "sha256"})}
+                for n, s in mine.items()
+            ],
+        }
+    if on_models := model_rules.for_computer(settings, person):
+        said[model_rules.SETTING] = on_models
     whole = json.dumps(said, sort_keys=True, separators=(",", ":"), default=str)
     return {**said, "revision": hashlib.sha256(whole.encode()).hexdigest()[:16]}
 
@@ -298,6 +340,8 @@ class Desktops:
             old = list((await s.execute(q.offset(MAX_COMPUTERS))).scalars())
             if old:
                 await s.execute(sa.delete(c).where(c.id.in_(old)))
+                servers = m.DesktopMcpServer
+                await s.execute(sa.delete(servers).where(servers.computer_id.in_(old)))
 
     async def code(self, shared: Any, key_id: str, challenge: str) -> str:
         """A code for the computer whose person has just signed in: one use, two minutes.
@@ -371,9 +415,7 @@ class Desktops:
                 if login is not None and secret_matches(parsed[1], login.secret_hash):
                     row = await s.get(k, login.key_id)
                     if row is not None and row.revoked_at is None and row.kind == GATEWAY_KIND:
-                        return GatewayPerson(
-                            row.application_id, row.id, row.label, row.email, row.rules
-                        )
+                        return GatewayPerson.of(row)
         raise Unauthorized("Invalid key.", code="key")
 
     async def forget(self, presented: str) -> None:
@@ -389,6 +431,10 @@ class Desktops:
         c = m.DesktopComputer
         async with self.db.session() as s:
             await s.execute(sa.delete(c).where(c.id == computer, c.key_id == person.key_id))
+            v = m.DesktopMcpServer
+            await s.execute(
+                sa.delete(v).where(v.computer_id == computer, v.key_id == person.key_id)
+            )
 
     async def of(self, gateway_id: str) -> dict[str, list[dict[str, Any]]]:
         """A gateway's computers, by the person's key.

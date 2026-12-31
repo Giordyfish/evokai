@@ -82,6 +82,11 @@ LABELS: dict[str, str] = {
 """The model's labels as Evokai's types. Left out: amounts, dates, roles, web addresses,
 references and other proper names, which say nothing about a person by themselves."""
 
+LEAST = 0.7
+"""How sure the model must be of a value. Below, it is as likely an ordinary word («the», «PR») or a
+version number: on the texts of scripts/pii_benchmark this halves the false alarms and loses two
+values of 276."""
+
 _WORD = re.compile(r"[^\s,;|\"<>()\[\]{}*^]+")
 _EDGES = ".:!?'’`«»_-"
 
@@ -122,13 +127,12 @@ class OnnxBackend:
         """
         import numpy as np
         import onnxruntime as ort
-        from tokenizers import Tokenizer
+
+        from evokai.guard.tokens import Tokens
 
         self._np = np
         ort.disable_telemetry_events()
-        self.tokenizer = Tokenizer.from_file(str(folder / "tokenizer.json"))
-        self.tokenizer.no_padding()
-        self.tokenizer.no_truncation()
+        self.tokens = Tokens(folder / "tokenizer.json")
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = max(1, threads)
         opts.inter_op_num_threads = 1
@@ -145,18 +149,19 @@ class OnnxBackend:
     def find(self, text: str) -> list[Hit]:
         """Label each word with its most probable class (the mean over its tokens).
 
+        A value counts when the model is sure enough of one of its words at least (``LEAST``).
+
         Returns:
             (start, end, type) in text order, words of one class joined.
         """
         np = self._np
-        enc = self.tokenizer.encode(text)
-        ids = np.array([enc.ids], dtype=np.int64)
+        found, offsets = self.tokens.encode(text)
+        ids = np.array([found], dtype=np.int64)
         feed = {"input_ids": ids, "attention_mask": np.ones_like(ids)}
         logits = np.asarray(self.session.run(["logits"], feed)[0], dtype=np.float32)[0]
         probs = np.exp(logits - logits.max(-1, keepdims=True))
         probs = (probs / probs.sum(-1, keepdims=True)) @ self.pool
-        offsets = enc.offsets
-        out: list[tuple[int, int, str]] = []
+        out: list[tuple[int, int, str, float]] = []
         first = 0
         for m in _WORD.finditer(text):
             start, end = m.span()
@@ -170,14 +175,20 @@ class OnnxBackend:
                 n += 1
             if not rows:
                 continue
-            label = self.kinds[int(probs[rows].mean(0).argmax())]
+            mean = probs[rows].mean(0)
+            best = int(mean.argmax())
+            label, sure = self.kinds[best], float(mean[best])
             if label == "O":
                 continue
             if out and out[-1][2] == label and not text[out[-1][1] : start].strip(" ,"):
-                out[-1] = (out[-1][0], end, label)
+                out[-1] = (out[-1][0], end, label, max(out[-1][3], sure))
             else:
-                out.append((start, end, label))
-        return [hit for a, b, label in out if (hit := _hit(text, a, b, label)) is not None]
+                out.append((start, end, label, sure))
+        return [
+            hit
+            for a, b, label, sure in out
+            if (hit := _hit(text, a, b, label)) is not None and sure >= LEAST
+        ]
 
 
 def _hit(text: str, start: int, end: int, label: str) -> Hit | None:

@@ -95,6 +95,9 @@ describe('confirmation reasons', () => {
     expect(confirmReasonText(why[0], localePack('it'))).toBe('Key accounts')
     expect(confirmReasonText({ key: 'confirm.why.rule' }, localePack('it'))).toBe('Una regola di questo assistente chiede la tua conferma')
     expect(confirmReasonText({ key: 'confirm.why.writes' }, localePack('en'))).toBe('This changes data')
+    expect(confirmReasonText({ key: 'confirm.why.manager', label: 'Large refund' }, localePack('en'))).toBe(
+      'Large refund. Once you confirm, someone else has to approve it',
+    )
     expect(confirmReasonText({ key: 'confirm.why.other' }, localePack('en'))).toBe('')
     expect(confirmReasonText(undefined, localePack('en'))).toBe('')
   })

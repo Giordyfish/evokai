@@ -1,0 +1,28 @@
+## email
+Hi, my name is [[person|Harriet Blakely]], born in {{Leeds}} on [[dob|14 March 1983]]. My new address is [[address|27 Orchard Lane, Leeds LS6 2AB]].
+%%
+Please refund the card [[card|4917738200164522]], expiry [[carddetail|04/28]], CVC [[carddetail|318]].
+%%
+Order 6620194 arrived damaged; the replacement, order 6620233, never shipped.
+## data
+name,email,department
+[[person|Imogen Hartley]],[[email|imogen.hartley@northgate.example]],Sales
+[[person|Desmond Okafor]],[[email|desmond.okafor@northgate.example]],Support
+%%
+name,version,license
+fastapi,0.120.0,MIT
+Jasmine,5.4.0,MIT
+%%
+{"employee": "[[person|Rowan Pettigrew]]", "hours": 37.5}
+%%
+{"product": {"name": "Charlotte Armchair", "lot": "7720183", "expiry": "09/28"}}
+%%
+| Name | Phone |
+|---|---|
+| [[person|Beatrix Lindgren]] | [[phone|+44 7700 900461]] |
+## chat
+can you write a birthday message for my sister [[person|Penelope]]?
+## clean
+The company was born in Dublin on 4 May 1998 as a small print shop.
+%%
+Batch 88120347 expires 09/27; keep it below 8 degrees.

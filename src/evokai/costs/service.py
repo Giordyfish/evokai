@@ -33,6 +33,7 @@ from evokai.costs.recommend import (
     recommend,
 )
 from evokai.db import models as m
+from evokai.environments import PRODUCTION
 from evokai.evals import efforts as ef
 from evokai.evals.runner import EvalLimit, summarize
 from evokai.grants import grants_of
@@ -495,7 +496,12 @@ class CostService:
                 await s.execute(
                     sa
                     .select(u.agent_name, sa.func.avg(u.input_tokens))
-                    .where(u.application_id == app.id, u.created_at >= month, u.kind == "llm")
+                    .where(
+                        u.application_id == app.id,
+                        u.created_at >= month,
+                        u.kind == "llm",
+                        u.environment == PRODUCTION,
+                    )
                     .group_by(u.agent_name)
                 )
             ).all()

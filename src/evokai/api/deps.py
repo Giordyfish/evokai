@@ -91,9 +91,12 @@ async def _console(request: Request) -> AppPrincipal | None:
 
 GATEWAY_ROUTES: frozenset[str] = frozenset({
     "/v1/admin/security",
+    "/v1/admin/security/alerts",
+    "/v1/admin/security/alerts/test",
     "/v1/admin/security/events",
     "/v1/admin/security/summary",
     "/v1/admin/audit",
+    "/v1/admin/audit/verify",
 })
 """The application routes a gateway answers to (``X-Evokai-Application`` naming it), besides every
 ``/v1/admin/policy/...`` route: its policy, its versions and tests, its events and its audit log."""
