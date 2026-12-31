@@ -117,7 +117,9 @@ not read. How it works and its limits are in [Text in pictures](security.md#text
 
 - **Always hide**: the name of a project, a customer, a place. Each word is replaced wherever it is written whole, with or
   without capitals, in every tool and chat, at any level and also with the level at *Nothing*. `Aurora` is found in
-  `aurora_config`, not in `auroral`. It becomes `[OWN_WORD_...]`, and comes back in the answer you read. Where a tool sends
+  `aurora_config`, not in `auroral`. It becomes `[OWN_WORD_...]`, and comes back in the answer you read. The descriptions of the
+  tools a request declares (an MCP server's, for example) are looked at too, for these words only; the names of tools and
+  of their fields, patterns and grammars stay as they are, or the tool would stop working. Where a tool sends
   something Evokai cannot change (the messages of Claude's Cowork), a message with one of them is not sent.
 - **Never hide**: your company, a product, your own e-mail or phone number. It stays as written, also inside something a level
   would hide. A password or an access key is hidden all the same: only a yes about that one lets it go.
@@ -157,8 +159,9 @@ piece of code that repeats what it received. No provider is called, nothing is r
 only counted.
 
 - **It ends with 0** when every tool found on this computer is protected, and with **1** when something is not: a tool you let
-  through or that points elsewhere, a value that your choices hide and the provider would read, the pause, or Evokai not
-  running. `--json` gives the same as data, for a script.
+  through or that points elsewhere, a login that goes straight to its provider (OpenCode's with ChatGPT), a value that your
+  choices hide and the provider would read, *Text in pictures* on before what reads them is here (unless *Unread requests*
+  stops them), the pause, or Evokai not running. `--json` gives the same as data, for a script.
 - What your choices leave out (the level at *Basic* leaves names) is listed as *Not hidden, by your choices*, and is not a failure.
 - With the protection of the chats on, each app's message goes through the same decision as a real one, and the check looks at the
   computer's network settings and at the proxy. With it off, it says so and does not count it. It cannot see whether an app

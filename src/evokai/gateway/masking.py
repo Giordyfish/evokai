@@ -42,7 +42,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from evokai.gateway import marks, scan
+from evokai.gateway import defined, marks, scan
 from evokai.gateway.actions import Action, Said, Watch
 from evokai.gateway.levels import THREAD_CHARS, Level
 from evokai.gateway.stages import STAGES, ResponsesStage, Stage, Whole
@@ -163,6 +163,14 @@ class Masker:
             parts += [text[pos:start], new]
             pos = end
         return "".join([*parts, text[pos:]])
+
+    def worded(self, text: str) -> str:
+        """A text with the person's own words replaced, and nothing else.
+
+        Returns:
+            The text.
+        """
+        return self._put(text, [])
 
     def _worded(self, text: str, found: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
         """What replaces the person's own words, beside what is replaced already.
@@ -313,6 +321,8 @@ class _Texts:
         self.groups: list[tuple[int, int, int, int, Callable[[], None]]] = []
         """(first ref, end ref, first key, end key, write): a JSON string rewritten when one of
         its refs or keys changed."""
+        self.defined: list[tuple[Any, Any]] = []
+        """The texts of the tools a request declares: only the person's own words are hidden."""
         self.unread: Counter[str] = Counter()
         """Content the gateway cannot read, by kind (``image``, ``document``, ``file``)."""
 
@@ -415,8 +425,12 @@ class _Texts:
         Returns:
             Whether anything changed.
         """
+        said = [(obj, key, masker.worded(obj[key])) for obj, key in self.defined]
+        worded = [(obj, key, new) for obj, key, new in said if new != obj[key]]
+        for obj, key, new in worded:
+            obj[key] = new
         if not self.refs and not self.keys:
-            return False
+            return bool(worded)
         old = self.texts()
         new = masker.texts(old, self.labels())
         n = len(self.refs)
@@ -439,7 +453,7 @@ class _Texts:
                 first_key <= j < end_key for j in renamed
             ):
                 write()
-        return bool(changed or renamed)
+        return bool(changed or renamed or worded)
 
 
 def content_strings(value: Any) -> tuple[list[str], Counter[str]]:
@@ -509,6 +523,7 @@ def _anthropic_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
             if isinstance(b, dict) and b.get("type") == "tool_result":
                 stripped = _strip_anthropic(b) or stripped  # a subagent's answer
         found.walk(m)
+    found.defined = defined.texts(body)
     return found, stripped
 
 
@@ -557,6 +572,7 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
             if new and new != it["output"]:
                 it["output"], stripped = new, True
         found.walk(it)
+    found.defined = defined.texts(body)
     return found, stripped
 
 

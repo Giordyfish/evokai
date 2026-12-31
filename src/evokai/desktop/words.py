@@ -92,15 +92,20 @@ class Own:
             BadRequest: A word too short to be looked for, too many of them, or one in both lists.
         """
         hide, never = _once(hide), _once(never)
-        if never != list(self.kept().never):
+        before = self.kept()
+        if never != list(before.never):
             self.desk.company.deciding()
-        for word in (*hide, *never):
+        # What is kept already may come from a version with other limits: it holds nobody up.
+        for word in (
+            *(w for w in hide if w not in before.hide),
+            *(w for w in never if w not in before.never),
+        ):
             if len(word) > LONGEST or sum(c.isalnum() for c in word) < SHORTEST:
                 raise BadRequest(
                     f"A word needs {SHORTEST} letters or digits, and {LONGEST} characters at most.",
                     code="word_length",
                 )
-        if len(hide) > MOST or len(never) > MOST:
+        if len(hide) > max(MOST, len(before.hide)) or len(never) > max(MOST, len(before.never)):
             raise BadRequest(f"{MOST} words for each list at most.", code="too_many_words")
         if {same(w) for w in hide} & {same(w) for w in never}:
             raise BadRequest("The same word is in both lists.", code="word_twice")

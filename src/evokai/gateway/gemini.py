@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from evokai.gateway import defined
 from evokai.gateway.masking import (
     FORMATS,
     Channels,
@@ -103,6 +104,7 @@ def _texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
                     break
         for p in parts:
             _part(found, p)
+    found.defined = defined.texts(body)
     return found, stripped
 
 

@@ -13,10 +13,11 @@ from typing import Any
 import pytest
 
 from evokai.desktop import profile, service
-from evokai.gateway import checks, masking
+from evokai.gateway import chat_formats, checks, masking
 from evokai.gateway import rules as gateway_rules
 from evokai.gateway.masking import Masker, Plan
-from evokai.guard.words import Words
+from evokai.guard import secrets
+from evokai.guard.words import MOST, Words
 from tests import proxy_fixtures as fx
 from tests.test_desktop_chats import (  # ruff: ignore[unused-import] (fixtures)
     CHAT,
@@ -138,6 +139,11 @@ async def test_what_is_never_hidden(desk: Desk) -> None:  # ruff: ignore[redefin
     assert "Studio Bianchi" in body and "Verdi" not in body
     await desk.ask("AKIA" + "IOSFODNN7EXAMPLE")
     assert "IOSFODNN7" not in desk.sent[-1].content.decode()
+    # A password is hidden all the same, also in a sentence no rule for secrets knows.
+    said = "la mia password è S3greta!x"
+    assert not secrets.find(said, ())
+    await desk.ask(said)
+    assert "S3greta" not in desk.sent[-1].content.decode()
 
 
 async def test_the_words_are_kept_like_the_keys_and_told_to_nobody(
@@ -187,6 +193,63 @@ async def test_words_that_cannot_be_looked_for(
     said = await desk.put("/words", {"hide": hide, "never": never}, status=400)
     assert said["error"] == code
     assert (await desk.get("/protection"))["words"] == {"hide": [], "never": []}
+
+
+async def test_words_kept_by_an_older_version_hold_nobody_up(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]
+    many = [f"parola{i}" for i in range(MOST + 5)]
+    profile.write(desk.home, words={"hide": ["IT"], "never": ["ab", *many]})
+    view = await desk.put("/words", {"hide": ["IT", "Aurora"], "never": ["ab", *many]})
+    assert view["words"]["hide"] == ["IT", "Aurora"]
+    for hide, code in ((["IT", "XY"], "word_length"), (["ab", "IT"], "word_length")):
+        said = await desk.put("/words", {"hide": hide, "never": many}, status=400)
+        assert said["error"] == code
+    said = await desk.put("/words", {"hide": [], "never": ["ab", *many, "altra"]}, status=400)
+    assert said["error"] == "too_many_words"
+
+
+TOOL: dict[str, Any] = {
+    "name": "aurora_find",
+    "description": "Finds a file of Aurora. Ask ada@example.org",
+    "input_schema": {
+        "type": "object",
+        "title": "Aurora",
+        "properties": {
+            "aurora": {"type": "string", "enum": ["Aurora", "other"], "pattern": "^Aurora$"},
+            "description": {"type": "string", "description": "What of Aurora"},
+        },
+        "required": ["aurora"],
+    },
+}
+
+
+@pytest.mark.parametrize("kind", ["anthropic", "responses", "completions", "gemini", "claude"])
+def test_the_definitions_of_the_tools_hold_none(kind: str) -> None:
+    tool = json.loads(json.dumps(TOOL))
+    schema = tool["input_schema"]
+    declared: dict[str, Any] = {
+        "anthropic": {"tools": [tool], "messages": []},
+        "claude": {"tools": [tool], "prompt": "hi"},
+        "responses": {"tools": [tool], "input": "hi"},
+        "completions": {"tools": [{"type": "function", "function": tool}], "messages": []},
+        "gemini": {"tools": [{"functionDeclarations": [tool]}], "contents": []},
+    }[kind]
+    form = {"claude": chat_formats.CLAUDE_CHAT}.get(kind, kind)
+    done = masking.mask_request(form, declared, _with(PLAN, ("Aurora",)))
+    assert done.body is not None and list(done.values.values()) == ["Aurora"]
+    (token,) = done.values
+    assert tool["description"] == f"Finds a file of {token}. Ask ada@example.org"
+    assert schema["title"] == token
+    assert schema["properties"]["description"]["description"] == f"What of {token}"
+    # The names a program matches stay, and so does what the answer is checked against.
+    first = schema["properties"]["aurora"]
+    assert (tool["name"], schema["required"], first["pattern"]) == (
+        "aurora_find",
+        ["aurora"],
+        "^Aurora$",
+    )
+    assert first["enum"] == [token, "other"]
+    before = json.loads(json.dumps(TOOL))
+    assert masking.mask_request("anthropic", {"tools": [before], "messages": []}, PLAN).body is None
 
 
 async def test_nobody_else_reads_or_changes_them(desk: Desk) -> None:  # ruff: ignore[redefined-while-unused]

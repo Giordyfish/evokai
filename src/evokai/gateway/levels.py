@@ -185,7 +185,7 @@ class Level:
         found = [
             s
             for s in self.extras.spans(text, self._split(), None, (name,) if name else ())
-            if s.value.lower() not in own
+            if s.type == "credential" or s.value.lower() not in own
         ]
         return self.words.leave(text, found) if self.words else found
 

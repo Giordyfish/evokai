@@ -1315,7 +1315,8 @@ class Extras:
         for view, _deeper in own.views:
             rest += self.learned.find(view)
         if self._keep:
-            rest = [s for s in rest if _plain(s.value) not in self._keep]
+            # A password that is also a word never to hide is still a password.
+            rest = [s for s in rest if s.type == "credential" or _plain(s.value) not in self._keep]
         # The product's name written as a password is one, there.
         mine = {(s.start, s.end) for s in own.rules if s.type == "credential"}
         rest = [s for s in rest if (s.start, s.end) in mine or _plain(s.value) not in _PRODUCT]

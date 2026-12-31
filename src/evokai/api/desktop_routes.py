@@ -256,12 +256,12 @@ async def choose_hide(body: HideChoice, desk: Desk) -> dict[str, Any]:
 
 
 class OwnWords(BaseModel):
-    """The person's own words."""
+    """The person's own words (``Own.choose`` has the limits: older versions had others)."""
 
     model_config = ConfigDict(extra="forbid")
-    hide: list[Annotated[str, Field(max_length=200)]] = Field(max_length=MOST)
+    hide: list[Annotated[str, Field(max_length=200)]] = Field(max_length=10 * MOST)
     """Always hidden, whatever the level."""
-    never: list[Annotated[str, Field(max_length=200)]] = Field(max_length=MOST)
+    never: list[Annotated[str, Field(max_length=200)]] = Field(max_length=10 * MOST)
     """Never hidden as personal data."""
 
 
