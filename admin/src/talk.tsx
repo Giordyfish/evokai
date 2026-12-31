@@ -5,7 +5,7 @@
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import type { AgentDef, Chart, Citation, ConfirmField, ConsoleApplication, Diagram, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
+import type { AgentDef, Chart, Citation, ConfirmField, ConsoleApplication, Diagram, Environment, HistoryMessage, ModuleChoice, SessionToken } from '@client/core/types'
 import { readSse } from '@client/browser/sse'
 import { Markdown } from '@ui/markdown'
 import { baseUrl, describe, forApp } from './api'
@@ -131,13 +131,14 @@ export interface TalkOptions {
   choices: Record<string, ModuleChoice>
   /** `''`: the application's. */
   locale: string
+  environment: Environment
   onEnd: () => void
 }
 
 export type Talk = ReturnType<typeof useTalk>
 
 /** The conversation: what was said, the events of the last turn, and what can be done. */
-export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEnd }: TalkOptions) {
+export function useTalk({ app, agent, subject, tags, mode, choices, locale, environment, onEnd }: TalkOptions) {
   const api = forApp(app.id)
   const [items, setItems] = useState<Item[]>([])
   const [events, setEvents] = useState<Ev[]>([])
@@ -163,7 +164,7 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
     setEvents([])
     setUsage(null)
   }
-  useEffect(reset, [agent?.name, subject])
+  useEffect(reset, [agent?.name, subject, environment])
 
   const ensureToken = async (): Promise<SessionToken> => {
     const prev = token.current
@@ -173,6 +174,7 @@ export function useTalk({ app, agent, subject, tags, mode, choices, locale, onEn
       agent: agent!.name,
       tags: tags.split(/[\s,]+/).filter(Boolean),
       ...(prev ? { conversationId: prev.conversationId } : {}),
+      ...(environment === 'test' ? { environment } : {}),
       ...(Object.keys(choices).length ? { modules: choices } : {}),
       // Always sent: "" (the application's locale) clears what this conversation chose before.
       locale,

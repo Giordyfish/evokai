@@ -44,6 +44,7 @@ from evokai.core import schemas
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound, Unauthorized
 from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.db import models as m
+from evokai.environments import within
 from evokai.grants import NotGranted, grants_of
 from evokai.guard import credentials, pii, secrets
 from evokai.i18n import message
@@ -1199,7 +1200,7 @@ class WorkflowService:
         from evokai.sessions.runs import AgentRunner, Attachment, LimitReached
 
         try:
-            agent = await self.svc.agents.active(app.id, sdef.agent)
+            agent = await self.svc.agents.active(app.id, sdef.agent, sdef.environment)
         except NotFound as e:
             raise StepFailed(
                 f"Unknown agent {sdef.agent}.", code="unknown_agent", retry=False
@@ -1236,19 +1237,24 @@ class WorkflowService:
                 app, run, defn, sdef, row, value, text, messages, attachments
             )
         try:
-            result = await AgentRunner(self.svc.engine).run(
-                app,
-                agent,
-                text=text,
-                messages=messages,
-                attachments=attachments,
-                subject=run.subject or f"system:workflow:{run.workflow_name}",
-                tags=list(
-                    dict.fromkeys([f"workflow:{run.workflow_name}", *defn.tags, *(run.tags or [])])
-                )[:20],
-                groups=sdef.groups,
-                origin="workflow",
-            )
+            with within(sdef.environment):
+                result = await AgentRunner(self.svc.engine).run(
+                    app,
+                    agent,
+                    text=text,
+                    messages=messages,
+                    attachments=attachments,
+                    subject=run.subject or f"system:workflow:{run.workflow_name}",
+                    tags=list(
+                        dict.fromkeys([
+                            f"workflow:{run.workflow_name}",
+                            *defn.tags,
+                            *(run.tags or []),
+                        ])
+                    )[:20],
+                    groups=sdef.groups,
+                    origin="workflow",
+                )
         except LimitReached as e:
             raise StepFailed(e.message, code="limit", retry=False) from e
         except AppError as e:
@@ -1303,6 +1309,7 @@ class WorkflowService:
         payload = {
             "applicationId": app.id,
             "agent": sdef.agent,
+            "environment": sdef.environment,
             "text": text,
             "messages": messages,
             "attachments": [
@@ -1606,7 +1613,9 @@ class WorkflowService:
         schema = defn.output_schema(src)
         if schema is None:
             try:
-                schema = (await self.svc.agents.active(app.id, src.agent)).output_schema
+                schema = (
+                    await self.svc.agents.active(app.id, src.agent, src.environment)
+                ).output_schema
             except NotFound:
                 return None
         return schema or TEXT_SCHEMA, sdef.edit.fields, proposal

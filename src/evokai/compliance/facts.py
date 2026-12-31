@@ -26,6 +26,7 @@ from evokai.agents.skills import kind_of
 from evokai.core.caps import caps_of, currency_of
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.environments import PRODUCTION
 from evokai.grants import grants_of
 from evokai.guard import attached, identifiers
 from evokai.guard.config import AI_TOOLS_ONLY, CONTROLS
@@ -113,7 +114,11 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
             await s.execute(
                 sa
                 .select(t.kind, sa.func.count())
-                .where(t.application_id == app_id, t.started_at >= since)
+                .where(
+                    t.application_id == app_id,
+                    t.started_at >= since,
+                    t.environment == PRODUCTION,
+                )
                 .group_by(t.kind)
             )
         ).all()
@@ -134,7 +139,9 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
             (
                 await s.execute(
                     sa.select(sa.func.count()).where(
-                        m.Session.application_id == app_id, m.Session.created_at >= since
+                        m.Session.application_id == app_id,
+                        m.Session.created_at >= since,
+                        m.Session.environment == PRODUCTION,
                     )
                 )
             ).scalar_one()
@@ -145,6 +152,7 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
                     sa.select(sa.func.count()).where(
                         m.Session.application_id == app_id,
                         m.Session.created_at >= since,
+                        m.Session.environment == PRODUCTION,
                         m.Session.consent.is_not(None),
                     )
                 )
@@ -157,6 +165,7 @@ async def _counts(svc: Services, app_id: str) -> dict[str, Any]:
                         m.UsageRecord.application_id == app_id,
                         m.UsageRecord.created_at >= since,
                         m.UsageRecord.kind == "code",
+                        m.UsageRecord.environment == PRODUCTION,
                     )
                 )
             ).scalar_one()

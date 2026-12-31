@@ -44,6 +44,8 @@ Both A2A versions in use are spoken, chosen by the method name:
 | Parts | `{"text"}`, `{"data", "mediaType"}` | `{"kind": "text", "text"}`, `{"kind": "data", "data"}` |
 | Results | wrapped: `{"task": ...}`, `{"statusUpdate": ...}`, `{"artifactUpdate": ...}` | tagged with `kind` |
 
+The header `X-Evokai-Environment: test` asks for the version the agent has [in test](environments.md).
+
 An `A2A-Version` header other than `0.3` or `1.0` is refused (`-32009`). The card by default carries the fields of
 both versions (1.0's `supportedInterfaces` and `securityRequirements`, 0.3's `protocolVersion`, `url`,
 `preferredTransport` and `security`); `?version=0.3` or `?version=1.0` returns a card of one version only, for strict

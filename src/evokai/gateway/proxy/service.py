@@ -41,7 +41,17 @@ from evokai import policies
 from evokai.core.util import TtlCache
 from evokai.db import models as m
 from evokai.db.kinds import GATEWAY
-from evokai.gateway import ai_services, checks, force, levels, masking, rules, scan, wire
+from evokai.gateway import (
+    ai_services,
+    checks,
+    force,
+    levels,
+    masking,
+    model_rules,
+    rules,
+    scan,
+    wire,
+)
 from evokai.gateway.ai_services import Blocks
 from evokai.gateway.proxy import ca, catalogue, sites
 from evokai.gateway.proxy.adapters import (
@@ -303,7 +313,7 @@ class ProxyService:
         self.providers: list[str] = []
         """The catalogue providers served now (enabled on a gateway, with adapters)."""
         self.hosts: tuple[catalogue.Host, ...] = ()
-        self._people: TtlCache[str, tuple[Any, ...] | None] = TtlCache(
+        self._people: TtlCache[str, GatewayPerson | None] = TtlCache(
             max_items=20_000, ttl_seconds=PERSON_TTL
         )
         self.clock = time.time
@@ -362,6 +372,8 @@ class ProxyService:
 
     async def changed(self, body: dict[str, Any]) -> None:
         """Read the settings again when another instance changed them (``evokai.core.changes``)."""
+        if body["what"] == "keys":
+            self._people.clear()
         if body["what"] in {"proxy", "gateway", "modules"}:
             await self.refresh()
 
@@ -568,20 +580,14 @@ class ProxyService:
         if hit is None and email not in self._people._items:
             rows = await self.svc.store.applications.gateway_keys_by_email(email)
             row = rows[0] if len(rows) == 1 else None
-            hit = (row.application_id, row.id, row.label, row.email, row.rules) if row else None
+            hit = GatewayPerson.of(row) if row else None
             self._people.set(email, hit)
         if hit is None:
             return None
-        gw = await self.gws.gateway(hit[0])
+        gw = await self.gws.gateway(hit.application_id)
         if gw is None:
             return None
-        return gw, GatewayPerson(
-            application_id=gw.id,
-            key_id=hit[1],
-            label=hit[2],
-            email=hit[3] or email,
-            rules=hit[4],
-        )
+        return gw, hit if hit.email else replace(hit, email=email)
 
     async def _unidentified(self, b: Binding | None, key: Key | None) -> Who:
         """An account no gateway person has: on the default gateway, when one is set.
@@ -590,6 +596,8 @@ class ProxyService:
             Who (without a gateway when no default gateway is set).
         """
         gw = None
+        if b and b.email and await self.svc.auth.left(b.email):
+            return Who(None, None, identified=False, binding=b)  # not even as somebody unknown
         if self.settings.default_gateway:
             gw = await self.gws.gateway(self.settings.default_gateway)
         if gw is None:
@@ -868,6 +876,7 @@ class ProxyService:
             check_model=found.check_model,
             kind=kind,
             surface=found.surface,
+            blind=found.blind or bool(found.unread),
         )
         checked.fingerprint = (
             found.fingerprint
@@ -991,17 +1000,31 @@ class ProxyService:
         own = who.person.own() if who.person else ()
         known = self.svc.guard.known_secrets
         label = who.person.label if who.person else ""
+        tool = tool_of(provider, surface)
+
+        def by_rule(texts: list[str], unread: bool) -> str:
+            """The rules on models: nothing can be taken to another one here.
+
+            Returns:
+                Why the message must not go; empty when it may.
+            """
+            if who.person is None or gw.id in self.gws.paused:
+                return ""
+            return model_rules.of_message(
+                gw.gateway, who.person, tool, texts, unread, policy=policy, known=known, own=own
+            )
 
         def read(message: bytes) -> bytes | None:
             events, record = checks.event_rows(gw.id, label, provider, "")
-            stops = False
+            stops, texts, unread = False, [], False
             try:
                 body = wire.read(
                     message, head.header("content-type"), anything.inner_encoding(head)
                 )
             except wire.Unreadable as e:
-                stops = checks.unread(policy, "anything", record, {"why": str(e)})
+                stops, unread = checks.unread(policy, "anything", record, {"why": str(e)}), True
             else:
+                texts, unread = body.texts, bool(body.unread)
                 if body.unread:
                     stops = checks.unread(policy, "unread_content", record, {"kinds": body.unread})
                 level = levels.open_(policy, own)
@@ -1017,6 +1040,13 @@ class ProxyService:
                     personal=level.counts(body.texts) if level is not None else None,
                 )
                 stops = stops or block is not None
+            if why := by_rule(texts, unread):
+                stops = True
+                events.append(
+                    checks.gateway_event(
+                        gw.id, label, model_rules.CONTROL, why, {"provider": provider}
+                    )
+                )
             if events and gw.id:
                 for e in events:
                     e["details"].update(surface=surface, host=head.host)
@@ -1553,6 +1583,7 @@ class ProxyService:
             check_model=found.check_model,
             kind=kind,
             surface=found.surface,
+            blind=found.blind or bool(found.unread),
         )
         checked.fingerprint = (
             found.fingerprint

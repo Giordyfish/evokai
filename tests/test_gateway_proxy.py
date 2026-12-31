@@ -26,7 +26,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from mitmproxy import certs
 
-from evokai.gateway import scan, wire
+from evokai.gateway import ending, scan, wire
 from evokai.gateway.proxy import ca, catalogue, identity
 from evokai.gateway.proxy.adapters import Answer, FormatUnknown, Request, Rewrite
 from evokai.gateway.proxy.adapters import anthropic as a_anthropic
@@ -46,6 +46,7 @@ from tests.proxy_harness import (
     proxy_ca,
     serve_upstream,
 )
+from tests.some import some
 
 OPERATOR_KEY = "evk_op_gateway_tests_operator_key_0123456789"  # gitleaks:allow
 OP = {"Authorization": f"Bearer {OPERATOR_KEY}"}
@@ -736,6 +737,20 @@ async def test_what_cannot_be_read_follows_its_control(gate: Gate, mode: str) ->
         assert found == ([] if mode == "off" else [("input.unread", "claude.chat", "logged")])
 
 
+async def test_a_rule_on_what_is_not_read_holds_for_every_format(gate: Gate) -> None:
+    await gate.learn_desktop()
+    await gate.policy({"modes": {"input.unread": "off"}})
+    broken = req("POST", "claude.ai", chat_path(), b"\x00\xff\x13", cookie=cookie())
+    assert (await gate.send(broken)).verdict is None
+    rule = {"name": "Read or nothing", "when": {"data": ["unread"]}, "then": "refuse"}
+    r = await gate.env.client.put(f"{GW}/{gate.id}/model-rules", json={"items": [rule]}, headers=OP)
+    assert r.status_code == 200, r.text
+    assert (await gate.send(broken)).verdict is not None
+    known = {"prompt": "hello", "attachments": [], "files": []}
+    said = req("POST", "claude.ai", chat_path(), known, cookie=cookie())
+    assert (await gate.send(said)).verdict is None
+
+
 async def test_an_unread_request_still_needs_a_person_and_an_allowed_tool(gate: Gate) -> None:
     broken = req("POST", "claude.ai", chat_path(), b"\x00\xff\x13", cookie=cookie())
     d = await gate.send(broken)
@@ -1030,6 +1045,38 @@ async def test_end_to_end_claude_code_identity_usage_and_refusal(tmp_path: Path)
             ("blocked", 0, 0),
             ("forwarded", 142, 7),
         ]
+
+
+async def test_end_to_end_a_revoked_key_ends_the_answer_being_streamed(tmp_path: Path) -> None:
+    async with stack(tmp_path) as s, s.client() as pc:
+        svc = s.gate.env.svc
+        svc.gateway = s.gate.proxy.gws  # one instance does both here
+        auth = {"user-agent": fx.CLI_UA, "authorization": f"Bearer {fx.ACCESS_TOKEN}"}
+        await pc.get("https://api.anthropic.com/api/oauth/profile", headers=auth)
+        s.up.delay = 0.4
+        got = b""
+        key = None
+        with contextlib.suppress(httpx.HTTPError):
+            async with pc.stream(
+                "POST",
+                "https://api.anthropic.com/v1/messages",
+                json=fx.messages_body("hello"),
+                headers=auth,
+            ) as r:
+                assert r.status_code == 200
+                async for chunk in r.aiter_raw():
+                    got += chunk
+                    if key is None:
+                        (held,) = svc.gateway.running._held
+                        key = await svc.store.applications.key(held)
+                        assert await ending.revoke(svc, some(key))
+        whole = b"".join(fx.ANTHROPIC_SSE)
+        assert key is not None and got and whole.startswith(got) and len(got) < len(whole)
+        for _ in range(100):  # the engine hears of the closed connection a moment later
+            if not svc.gateway.running._held:
+                break
+            await asyncio.sleep(0.02)
+        assert not svc.gateway.running._held  # and nothing is kept of it
 
 
 async def test_end_to_end_a_token_refresh_identifies_the_cli(tmp_path: Path) -> None:

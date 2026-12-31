@@ -27,6 +27,9 @@ describe('the first-use notice', () => {
 describe('the viewed by line', () => {
   it('names who, when and why', () => {
     const line = viewedLine(inspection)
+    const access = viewedLine({ ...inspection, kind: 'access', reason: '' })
+    expect(access).toContain(inspection.by)
+    expect(access).not.toBe(line)
     expect(line.startsWith('Viewed by olga@example.com on ')).toBe(true)
     expect(line.endsWith(': Checking a change to the caps reported by finance')).toBe(true)
     setLocale('it')

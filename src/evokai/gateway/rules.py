@@ -1,7 +1,8 @@
 """What holds for one tool or one person of a gateway, over the gateway's own policy.
 
-The same rules at every step, the nearest first: the person's, the tool's, the gateway's (its
-group of people), then the system policy's defaults. A rule names little: whether personal data is
+The same rules at every step, the nearest first: the person's, their profiles'
+(``evokai.gateway.profiles``), the tool's, the gateway's (its group of people), then the system
+policy's defaults. A rule names little: whether personal data is
 hidden and how much is looked for, whether secrets are, the other controls and their lists, the
 instructions added to every conversation, whether the tool may be used, the token caps. The system
 policy's minimums and what it or the gateway locks hold whatever a rule says
@@ -42,6 +43,12 @@ Control = Annotated[str, AfterValidator(_ruled)]
 Lines = Annotated[
     list[Annotated[str, Field(max_length=300)]], Field(max_length=200), AfterValidator(_lines)
 ]
+
+Names = Annotated[
+    list[Annotated[str, Field(max_length=64)]], Field(max_length=100), AfterValidator(_lines)
+]
+SERVERS_OWN = ("skills",)
+"""The parts of a person's rules a computer never sees as such."""
 
 
 class Rules(BaseModel):
@@ -118,6 +125,19 @@ class PersonRules(Rules):
     tokens_per_day: int | None = Field(default=None, ge=0)
     """Their daily cap instead of the gateway's; 0: none."""
     tokens_per_month: int | None = Field(default=None, ge=0)
+    skills: Names | None = None
+    """The company's skills they get besides those for everyone (``evokai.gateway.skills``)."""
+
+    def for_computer(self) -> dict[str, Any]:
+        """The rules a computer applies by itself.
+
+        A computer refuses all the rules at a word it does not know: what the server works out for
+        it (``SERVERS_OWN``) is left out here.
+
+        Returns:
+            Only what is set.
+        """
+        return {k: v for k, v in self.stored().items() if k not in SERVERS_OWN}
 
     def stored(self) -> dict[str, Any]:
         """The rules as they are kept.
@@ -171,6 +191,17 @@ def of_person(raw: Any) -> PersonRules:
     return rules if isinstance(rules, PersonRules) else PersonRules()
 
 
+def own(settings: dict[str, Any], person: Any) -> PersonRules:
+    """What holds for a person on a gateway: their own rules, over those of their profiles.
+
+    Returns:
+        The rules.
+    """
+    from evokai.gateway import profiles
+
+    return profiles.rules_of(settings, person, of_person(getattr(person, "rules", None)))
+
+
 def of_desktops(settings: dict[str, Any]) -> DesktopRules:
     """What a gateway decides for its computers.
 
@@ -189,7 +220,7 @@ def blocked(settings: dict[str, Any], person: Any, tool: str) -> bool:
     Returns:
         True when it is blocked for them.
     """
-    said = (of_person(getattr(person, "rules", None)).tools or {}).get(tool)  # type: ignore[arg-type]
+    said = (own(settings, person).tools or {}).get(tool)  # type: ignore[arg-type]
     if said is not None:
         return said == "block"
     return tool in (settings.get("blocked_tools") or [])
@@ -215,14 +246,16 @@ def cap(settings: dict[str, Any], person: Any, field: str) -> int:
     Returns:
         The cap (0: none).
     """
-    own = getattr(of_person(getattr(person, "rules", None)), field)
-    return int(own if own is not None else settings.get(field) or 0)
+    said = getattr(own(settings, person), field)
+    return int(said if said is not None else settings.get(field) or 0)
 
 
 def policy(
     guard: Any, gw: Any, person: Any = None, tool: str = "", *, sure: bool = True
 ) -> Effective:
     """The policy of a request: the system's, the gateway's, the tool's, then the person's.
+
+    A person's profiles count with their own rules (``own``).
 
     Args:
         guard: The guard.
@@ -240,7 +273,7 @@ def policy(
     over: dict[str, Any] = {}
     for part in (
         said.security(),
-        of_person(getattr(person, "rules", None)).security(),
+        own(settings, person).security(),
     ):
         over = merge(over, part)
     found = guard.policy(gw, SimpleNamespace(security=over)) if over else guard.policy(gw)

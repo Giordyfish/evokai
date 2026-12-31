@@ -109,6 +109,10 @@ class Settings(BaseSettings):
     # Models
     model_allow: list[str] = Field(default_factory=lambda: ["bedrock:eu.*", "test:*", "function:*"])
     """Glob patterns over ``provider:model``. Anything else is refused (e.g. Bedrock global.*)."""
+    model_slow_seconds: float = Field(default=0, ge=0, le=600)
+    """``EVOKAI_MODEL_SLOW_SECONDS``: a model whose streamed answers start later than this, three
+    times in two minutes, rests like a failing one (``evokai.llm.rest``). 0: slowness never
+    counts."""
     aws_region: str = "eu-north-1"
     providers_file: str | None = None
     """``EVOKAI_PROVIDERS_FILE``: a YAML file that adds to or overrides the built-in provider

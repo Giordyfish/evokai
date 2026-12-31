@@ -129,3 +129,12 @@ def mark_sources(text: str, mark: Callable[[str, str], str]) -> str:
         The result without its block lines.
     """
     return _BLOCK.sub(lambda mt: mark(mt.group(2), mt.group(1)), text)
+
+
+def passages_of(text: str) -> list[tuple[str, str]]:
+    """The passages of a stored tool result.
+
+    Returns:
+        (source, passage), in order.
+    """
+    return [(mt.group(1), mt.group(2)) for mt in _BLOCK.finditer(text)]

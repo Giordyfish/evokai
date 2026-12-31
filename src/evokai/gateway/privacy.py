@@ -161,7 +161,9 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
 
     Returns:
         gateway, people (their keys, never the secret), requests, securityEvents, computers
-        (with Evokai Desktop), computerKeys (of those joined by signing in, never the secret),
+        (with Evokai Desktop), mcpServers (of their AI tools), computerKeys (of those
+        joined by signing in, never the secret),
+        companyDirectory (what the company's directory says of them),
         dataConnections, dataRequests, proxyIdentities (never the credential's digest).
     """
     async with db.session() as s:
@@ -192,6 +194,14 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         connections = (await s.execute(q)).scalars().all()
         q = sa.select(w).where(_mine(w, gateway.id, p)).order_by(w.created_at)
         waiting = (await s.execute(q)).scalars().all()
+        v = m.DesktopMcpServer
+        q = sa.select(v).where(_mine(v, gateway.id, p)).order_by(v.first_seen)
+        servers = (await s.execute(q)).scalars().all()
+        u, dg, dm = m.DirectoryUser, m.DirectoryGroup, m.DirectoryMember
+        ids = [k.directory_id for k in p.keys if k.directory_id]
+        theirs = (await s.execute(sa.select(u).where(u.id.in_(ids)))).scalars().all()
+        q = sa.select(dm.user_id, dg.name).join(dg, dg.id == dm.group_id).where(dm.user_id.in_(ids))
+        in_groups = (await s.execute(q.order_by(dg.name))).all()
     return {
         "gateway": gateway.slug,
         "people": [
@@ -204,8 +214,20 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
                 "lastUsedAt": _iso(k.last_used_at),
                 "revokedAt": _iso(k.revoked_at),
                 "rules": k.rules or {},
+                "directory": k.directory or {},
             }
             for k in p.keys
+        ],
+        "companyDirectory": [
+            {
+                "externalId": x.external_id,
+                **(x.profile or {}),
+                "active": x.active,
+                "groups": [name for user_id, name in in_groups if user_id == x.id],
+                "createdAt": _iso(x.created_at),
+                "updatedAt": _iso(x.updated_at),
+            }
+            for x in theirs
         ],
         "requests": [
             {
@@ -250,6 +272,18 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
                 "lastSeen": _iso(x.seen_at),
             }
             for x in computers
+        ],
+        "mcpServers": [
+            {
+                "tool": x.tool,
+                "name": x.name,
+                "kind": x.kind,
+                "target": x.target,
+                "state": x.state,
+                "firstSeen": _iso(x.first_seen),
+                "lastSeen": _iso(x.last_seen),
+            }
+            for x in servers
         ],
         "computerKeys": [
             {"prefix": f"evk_pc_{x.prefix}", "createdAt": _iso(x.created_at)} for x in logins
@@ -299,7 +333,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
     """
     pseudonym = f"erased:{new_id()[:8]}"
     async with db.session() as s:
-        r, e, i, k, c, g, n, t, w = (
+        r, e, i, k, c, g, n, t, w, v = (
             m.GatewayRequest,
             m.SecurityEvent,
             m.ProxyIdentity,
@@ -309,6 +343,7 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             m.DataConnection,
             m.DataToken,
             m.DataRequest,
+            m.DesktopMcpServer,
         )
         people = 0
         if p.key_ids:
@@ -316,10 +351,16 @@ async def erase_person(db: Any, gateway: m.Application, p: Person) -> dict[str, 
             await s.execute(
                 sa.update(k).where(mine, k.revoked_at.is_(None)).values(revoked_at=utcnow())
             )
-            res = await s.execute(sa.update(k).where(mine).values(label=ERASED_LABEL, email=None))
+            res = await s.execute(
+                sa
+                .update(k)
+                .where(mine)
+                .values(label=ERASED_LABEL, email=None, directory=None, directory_id=None)
+            )
             people = int(getattr(res, "rowcount", 0) or 0)
             await s.execute(sa.delete(c).where(c.key_id.in_(p.key_ids)))
             await s.execute(sa.delete(g).where(g.key_id.in_(p.key_ids)))
+            await s.execute(sa.delete(v).where(_mine(v, gateway.id, p)))
             ids = sa.select(n.id).where(_mine(n, gateway.id, p))
             await s.execute(sa.delete(t).where(t.connection_id.in_(ids)))
             await s.execute(sa.delete(n).where(_mine(n, gateway.id, p)))

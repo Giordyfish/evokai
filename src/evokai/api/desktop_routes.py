@@ -17,10 +17,11 @@ from evokai import audit
 from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import operator
 from evokai.data_door.texts import language
-from evokai.desktop import profile
+from evokai.desktop import company_skills, profile
 from evokai.desktop.check import Check
 from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
+from evokai.gateway import mcp_servers
 from evokai.gateway.ai_services import AiBlocks
 from evokai.gateway.force import When
 from evokai.gateway.rules import Rules
@@ -475,7 +476,8 @@ async def look_at_company(body: Invitation, desk: Desk) -> dict[str, Any]:
     """Who a code is from and what they would decide, before joining (nothing changes).
 
     Returns:
-        company, group, person, server, desktop (pause, chats, version).
+        company, group, person, server, desktop (pause, chats, version), mcp (whether it asks
+        which MCP servers the AI tools have), skills (whether it installs its own by itself).
     """
     return _look(*await desk.company.look(*body.link(desk)))
 
@@ -484,6 +486,8 @@ def _look(at: str, said: dict[str, Any]) -> dict[str, Any]:
     return {
         **{k: said[k] for k in ("company", "group", "person", "desktop")},
         "server": urlsplit(at).hostname,
+        "mcp": mcp_servers.of(said).inventory,
+        "skills": (said.get("skills") or {}).get("install") == "auto",
     }
 
 
@@ -607,6 +611,72 @@ async def leave_company(desk: Desk) -> dict[str, Any]:
     else:
         await desk.company.leave()
     return await desk.view()
+
+
+@router.get("/skills")
+async def company_skills_here(desk: Desk) -> dict[str, Any]:
+    """The skills the company offers this person's coding tools.
+
+    Returns:
+        auto, news, readers, items (``evokai.desktop.company_skills.Skills.view``).
+    """
+    return desk.company.skills.view()
+
+
+@router.get("/skills/{name}")
+async def read_company_skill(name: str, version: int, desk: Desk) -> dict[str, Any]:
+    """What is in a skill, before the person's yes: every file, and what it can run.
+
+    Returns:
+        name, version, sha256, files, runs.
+    """
+    files = await desk.company.skill_files(name, version)
+    return {
+        "name": name,
+        "version": version,
+        "sha256": desk.company.skills.offered[name]["sha256"],
+        **company_skills.describe(files),
+    }
+
+
+class SkillYes(BaseModel):
+    """The version the person read."""
+
+    model_config = ConfigDict(extra="forbid")
+    version: int
+
+
+@router.put("/skills/{name}")
+async def install_company_skill(name: str, body: SkillYes, desk: Desk) -> dict[str, Any]:
+    """Install a skill, or its new version, after the person's yes.
+
+    Returns:
+        As ``GET /v1/desktop/skills``.
+    """
+    await desk.company.install_skill(name, body.version)
+    return desk.company.skills.view()
+
+
+@router.delete("/skills/{name}")
+async def refuse_company_skill(name: str, desk: Desk) -> dict[str, Any]:
+    """Not this skill: it is taken away, and asked again at its next version.
+
+    Returns:
+        As ``GET /v1/desktop/skills``.
+    """
+    await desk.company.refuse_skill(name)
+    return desk.company.skills.view()
+
+
+@router.post("/skills/seen")
+async def seen_company_skills(desk: Desk) -> dict[str, Any]:
+    """The person read which skills the company's rule installed.
+
+    Returns:
+        As ``GET /v1/desktop/skills``.
+    """
+    desk.company.skills.seen()
+    return desk.company.skills.view()
 
 
 @router.get("/program")

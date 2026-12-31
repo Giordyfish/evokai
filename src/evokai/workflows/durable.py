@@ -159,12 +159,14 @@ class DurableAgents:
         """
         from pydantic_ai_harness.pgtask import PGTaskDurability
 
+        from evokai.environments import enter
         from evokai.sessions.runs import AgentRunner, Attachment
 
         svc = self.svc
         app = await svc.store.applications.get(payload["applicationId"])
         if app is None:
             raise ValueError("unknown application")
+        enter(payload.get("environment"))
         agent = await svc.agents.active(app.id, payload["agent"])
         if payload.get("outputSchema") is not None:
             agent = agent.model_copy(update={"output_schema": payload["outputSchema"]})

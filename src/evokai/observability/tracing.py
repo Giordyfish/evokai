@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from evokai import environments
 from evokai.core.util import new_id, utcnow
 from evokai.guard import pii, secrets
 from evokai.inheritance import defaults_of
@@ -342,6 +343,7 @@ class Trace:
             "subject_key": self.subject_key[:16],
             "agent_name": self.agent[:80],
             "agent_version": self.version[:40],
+            "environment": environments.current(),
             "mode": self.mode,
             "status": status[:16],
             "reason": (reason or None) and str(reason)[:40],

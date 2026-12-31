@@ -57,6 +57,9 @@ APPLICATION_FIELDS = (
     "redteam_gate",
     "redteam_min_score",
     "redteam_on_save",
+    "unanswered_questions",
+    "improvements",
+    "promote_min_pass_rate",
     "cost_alert_thresholds",
 )
 """Application settings a tool may change. Not here: credentials and webhook secrets, the webhook

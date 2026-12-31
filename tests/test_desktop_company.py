@@ -459,3 +459,17 @@ async def test_the_program_learns_who_decides_its_version(
         await pulse(desk)
         decided = [x for x in told if x["event"] == "policy"]
         assert decided[-1] == {"event": "policy", "company": "Acme", "version": "latest"}
+
+
+async def test_the_companys_rules_on_models_stop_a_request_here(desk: Desk, acme: Server) -> None:  # ruff: ignore[redefined-while-unused]
+    rule = {"name": "Sensitive stays in", "when": {"data": ["email"]}, "then": "refuse"}
+    acme.said = rules(model_rules=[rule])
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    sent = len(desk.sent)
+    refused = await desk.ask(f"write to {MAIL}")
+    assert (refused.status_code, "Sensitive stays in" in refused.text) == (451, True)
+    assert len(desk.sent) == sent
+    assert (await desk.ask("hello")).status_code == 200
+    await leave(desk)
+    await desk.ask(f"write to {MAIL}")
+    assert len(desk.sent) == sent + 2

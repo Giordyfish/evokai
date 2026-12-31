@@ -336,6 +336,9 @@ Mounted under `EVOKAI_BASE_PATH` (`/agent` by default). OpenAPI at `{base}/opena
 | * | `/v1/workflows/...` | server key | start a run, read or cancel it, list approvals and decide them for the application's users |
 | POST | `/v1/workflow-hooks/{app}/{workflow}` | the webhook's HMAC signature | start a run from an outside system |
 | GET/PUT/DELETE | `/v1/console/sso/config`, `/v1/console/users`, `/v1/console/audit` | deployment owner | the sign-in provider, console users, the whole audit log |
+| POST | `/v1/admin/person-view`, `/v1/console/users/{id}/view` | owner; deployment owner | [what a person has](configuration.md#what-a-person-has), worked out without a session of theirs, audited |
+| GET, PATCH, DELETE, POST | `/v1/console/directory[/people]`, `/v1/console/directory/tokens[/{id}]` | deployment owner | the company's [directory](directory.md): its tokens, its people, who may sign in |
+| GET, POST, PUT, PATCH, DELETE | `/scim/v2/Users[/{id}]`, `/scim/v2/Groups[/{id}]`, `/scim/v2/ServiceProviderConfig`, `/ResourceTypes`, `/Schemas` | the directory's token (`evk_scim_...`) | SCIM 2.0: people and groups provisioned |
 | GET, POST, DELETE | `/v1/session/connections[/{provider}[/start]]`, `/v1/session/connections/{provider}/complete` | session | the person's [connections](connectors/connections.md): list, start (the authorize URL), confirm (the callback's code), disconnect |
 | GET | `/v1/oauth/callback` | the provider's redirect (single-use state) | hold a connection's tokens until the starter confirms |
 | GET, DELETE | `/v1/connections[/{provider}]?subject=` | server key | a subject's connections |

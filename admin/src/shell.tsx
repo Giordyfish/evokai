@@ -41,6 +41,7 @@ import { Privacy } from './pages/Privacy'
 import { Providers } from './pages/Providers'
 import { Compliance } from './pages/Compliance'
 import { Security } from './pages/Security'
+import { Questions } from './pages/Questions'
 import { Traces } from './pages/Traces'
 import { Conversations } from './pages/Conversations'
 import { Setup } from './pages/Setup'
@@ -109,6 +110,8 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
         return <AppUsage app={app} />
       case 'traces':
         return <Traces app={app} id={id} q={route.q} />
+      case 'questions':
+        return <Questions app={app} id={id} q={route.q} />
       case 'conversations':
         return <Conversations app={app} id={id} q={route.q} />
       case 'security':

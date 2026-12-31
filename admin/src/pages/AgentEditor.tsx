@@ -4,10 +4,10 @@
  * Permissions, and the server refuses a definition that references it.
  */
 import type { ComponentChildren } from 'preact'
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { DiscardBtn, useUnsaved } from '../unsaved'
 
-import type { AgentDef, AgentItem, AgentVersion, Application, ConsoleApplication, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SecurityPolicy, SecurityView, SkillInfo } from '@client/core/types'
+import type { AgentDef, AgentItem, AgentVersion, Application, ConsoleApplication, Environment, GrantView, KnowledgeBase, McpServerInfo, ModuleRef, PromptVersion, SecurityPolicy, SecurityView, SkillInfo } from '@client/core/types'
 import { adminJson, describe, forApp } from '../api'
 import { type Fit, fitBadge, fitReasons } from '../fit'
 import { ago, day, modelName } from '../format'
@@ -19,11 +19,12 @@ import { Menu, type MenuItem, Pick, Tip } from '../pop'
 import { appHref, go, parseRoute, setTitle, useConsole, useLoad } from '../state'
 import { rulesOf, toRow, type RuleRow } from '../askRules'
 import { blankTool, type ClientTool, type ClientToolRow, fromRow, MAX_TOOLS, toolProblems, toRow as toolRow } from '../clientTools'
-import { Btn, DevNote, Field, Icon, Panel, ReadOnly, StatusTag, Switch, Tag } from '../ui'
+import { Btn, DevNote, Field, Icon, Panel, ReadOnly, Seg, StatusTag, Switch, Tag } from '../ui'
 import { AgentSecurity, SecuritySummary } from './AgentSecurity'
 import { type AgentCtx, AgentGroup, anyChanged, choose, DifferenceTags, Differences, effective, FollowSection } from './AgentSettings'
 import { CapabilityRows, capabilityBlocked } from './CapabilityRows'
 import { Loads } from './common'
+import { Environments, TestTag, versionLabel } from './Environments'
 import { Choices } from './SettingControl'
 import { systemUp } from './SettingRow'
 import { useNaming } from './Naming'
@@ -139,9 +140,16 @@ export function AgentEditor({ app, name }: { app: ConsoleApplication; name: stri
     const names = agents.map((a) => a.name)
     return { versions, grants, servers, skills, bases, prompts, application, security, settings, item, names, keys: new Map(keys.map((k) => [k.id, k.prefix])) }
   }, [app.id, name])
+  /** The version being edited: what people get, or the one in test. */
+  const [side, setSide] = useState<Environment>('production')
+  /** The section that is open, kept when what is in use changes. */
+  const place = useRef<Sec | null>(null)
   return (
     <Loads load={load} what={isNew ? t('what.newAgent') : name}>
-      {(d) => <Editor key={`${name}${d.versions[0]?.version ?? ''}`} app={app} data={d} isNew={isNew} reload={load.reload} />}
+      {(d) => {
+        const at = d.versions.some((v) => v.test && !v.active) ? side : 'production'
+        return <Editor key={[name, at, d.versions[0]?.version, d.versions.find((v) => v.active)?.version].join()} app={app} data={d} isNew={isNew} side={at} setSide={setSide} place={place} reload={load.reload} />
+      }}
     </Loads>
   )
 }
@@ -187,16 +195,19 @@ function ModelFit({ app, agent, model, brief }: { app: ConsoleApplication; agent
   )
 }
 
-function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: Data; isNew: boolean; reload: () => Promise<void> }) {
+function Editor({ app, data, isNew, side, setSide, place, reload }: { app: ConsoleApplication; data: Data; isNew: boolean; side: Environment; setSide: (e: Environment) => void; place: { current: Sec | null }; reload: () => Promise<void> }) {
   const c = useConsole()
   const api = forApp(app.id)
   const live = data.versions.find((v) => v.active) ?? data.versions[0]
-  const base: AgentDef = live ? { ...blank(), inherit: [], ...live.definition } : blank()
+  const tested = data.versions.find((v) => v.test && !v.active)
+  const from = side === 'test' && tested ? tested : live
+  const base: AgentDef = from ? { ...blank(), inherit: [], ...from.definition, name: live!.definition.name } : blank()
   const [draft, setDraft] = useState<AgentDef>(base)
   const savedDescription = data.item?.description ?? ''
   const [description, setDescription] = useState(savedDescription)
   const naming = useNaming()
-  const [sec, setSec] = useState<Sec>(() => (parseRoute().q.get('sec') as Sec | null) ?? 'ins')
+  const [sec, setSec] = useState<Sec>(() => place.current ?? (parseRoute().q.get('sec') as Sec | null) ?? 'ins')
+  place.current = sec
   // A link to a section of the agent that is already open.
   useEffect(() => {
     const open = () => {
@@ -307,7 +318,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
   const skillCount =
     draft.skills == null ? data.skills.filter((s) => skillGranted(g, s.name)).length : draft.skills.filter((s) => skillGranted(g, s)).length
 
-  const save = async (e?: Event): Promise<boolean> => {
+  const save = async (e?: Event, to: Environment = side): Promise<boolean> => {
     const btn = e?.currentTarget as Element | undefined
     setProblems(null)
     let body: AgentDef = draft
@@ -348,6 +359,16 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     }
     setSaving(true)
     try {
+      if (to === 'test') {
+        const kept = await api.admin.agents.putInTest(body)
+        // The description is not part of a version: it changes at once.
+        if (description.trim() !== savedDescription.trim()) await api.admin.agents.patch(base.name, { description: description.trim() })
+        done(btn)
+        toast(t(kept.created ? 'env.savedToTest' : 'ag.nothingNew'), t('env.peopleKeep'))
+        setSide('test')
+        await reload()
+        return true
+      }
       const r = await api.admin.agents.put({ ...body, description: description.trim() })
       sparkle(btn)
       done(btn)
@@ -364,6 +385,16 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
     }
   }
   useUnsaved(unsaved > 0 || textsChanged, { label: isNew ? draft.name || t('ag.newAgent') : base.name, save: () => save(), discard, own: true })
+
+  const putInTest = async (v: AgentVersion) => {
+    try {
+      await api.admin.environments.setTest(base.name, v.version)
+      toast(t('env.savedToTest'), t('env.peopleKeep'))
+      await reload()
+    } catch (err) {
+      toast(t('env.notDone'), describe(err), null)
+    }
+  }
 
   const restore = async (v: AgentVersion) => {
     try {
@@ -970,45 +1001,55 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
       </Panel>
     ),
     ver: (
-      <Panel title={t('ag.versions')}>
-        <ul class="vlist">
-          {data.versions.map((v, i) => {
-            const n = data.versions.length - i
-            const by =
-              v.createdBy === 'config'
-                ? t('ov.byConfig')
-                : v.createdBy === 'operator'
-                  ? t('ov.byOperator')
-                  : data.keys.get(v.createdBy ?? '')
-                    ? t('ov.byAdminKey', { prefix: data.keys.get(v.createdBy ?? '') })
-                    : t('ov.byAdminKeyBare')
-            return (
-              <li key={v.version} class={v.active ? 'live' : ''}>
-                <div style="display:flex;align-items:center;gap:10px">
-                  <b>v{n}</b>
-                  <code style="color:var(--mu)">{v.version.slice(0, 7)}</code>
-                  {v.active ? (
-                    <Tag tone="ok" dot>
-                      {t('ag.live')}
-                    </Tag>
-                  ) : null}
-                  {isLegacy(v.definition) ? <Tag tone="warn">{t('tpl.legacy')}</Tag> : null}
-                  <span style="margin-left:auto">
-                    {v.active ? null : (
-                      <Btn sm kind="ghost" onClick={() => void restore(v)}>
-                        {t('ag.restore')}
-                      </Btn>
-                    )}
-                  </span>
-                </div>
-                <small>
-                  {changes(data.versions[i + 1]?.definition, v.definition)}. {day(v.createdAt)}, {by}
-                </small>
-              </li>
-            )
-          })}
-        </ul>
-      </Panel>
+      <>
+        {isNew ? null : <Environments app={app} agent={base.name} label={(v) => versionLabel(data.versions, v)} onChanged={reload} />}
+        <Panel title={t('ag.versions')}>
+          <ul class="vlist">
+            {data.versions.map((v, i) => {
+              const n = data.versions.length - i
+              const by =
+                v.createdBy === 'config'
+                  ? t('ov.byConfig')
+                  : v.createdBy === 'operator'
+                    ? t('ov.byOperator')
+                    : data.keys.get(v.createdBy ?? '')
+                      ? t('ov.byAdminKey', { prefix: data.keys.get(v.createdBy ?? '') })
+                      : t('ov.byAdminKeyBare')
+              return (
+                <li key={v.version} class={v.active ? 'live' : ''}>
+                  <div style="display:flex;align-items:center;gap:10px">
+                    <b>v{n}</b>
+                    <code style="color:var(--mu)">{v.version.slice(0, 7)}</code>
+                    {v.active ? (
+                      <Tag tone="ok" dot>
+                        {t('ag.live')}
+                      </Tag>
+                    ) : null}
+                    <TestTag of={v.test ? 'test' : undefined} />
+                    {v.publishState === 'draft' ? <Tag title={t('rt.st.draftHint')}>{t('rt.st.draft')}</Tag> : null}
+                    {isLegacy(v.definition) ? <Tag tone="warn">{t('tpl.legacy')}</Tag> : null}
+                    <span style="margin-left:auto">
+                      {v.test || v.active ? null : (
+                        <Btn sm kind="ghost" disabled={!can} onClick={() => void putInTest(v)}>
+                          {t('env.putInTest')}
+                        </Btn>
+                      )}
+                      {v.active ? null : (
+                        <Btn sm kind="ghost" onClick={() => void restore(v)}>
+                          {t('ag.restore')}
+                        </Btn>
+                      )}
+                    </span>
+                  </div>
+                  <small>
+                    {changes(data.versions[i + 1]?.definition, v.definition)}. {day(v.createdAt)}, {by}
+                  </small>
+                </li>
+              )
+            })}
+          </ul>
+        </Panel>
+      </>
     ),
   }
   if (!secs.find((s) => s[0] === sec)) setSec('ins')
@@ -1043,14 +1084,29 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
       <TopInfo>
         {isNew ? null : <Orb name={base.name} size={26} />}
         <Tag tone={isNew || changedSomething ? 'vi' : 'ok'}>
-          {isNew ? t('ag.draft') : `${t('ag.liveV', { n: liveIndex })}${changedSomething ? t('ag.draftV', { n: vnum + 1 }) : ''}`}
+          {isNew ? t('ag.draft') : `${side === 'test' && tested ? `${t('env.test')} ${versionLabel(data.versions, tested.version)}` : t('ag.liveV', { n: liveIndex })}${changedSomething ? t('ag.draftV', { n: vnum + 1 }) : ''}`}
         </Tag>
+        {tested ? (
+          <Seg
+            options={['production', 'test'] as const}
+            labels={{ production: t('env.production'), test: t('env.test') }}
+            value={side}
+            onChange={(v) => {
+              if (!changedSomething || confirm(t('env.leaveChanges'))) setSide(v)
+            }}
+          />
+        ) : null}
       </TopInfo>
       <TopActions>
         {changedSomething && !isNew ? <DiscardBtn onDiscard={discard} /> : null}
+        {changedSomething && !isNew && side !== 'test' ? (
+          <Btn sm disabled={!can || saving} onClick={(e) => void save(e, 'test')}>
+            {t('env.saveToTest')}
+          </Btn>
+        ) : null}
         {isNew || changedSomething ? (
           <Btn sm kind="pri" check disabled={!can} busy={saving ? t('common.saving') : false} onClick={(e) => void save(e)}>
-            {isNew ? t('ag.create') : t('ag.saveAs', { n: vnum + 1 })}
+            {isNew ? t('ag.create') : side === 'test' ? t('env.saveToTest') : t('ag.saveAs', { n: vnum + 1 })}
           </Btn>
         ) : null}
         {isNew ? null : (
@@ -1097,7 +1153,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
             <Choices.Provider value={{ models: primaries, fallbacks: others.filter((x) => normalizeModel(x) !== normalizeModel(model)) }}>{sec === 'ver' ? panes[sec] : <ReadOnly when={!can}>{panes[sec]}</ReadOnly>}</Choices.Provider>
           </div>
         </Pane>
-        {!isNew && live && (base.channels ?? ['browser']).includes('browser') ? <Try app={app} agent={base} unsaved={changedSomething} /> : null}
+        {!isNew && live && (base.channels ?? ['browser']).includes('browser') ? <Try app={app} agent={base} environment={side} unsaved={changedSomething} /> : null}
         <Pane kind="side" label={t('st.settings')} cls="insp" tour="agent-preview">
           <Part title={t('ag.sec.own')} aside={go2('own', t('st.more'))}>
             <DifferenceTags ctx={ctx} />
@@ -1169,7 +1225,7 @@ function Editor({ app, data, isNew, reload }: { app: ConsoleApplication; data: D
           </p>
         </Pane>
       </Panes>
-      {!isNew && live ? <CasesBar app={app} agent={base.name} version={live.version} /> : null}
+      {!isNew && live ? <CasesBar app={app} agent={base.name} version={from!.version} live={live.version} /> : null}
     </>
   )
 }

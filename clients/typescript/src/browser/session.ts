@@ -39,6 +39,8 @@ import type {
   MemoryList,
   MemoryState,
   SessionInfo,
+  SourceCheck,
+  SourceCheckEvent,
   SpeechChoice,
   VoiceEngineKind,
 } from '../core/types'
@@ -53,6 +55,9 @@ import {
   type SpeechStreamEvent,
 } from './speech-server'
 import { localId, seen, SessionStore, type SessionState } from './store'
+
+/** Most times the outcome of a source check is asked for (each request waits for it, up to 25 seconds). */
+const CHECK_ASKS = 4
 
 /** Runs a custom client tool: gets the call's arguments (and the event); its return value is the result. */
 export type ClientToolHandler = (args: Record<string, unknown>, event: ClientToolEvent) => unknown
@@ -169,6 +174,7 @@ export class EvokaiSession {
   /** Turns whose stream this page reads (`chat`); any other running turn is followed by replay. */
   private readonly streamed = new Set<string>()
   private replaying: Promise<void> | null = null
+  private disposed = false
   /** Turns `stop` takes care of. */
   private readonly cancelled = new Set<string>()
   /** The freshest link of each made file this session asked for (`fileLink`). */
@@ -248,6 +254,22 @@ export class EvokaiSession {
     this.renderEvent(event)
     if (event.type === 'client_tool') void this.runTool(event)
     if (event.type === 'done' && event.messages?.length) this.opts.onMessages?.(event.messages, event)
+    if (event.type === 'done' && event.sourceCheck === 'pending' && event.turnId) void this.sourceCheck(event.turnId)
+  }
+
+  /** Fetch whether what was read supports a turn's answer, once it is known. Without an outcome nothing is marked. */
+  private async sourceCheck(turnId: string): Promise<void> {
+    try {
+      for (let i = 0; i < CHECK_ASKS && !this.disposed; i++) {
+        const r = await this.call<SourceCheck>('/v1/session/turns/' + encodeURIComponent(turnId) + '/source-check')
+        if (r.status === 'pending') continue
+        // The answer may be gone meanwhile (another conversation, a rewrite): the outcome is for that one only.
+        if (this.state.messages.some((m) => m.role === 'assistant' && m.turnId === turnId)) this.ingest({ type: 'source_check', ...r, turnId } as SourceCheckEvent)
+        return
+      }
+    } catch {
+      // Not known: the answer stays as it is, without marks.
+    }
   }
 
   /** Revoke the preview URLs no message shows any more (a reload, a new conversation, a refused rewrite). */
@@ -895,6 +917,7 @@ export class EvokaiSession {
 
   /** Abort streams and drop listeners. */
   dispose(): void {
+    this.disposed = true
     this.abort()
     this.listeners.clear()
   }

@@ -235,6 +235,39 @@ def open_(policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None
     return Level(extras, builtin, (*own, *(chosen.never if chosen else ())), words=chosen)
 
 
+def looking_for(types: frozenset[str], policy: Effective, own: tuple[str, ...] = ()) -> Level:
+    """A reading for some types, whatever the policy does with personal data.
+
+    What the policy leaves alone is left alone here too, and its fields and its local model find
+    the same as when they hide.
+
+    Args:
+        types: The types to find.
+        policy: The gateway's effective policy.
+        own: The person's own e-mail and name.
+
+    Returns:
+        The level.
+    """
+    s = policy.settings.pii
+    m = s.model if s else None
+    allow = frozenset((s.allow if s else None) or ())
+    builtin = frozenset(PII_TYPES) & types - allow
+    words = [w for o in own if "@" not in o for w in (o, *o.split())]
+    strong = m is not None and m.level == "strong" and policy.enforced("pii.model")
+    extras = Extras(
+        level="strong" if strong else "light",
+        types=types - frozenset(PII_TYPES),
+        builtin=builtin,
+        allow=allow,
+        declared_fields=m.fields if m else None,
+        keep=[*((m.keep if m else None) or ()), *own, *words, *NOT_PEOPLE],
+        memo=MEMO,
+        code=True,
+    )
+    return Level(extras, builtin, own)
+
+
 CODE_LINES = 0.3
 """Share of a text's lines written as code above which the whole text is code."""
 _LINE_NUMBER = re.compile(r"^[ \t]*\d+(?:\t|\u2192|: |\| )")

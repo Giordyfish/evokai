@@ -118,10 +118,19 @@ class ApiKey(Base):
     rules: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
     """What holds for a gateway person and not for their whole gateway
     (``evokai.gateway.rules.PersonRules``); None: nothing."""
+    directory: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON)
+    """What the company's directory says of a gateway person (``evokai.identity.directory``)."""
+    directory_id: Mapped[str | None] = mapped_column(ID)
+    """The person of the directory this gateway person is (``DirectoryUser``), once known."""
+    author: Mapped[str | None] = mapped_column(sa.String(80), index=True)
+    """Who made it (``evokai.identity.made_keys``); None: not known."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_used_at: Mapped[datetime | None] = mapped_column(TS)
     revoked_at: Mapped[datetime | None] = mapped_column(TS)
-    __table_args__ = (sa.Index("ix_evokai_api_keys_email", "email"),)
+    __table_args__ = (
+        sa.Index("ix_evokai_api_keys_email", "email"),
+        sa.Index("ix_evokai_api_keys_directory", "directory_id"),
+    )
 
 
 class AgentRecord(Base):
@@ -144,11 +153,36 @@ class AgentRecord(Base):
     makes no new version (``evokai.naming``)."""
     publish_state: Mapped[str | None] = mapped_column(sa.String(16))
     """None (published as usual), ``pending`` (saved, waiting for its red team run before it is
-    published) or ``blocked`` (its security score is below the application's gate)."""
+    published), ``blocked`` (its security score is below the application's gate) or ``draft``
+    (kept aside to be tried, never published)."""
     """Who saved it: ``config`` (the config file), ``operator``, or the id of the admin key."""
     __table_args__ = (
         sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_agent_version"),
         sa.Index("ix_evokai_agents_agent_id", "application_id", "agent_id"),
+    )
+
+
+class AgentEnvironment(Base):
+    """The version an environment of an agent points to (``evokai.environments``).
+
+    ``production`` follows the active version, which stays the truth: its row says which version
+    a rollback goes back to. An agent never changed since the upgrade has none.
+    """
+
+    __tablename__ = "evokai_agent_environments"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    agent_name: Mapped[str] = mapped_column(sa.String(80))
+    environment: Mapped[str] = mapped_column(sa.String(16))
+    """``production`` or ``test``."""
+    version: Mapped[str] = mapped_column(sa.String(40))
+    previous_version: Mapped[str | None] = mapped_column(sa.String(40))
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_by: Mapped[str] = mapped_column(sa.String(200), default="", server_default="")
+    __table_args__ = (
+        sa.UniqueConstraint(
+            "application_id", "agent_name", "environment", name="uq_evokai_agent_environment"
+        ),
     )
 
 
@@ -253,6 +287,10 @@ class Session(Base):
     client_tools: Mapped[list[dict[str, Any]] | None] = mapped_column(sa.JSON)
     """Custom client tools the session token declared (``evokai.tools.custom``): too big for the
     token, kept with the conversation and replaced by a later mint that sends them."""
+    environment: Mapped[str] = mapped_column(
+        sa.String(16), default="production", server_default="production"
+    )
+    """``production`` or ``test``, chosen by the application's backend (``evokai.environments``)."""
     status: Mapped[str] = mapped_column(sa.String(16), default="active")
     last_seq: Mapped[int] = mapped_column(sa.Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
@@ -497,6 +535,10 @@ class UsageRecord(Base):
     dedup_key: Mapped[str | None] = mapped_column(sa.String(200))
     """Set for a call that may be presented twice (a durable step's model call replayed after a
     resume): the second record with the same key is not written."""
+    environment: Mapped[str] = mapped_column(
+        sa.String(16), default="production", server_default="production"
+    )
+    """What was being served (``evokai.environments``)."""
     __table_args__ = (
         sa.Index("ix_evokai_usage_app_time", "application_id", "created_at"),
         sa.Index("ix_evokai_usage_subject_time", "application_id", "subject", "created_at"),
@@ -592,6 +634,63 @@ class DesktopLogin(Base):
     used_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     """When the computer last sent what happened (None: it has not joined yet, or never did)."""
     __table_args__ = (sa.Index("ix_evokai_desktop_logins_key", "key_id"),)
+
+
+class DesktopMcpServer(Base):
+    """An MCP server in the settings of an AI tool, on a computer that joined a gateway.
+
+    Names only (``evokai.gateway.mcp_servers``), and only while the gateway's list is on.
+    """
+
+    __tablename__ = "evokai_desktop_mcp_servers"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    key_id: Mapped[str] = mapped_column(ID)
+    """The person's gateway key."""
+    computer_id: Mapped[str] = mapped_column(ID)
+    tool: Mapped[str] = mapped_column(sa.String(24))
+    server: Mapped[str] = mapped_column(sa.String(270))
+    """What a decision is about: ``remote:<host>`` or ``local:<program>:<name>``."""
+    name: Mapped[str] = mapped_column(sa.String(80))
+    kind: Mapped[str] = mapped_column(sa.String(8))
+    """``local`` or ``remote``."""
+    target: Mapped[str] = mapped_column(sa.String(255))
+    """The program's name, or the host."""
+    state: Mapped[str] = mapped_column(sa.String(8))
+    """``on``, ``blocked``, ``cannot`` (blocked, where Evokai changes no settings) or ``gone``."""
+    first_seen: Mapped[datetime] = mapped_column(TS)
+    last_seen: Mapped[datetime] = mapped_column(TS)
+    __table_args__ = (
+        sa.UniqueConstraint("computer_id", "tool", "server", name="uq_evokai_desktop_mcp_server"),
+        sa.Index("ix_evokai_desktop_mcp_servers_app", "application_id"),
+    )
+
+
+class CompanySkill(Base):
+    """A version of a skill a gateway publishes for its people's coding tools; never changed.
+
+    What is offered now is in the gateway's settings (``evokai.gateway.skills``).
+    """
+
+    __tablename__ = "evokai_company_skills"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    name: Mapped[str] = mapped_column(sa.String(64))
+    version: Mapped[int] = mapped_column(sa.Integer)
+    description: Mapped[str] = mapped_column(sa.String(1024))
+    files: Mapped[list[Any]] = mapped_column(sa.JSON)
+    """path and content of each, ``SKILL.md`` among them."""
+    sha256: Mapped[str] = mapped_column(sa.String(64))
+    findings: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """What the guard's rules found and the publisher accepted."""
+    note: Mapped[str] = mapped_column(sa.String(500), default="")
+    created_by: Mapped[str] = mapped_column(sa.String(255))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_company_skill"),
+    )
 
 
 class DataClient(Base):
@@ -890,9 +989,72 @@ class ConsoleUser(Base):
     roles: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
     """The roles of the last sign-in: application slug (or ``*``) → owner, operator or viewer."""
     disabled: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    directory_id: Mapped[str | None] = mapped_column(ID)
+    """The person of the directory they are (``DirectoryUser``), once known."""
+    object_id: Mapped[str | None] = mapped_column(sa.String(100))
+    """Microsoft's ``oid`` at the last sign-in: the same in every application of a tenant."""
+    verified_email: Mapped[str | None] = mapped_column(sa.String(320))
+    """The e-mail of the last sign-in, only when the provider said it is verified."""
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_login_at: Mapped[datetime | None] = mapped_column(TS)
     __table_args__ = (sa.UniqueConstraint("issuer", "sub", name="uq_evokai_console_user"),)
+
+
+class DirectoryUser(Base):
+    """A person the company's directory provisions (SCIM, ``evokai.identity.directory``).
+
+    One the directory deletes stays as a mark, without a name or an e-mail: it goes on refusing
+    their sign-ins.
+    """
+
+    __tablename__ = "evokai_directory_users"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    external_id: Mapped[str | None] = mapped_column(sa.String(300))
+    user_key: Mapped[str | None] = mapped_column(sa.String(300), unique=True)
+    """The user name in lower case; None once deleted."""
+    email: Mapped[str | None] = mapped_column(sa.String(300))
+    """The work e-mail in lower case; None once deleted."""
+    profile: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """What the directory said (``evokai.identity.scim.User``)."""
+    active: Mapped[bool] = mapped_column(sa.Boolean, default=True)
+    console_kept: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    """Deactivated while they were the last way into the console: that alone was left to them."""
+    marks: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """Once deleted: keyed hashes of their e-mails."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(TS)
+    version: Mapped[int] = mapped_column(sa.Integer, default=1)
+    """Counts the changes: one made on a state that is not the last one is refused."""
+    __mapper_args__ = {"version_id_col": version}  # ruff: ignore[mutable-class-default]
+    __table_args__ = (
+        sa.Index("ix_evokai_directory_users_external", "external_id", unique=True),
+        sa.Index("ix_evokai_directory_users_email", "email"),
+    )
+
+
+class DirectoryGroup(Base):
+    """A group the company's directory provisions."""
+
+    __tablename__ = "evokai_directory_groups"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    external_id: Mapped[str | None] = mapped_column(sa.String(300))
+    name: Mapped[str] = mapped_column(sa.String(300))
+    name_key: Mapped[str] = mapped_column(sa.String(300), unique=True)
+    """The name in lower case."""
+    external_key: Mapped[str | None] = mapped_column(sa.String(300), index=True)
+    """The external id in lower case."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+
+
+class DirectoryMember(Base):
+    """Who is in a group of the directory."""
+
+    __tablename__ = "evokai_directory_members"
+    group_id: Mapped[str] = mapped_column(ID, primary_key=True)
+    user_id: Mapped[str] = mapped_column(ID, primary_key=True)
+    __table_args__ = (sa.Index("ix_evokai_directory_members_user", "user_id"),)
 
 
 class ConsoleSetting(Base):
@@ -1087,6 +1249,10 @@ class Trace(Base):
     content: Mapped[str] = mapped_column(sa.String(8), default="none")
     """What content the spans hold: ``none``, ``masked`` or ``full``."""
     spans: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    environment: Mapped[str] = mapped_column(
+        sa.String(16), default="production", server_default="production"
+    )
+    """What was being served (``evokai.environments``)."""
     __table_args__ = (
         sa.Index("ix_evokai_traces_app_time", "application_id", "started_at"),
         sa.Index(
@@ -1111,6 +1277,119 @@ class ReviewNote(Base):
     author: Mapped[str] = mapped_column(sa.String(200), default="")
     created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
     __table_args__ = (sa.Index("ix_evokai_review_notes_session", "application_id", "session_id"),)
+
+
+class AnswerCheck(Base):
+    """Whether what was read supports an answer (``evokai.quality.sources``), one per turn."""
+
+    __tablename__ = "evokai_answer_checks"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    """The turn (or server run)."""
+    application_id: Mapped[str] = mapped_column(ID)
+    session_id: Mapped[str | None] = mapped_column(ID)
+    subject: Mapped[str] = mapped_column(SUBJECT)
+    agent_name: Mapped[str] = mapped_column(sa.String(80), default="")
+    agent_version: Mapped[str] = mapped_column(sa.String(40), default="")
+    mode: Mapped[str] = mapped_column(sa.String(8), default="monitor")
+    status: Mapped[str] = mapped_column(sa.String(12))
+    """``checked`` or ``not_checked``."""
+    reason: Mapped[str | None] = mapped_column(sa.String(16))
+    """Why it was not checked: model, limit, protection, timeout, reply, error."""
+    claims: Mapped[int] = mapped_column(sa.Integer, default=0)
+    supported: Mapped[int] = mapped_column(sa.Integer, default=0)
+    unsupported: Mapped[int] = mapped_column(sa.Integer, default=0)
+    unchecked: Mapped[int] = mapped_column(sa.Integer, default=0)
+    items: Mapped[list[Any] | None] = mapped_column(sa.JSON)
+    """The unsupported sentences: text and note (empty when the conversation is not stored by
+    Evokai, masked like it otherwise), why, source."""
+    model: Mapped[str] = mapped_column(sa.String(200), default="")
+    latency_ms: Mapped[int] = mapped_column(sa.Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.Index("ix_evokai_answer_checks_app", "application_id", "created_at"),
+        sa.Index("ix_evokai_answer_checks_session", "session_id"),
+    )
+
+
+class QuestionGroup(Base):
+    """Unanswered questions on one subject (``evokai.quality.questions``).
+
+    The only text it has is the draft a person of the console wrote.
+    """
+
+    __tablename__ = "evokai_question_groups"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    status: Mapped[str] = mapped_column(sa.String(8), default="open")
+    """``open``, ``solved`` (a new question opens it again) or ``ignored``."""
+    decided_at: Mapped[datetime | None] = mapped_column(TS)
+    decided_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    draft: Mapped[dict[str, Any] | None] = mapped_column(sa.JSON(none_as_null=True))
+    """A document being written to answer it: title, text, base, savedAt, savedBy."""
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (sa.Index("ix_evokai_question_groups_app", "application_id"),)
+
+
+class UnansweredQuestion(Base):
+    """A question the knowledge bases did not answer, masked for good (one per turn)."""
+
+    __tablename__ = "evokai_unanswered_questions"
+    id: Mapped[str] = mapped_column(ID, primary_key=True)
+    """The turn."""
+    application_id: Mapped[str] = mapped_column(ID)
+    group_id: Mapped[str] = mapped_column(ID)
+    session_id: Mapped[str] = mapped_column(ID)
+    subject: Mapped[str] = mapped_column(SUBJECT)
+    agent_name: Mapped[str] = mapped_column(sa.String(80), default="")
+    question: Mapped[str] = mapped_column(sa.Text)
+    subject_text: Mapped[str] = mapped_column(sa.Text)
+    """What it is about, for grouping: what the agent searched, else the question."""
+    signals: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """Why it is here: no_match, weak_match, unsupported, thumbs_down."""
+    vector: Mapped[bytes | None] = mapped_column(sa.LargeBinary)
+    vector_model: Mapped[str | None] = mapped_column(sa.String(140))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.Index("ix_evokai_unanswered_questions_app", "application_id", "created_at"),
+        sa.Index("ix_evokai_unanswered_questions_group", "group_id"),
+        sa.Index("ix_evokai_unanswered_questions_session", "session_id"),
+    )
+
+
+class Improvement(Base):
+    """Changes to an agent proposed from what went wrong (``evokai.quality.improvements``)."""
+
+    __tablename__ = "evokai_improvements"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    agent_name: Mapped[str] = mapped_column(sa.String(80))
+    base_version: Mapped[str] = mapped_column(sa.String(40))
+    """The active version it was drafted from: it applies to that one only."""
+    status: Mapped[str] = mapped_column(sa.String(16), default="drafting")
+    """``drafting``, ``ready``, ``empty`` (nothing to propose), ``failed``, ``applied`` or
+    ``dismissed``."""
+    reason: Mapped[str] = mapped_column(sa.String(32), default="")
+    """Why it failed or is empty."""
+    changes: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """Each change: id, field, name, before, after, why, cases, removes."""
+    dropped: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """Changes and cases left out, counted by reason."""
+    cases: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """Where the cases behind it are (key, kind, ref, sessions), never their text."""
+    chosen: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """The ids of the changes that were tried or applied."""
+    version: Mapped[str | None] = mapped_column(sa.String(40))
+    """The version made of the chosen changes."""
+    eval_run_id: Mapped[str | None] = mapped_column(ID)
+    """The test cases run on that version against the one before it."""
+    model: Mapped[str] = mapped_column(sa.String(120), default="")
+    created_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    decided_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    decided_at: Mapped[datetime | None] = mapped_column(TS)
+    __table_args__ = (
+        sa.Index("ix_evokai_improvements_agent", "application_id", "agent_name", "created_at"),
+    )
 
 
 class KnowledgeBase(Base):

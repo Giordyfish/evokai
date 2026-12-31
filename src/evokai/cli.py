@@ -445,6 +445,7 @@ def main(argv: list[str] | None = None) -> int:
                     end_sandboxes=svc.code.ender(svc.keyring)
                 )
                 traces = await svc.store.traces.purge()
+                await svc.store.quality.purge()
                 events = await svc.store.security_events.purge(settings.security_event_ttl_days)
                 entries = await svc.store.audit.purge(settings.audit_ttl_days)
                 documents = await svc.store.knowledge.purge()

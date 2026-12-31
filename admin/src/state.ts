@@ -10,13 +10,13 @@ import { t } from './i18n'
 
 export type Tab =
   | 'overview' | 'general' | 'defaults' | 'agents' | 'evals' | 'perms' | 'mcp' | 'connections' | 'channels' | 'skills' | 'prompts' | 'knowledge' | 'workflows' | 'approvals' | 'keys' | 'limits'
-  | 'usage' | 'traces' | 'conversations' | 'security' | 'privacy' | 'providers' | 'compliance' | 'audit'
+  | 'usage' | 'traces' | 'conversations' | 'questions' | 'security' | 'privacy' | 'providers' | 'compliance' | 'audit'
 export type Route =
   | { view: 'app'; app: string; tab: Tab; id: string | null; q: URLSearchParams }
   | { view: 'gateways'; gateway: string | null; tab: GwTab; q: URLSearchParams }
   | { view: 'apps' | 'setup' | 'playground' | 'usage' | 'health' | 'access' | 'policy' | 'modules' | 'proxy' | 'ai-use' | 'assistant' | 'preferences' | 'protection' | 'activity' | 'data' | 'program' | 'login' | 'states' | 'missing'; q: URLSearchParams }
 
-const TABS: Tab[] = ['overview', 'general', 'defaults', 'agents', 'evals', 'perms', 'mcp', 'connections', 'channels', 'skills', 'prompts', 'knowledge', 'workflows', 'approvals', 'keys', 'limits', 'usage', 'traces', 'conversations', 'security', 'privacy', 'providers', 'compliance', 'audit']
+const TABS: Tab[] = ['overview', 'general', 'defaults', 'agents', 'evals', 'perms', 'mcp', 'connections', 'channels', 'skills', 'prompts', 'knowledge', 'workflows', 'approvals', 'keys', 'limits', 'usage', 'traces', 'conversations', 'questions', 'security', 'privacy', 'providers', 'compliance', 'audit']
 
 export function parseRoute(hash = location.hash): Route {
   const [path = '', query = ''] = hash.replace(/^#\/?/, '').split('?')
