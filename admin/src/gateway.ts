@@ -3,7 +3,7 @@
  * their tool, and the employee notice. A gateway's policy is edited with the application policy routes, the gateway
  * named in `X-Evokai-Application` (see `src/pages/Gateways.tsx`).
  */
-import type { Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, GatewayUsage, ProxySettings, ProxySetup, ProxyStatus } from '@client/core/types'
+import type { CompanySkillCheck, CompanySkillFile, CompanySkills, CompanySkillText, Gateway, GatewayPerson, GatewayPersonRules, GatewayProvider, GatewayUsage, ProxySettings, ProxySetup, ProxyStatus } from '@client/core/types'
 import { baseUrl, consoleJson } from './api'
 
 /** The providers a gateway may enable when the service does not list them (the gateway list returns its own). */
@@ -43,7 +43,7 @@ export const GATEWAY_CONTROLS = ['input.secrets', 'pii.model', 'input.unread', '
 /** The agents' controls on a gateway: off until its policy, or the system's, chooses them. */
 export const GATEWAY_CHOSEN: readonly string[] = ['untrusted.injection', 'input.encoding', 'tools.policy', 'tools.egress', 'tools.loop', 'output.secrets', 'output.links']
 /** The tabs of a gateway's page, in their order. */
-export const GW_TABS = ['people', 'policy', 'usage', 'events', 'data', 'connect', 'notice'] as const
+export const GW_TABS = ['people', 'policy', 'usage', 'events', 'skills', 'data', 'connect', 'notice'] as const
 export type GwTab = (typeof GW_TABS)[number]
 
 const BASE = '/v1/admin/gateways'
@@ -62,6 +62,17 @@ export const gateways = {
     consoleJson<{ id: string; label: string; email: string | null }>('PATCH', `${one(id)}/people/${encodeURIComponent(keyId)}`, body),
   revoke: (id: string, keyId: string) => consoleJson<{ ok: boolean }>('DELETE', `${one(id)}/people/${encodeURIComponent(keyId)}`),
   usage: (id: string, days = 30) => consoleJson<GatewayUsage>('GET', `${one(id)}/usage?days=${days}`),
+  /** The company's skills for people's coding tools. */
+  skills: {
+    list: (id: string) => consoleJson<CompanySkills>('GET', `${one(id)}/skills`),
+    get: (id: string, name: string, version?: number) => consoleJson<CompanySkillText>('GET', `${one(id)}/skills/${name}${version ? `?version=${version}` : ''}`),
+    install: (id: string, install: CompanySkills['install']) => consoleJson<unknown>('PATCH', `${one(id)}/skills`, { install }),
+    check: (id: string, files: CompanySkillFile[]) => consoleJson<CompanySkillCheck>('POST', `${one(id)}/skills/check`, { files }),
+    publish: (id: string, name: string, body: { files: CompanySkillFile[]; note: string; everyone: boolean; accept: boolean }) =>
+      consoleJson<{ name: string; version: number; changed: boolean }>('PUT', `${one(id)}/skills/${name}`, body),
+    offer: (id: string, name: string, body: { version?: number; everyone?: boolean }) => consoleJson<unknown>('PATCH', `${one(id)}/skills/${name}`, body),
+    withdraw: (id: string, name: string) => consoleJson<unknown>('DELETE', `${one(id)}/skills/${name}`),
+  },
 }
 
 /** The gateway proxy (`/v1/admin/proxy`): what PCs need, its status page and its console settings. */

@@ -232,6 +232,7 @@ function Join({ ended, invited, set }: { ended: string; invited: string; set: (v
             <li>{t(look.desktop.pause ? 'dk.co.w.pause' : 'dk.co.w.noPause')}</li>
             <li>{t('dk.co.w.sees')}</li>
             {look.mcp ? <li>{t('dk.co.w.mcp')}</li> : null}
+            {look.skills ? <li>{t('dk.co.w.skills')}</li> : null}
             <li>{t('dk.co.w.never')}</li>
             <li>{t('dk.co.w.leave')}</li>
           </ul>

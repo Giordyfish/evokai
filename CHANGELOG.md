@@ -16,6 +16,12 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   leaves. Off until turned on; the person sees exactly what is sent and the notice has its paragraph. See
   [the list](docs/gateway.md#the-mcp-servers-on-peoples-computers) and
   [where a block cannot reach](docs/desktop.md#the-mcp-servers-of-the-ai-tools).
+- **Company skills for people's coding tools**: an owner publishes folders with a `SKILL.md`, version by version, for everyone in
+  a gateway or for some, and Evokai Desktop installs them for Claude Code, Codex, Gemini CLI, OpenCode and Mistral Vibe. Every
+  file is checked before it is published (a secret is refused, an attack on the model must be looked at); the person reads
+  the files and what they can run before saying yes, or the company installs them and the person is told. A skill the person wrote
+  or changed is never touched, and leaving takes away only what Evokai installed. See
+  [the company's skills](docs/gateway.md#the-companys-skills).
 
 ## [0.23.0] - 2026-12-30
 

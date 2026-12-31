@@ -1121,6 +1121,8 @@ export interface DesktopLook {
   desktop: GatewayDesktop
   /** Whether it asks which MCP servers the AI tools have. */
   mcp?: boolean
+  /** Whether it installs its skills by itself. */
+  skills?: boolean
 }
 /** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
 export interface DesktopActivity {
@@ -1887,6 +1889,8 @@ export interface GatewayPersonRules extends GatewayRules {
   /** 0: no cap. */
   tokens_per_day?: number
   tokens_per_month?: number
+  /** The company's skills they get besides those for everyone. */
+  skills?: string[]
 }
 /** A person of a gateway: their personal key (`evk_gw_...`), never its secret. */
 export interface GatewayPerson {
@@ -1928,6 +1932,86 @@ export interface AiUseCounts {
   hidden: number
   blocked: number
   last?: string
+}
+/** The company's skills for people's coding tools (`GET /v1/admin/gateways/{id}/skills`). */
+export interface CompanySkills {
+  /** `auto`: the computers install them by themselves and tell the person. */
+  install: 'ask' | 'auto'
+  items: CompanySkill[]
+}
+export interface CompanySkill {
+  name: string
+  description: string
+  /** The version offered now. */
+  version: number
+  sha256: string
+  everyone: boolean
+  /** Whose rules name it. */
+  people: string[]
+  versions: CompanySkillVersion[]
+}
+export interface CompanySkillVersion {
+  version: number
+  sha256: string
+  note: string
+  /** What the check found and the publisher accepted. */
+  findings: CompanySkillFinding[]
+  by: string
+  at: string
+}
+export interface CompanySkillFinding {
+  path: string
+  /** `secret` is refused; the others need the owner's look. */
+  kind: 'secret' | 'injection' | 'hidden_text'
+  rules: string[]
+}
+export interface CompanySkillFile {
+  path: string
+  content: string
+}
+/** What a skill can make a computer run: programs, commands a tool runs when it opens it, permissions and hooks. */
+export interface CompanySkillRuns {
+  scripts: string[]
+  commands: string[]
+  grants: string[]
+}
+export interface CompanySkillText {
+  name: string
+  version: number
+  files: CompanySkillFile[]
+  findings: CompanySkillFinding[]
+  runs: CompanySkillRuns
+}
+export interface CompanySkillCheck {
+  name: string
+  description: string
+  findings: CompanySkillFinding[]
+  runs: CompanySkillRuns
+}
+/** The company's skills on a computer (`GET /v1/desktop/skills`). */
+export interface DesktopSkills {
+  auto: boolean
+  /** Installed or updated by the company's rule since the person last looked. */
+  news: string[]
+  /** Whether a tool here reads skills. */
+  readers: boolean
+  items: DesktopSkill[]
+}
+export interface DesktopSkill {
+  name: string
+  description: string
+  version: number
+  state: 'offered' | 'update' | 'installed' | 'declined' | 'theirs' | 'failed'
+  installed: number | null
+  tools: string[]
+  why: string
+}
+export interface DesktopSkillText {
+  name: string
+  version: number
+  sha256: string
+  files: CompanySkillFile[]
+  runs: CompanySkillRuns
 }
 /** What a gateway decides about an MCP server; `review` changes nothing on the computer. */
 export type McpDecision = 'allow' | 'review' | 'block'

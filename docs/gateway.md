@@ -381,6 +381,37 @@ the requests going straight to the provider. The code to join is shown once, wit
 What a computer sends is its word: whoever controls it could send less, or something else. Rows are accepted for the
 last 90 days only, always under the person's own name.
 
+## The company's skills
+
+The **Skills** tab of a gateway publishes skills for people's coding tools: a folder with a `SKILL.md` (front matter with
+`name` and `description`) and text files beside it. They reach the computers with
+[Evokai Desktop](desktop.md#the-companys-skills), which installs them; nothing is offered until an owner publishes the
+first one.
+
+- **Only an owner publishes**, offers an older version again, or withdraws a skill: it is instructions for an AI agent on
+  people's computers. Each change is in the audit log with the skill's hash.
+- **Every file is checked** with the guard's own rules. A password or an access key is refused. Text that reads as an attack on
+  the model, or hidden characters, must be looked at and accepted; what was accepted stays written on the version. The check
+  is a set of rules, not a review: read what you publish.
+- **For everyone, or for some**: a skill is for everyone in the gateway, or only for the people whose rules name it (`skills`).
+- **How it arrives** (`install`): `ask`, the default, waits for each person's yes; `auto` installs and updates by itself, and
+  tells the person.
+
+A name has small letters, digits and `-`, at most 64 characters; a skill has at most 50 files besides `SKILL.md` and 1 MB in all.
+Versions are never changed; the last 50 are kept. Applications' own skills are another thing: they stay on the server.
+
+| Route | Role |
+| --- | --- |
+| `GET {gateway}/skills`, `GET {gateway}/skills/{name}?version=` | viewer |
+| `POST {gateway}/skills/check`: `{files: [{path, content}]}`, what the check finds and what would run; keeps nothing | operator |
+| `PUT {gateway}/skills/{name}`: `{files, note?, everyone?, accept?}`; `skill_secret`, `skill_findings` when refused | owner |
+| `PATCH {gateway}/skills/{name}`: `{version?, everyone?}` | owner |
+| `PATCH {gateway}/skills`: `{install}` | owner |
+| `DELETE {gateway}/skills/{name}` | owner |
+| `GET {base}/gw/desktop/skills/{name}?version=`, with the person's key: the files, only of what is offered to them | the person |
+
+`{gateway}` is `/v1/admin/gateways/{id}`.
+
 ## All the AI in use
 
 **Gateways, AI use** (`GET /v1/admin/ai-use?days=30`) puts on one page every way AI is used: the people's tools, through

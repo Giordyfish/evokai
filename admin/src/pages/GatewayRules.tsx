@@ -16,6 +16,7 @@ import { differs, useUnsaved } from '../unsaved'
 import { Btn, Field, Modal, Panel, Seg, Switch, Tag } from '../ui'
 import { ownCount } from '../controlRules'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
+import { PersonSkills } from './GatewaySkills'
 import { ServerModel } from './SupervisorModel'
 
 /** The tools a gateway knows, with the providers each talks to. */
@@ -455,6 +456,7 @@ export function PersonRulesDialog({ g, k, onClose, onSaved }: { g: Gateway; k: G
         <p class="hint">{t('gwc.sup.sub')}</p>
         <Supervisor up={g.rules ?? {}} own={r} from={t('gwr.asBefore')} live onChange={(next) => setR(next)} model={(value, set) => <ServerModel value={value} onChange={set} />} />
       </details>
+      <PersonSkills g={g} value={r.skills ?? []} onChange={(skills) => setR(tidy({ ...r, skills: skills.length ? skills : undefined }))} />
       <Field label={t('gw.caps')} hint={t('gwr.capsHint')}>
         <div class="gwrcaps">
           {caps.map((c) => (

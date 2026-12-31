@@ -28,6 +28,7 @@ from evokai.api import (
     assistant_routes,
     capability_routes,
     channel_routes,
+    company_skills_routes,
     compliance_routes,
     connection_routes,
     console_routes,
@@ -407,6 +408,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
     for r in (
         gateway_admin_routes.router,
         gateway_admin_routes.one,
+        company_skills_routes.router,
         data_door_routes.router,
         gateway_routes.router,
         proxy_routes.router,

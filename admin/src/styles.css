@@ -916,6 +916,8 @@ tr.gone td code{text-decoration:line-through}
 .gwrver,.gwrcaps,.gwrcode{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .gwrver .in{max-width:120px}.gwrcaps .in{flex:1 1 160px}
 .gwrcode{margin:0 0 12px}.gwrcode code{flex:1 1 280px;min-width:0;overflow-wrap:anywhere;font-size:12px}
+.skrun{margin:4px 0;padding:6px 10px;border-radius:8px;background:var(--hair);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+.sktext{max-height:340px;overflow:auto;margin:10px 0;padding:12px;border:1px solid var(--hair);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 .gwrtools{list-style:none;margin:0;padding:0}
 .gwrtools li{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:6px 0;border-top:1px solid var(--hair)}
 .gwrtools li:first-child{border-top:0}

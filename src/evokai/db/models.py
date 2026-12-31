@@ -625,6 +625,32 @@ class DesktopMcpServer(Base):
     )
 
 
+class CompanySkill(Base):
+    """A version of a skill a gateway publishes for its people's coding tools; never changed.
+
+    What is offered now is in the gateway's settings (``evokai.gateway.skills``).
+    """
+
+    __tablename__ = "evokai_company_skills"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    """The gateway."""
+    name: Mapped[str] = mapped_column(sa.String(64))
+    version: Mapped[int] = mapped_column(sa.Integer)
+    description: Mapped[str] = mapped_column(sa.String(1024))
+    files: Mapped[list[Any]] = mapped_column(sa.JSON)
+    """path and content of each, ``SKILL.md`` among them."""
+    sha256: Mapped[str] = mapped_column(sa.String(64))
+    findings: Mapped[list[Any]] = mapped_column(sa.JSON, default=list)
+    """What the guard's rules found and the publisher accepted."""
+    note: Mapped[str] = mapped_column(sa.String(500), default="")
+    created_by: Mapped[str] = mapped_column(sa.String(255))
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (
+        sa.UniqueConstraint("application_id", "name", "version", name="uq_evokai_company_skill"),
+    )
+
+
 class DataClient(Base):
     """An AI app that registered itself to reach the data door (``evokai.data_door``, RFC 7591).
 

@@ -42,6 +42,12 @@ Lines = Annotated[
     list[Annotated[str, Field(max_length=300)]], Field(max_length=200), AfterValidator(_lines)
 ]
 
+Names = Annotated[
+    list[Annotated[str, Field(max_length=64)]], Field(max_length=100), AfterValidator(_lines)
+]
+SERVERS_OWN = ("skills",)
+"""The parts of a person's rules a computer never sees as such."""
+
 
 class Rules(BaseModel):
     """What a tool or a person changes; what is left out stays as the gateway says."""
@@ -117,6 +123,19 @@ class PersonRules(Rules):
     tokens_per_day: int | None = Field(default=None, ge=0)
     """Their daily cap instead of the gateway's; 0: none."""
     tokens_per_month: int | None = Field(default=None, ge=0)
+    skills: Names | None = None
+    """The company's skills they get besides those for everyone (``evokai.gateway.skills``)."""
+
+    def for_computer(self) -> dict[str, Any]:
+        """The rules a computer applies by itself.
+
+        A computer refuses all the rules at a word it does not know: what the server works out for
+        it (``SERVERS_OWN``) is left out here.
+
+        Returns:
+            Only what is set.
+        """
+        return {k: v for k, v in self.stored().items() if k not in SERVERS_OWN}
 
     def stored(self) -> dict[str, Any]:
         """The rules as they are kept.

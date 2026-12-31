@@ -37,7 +37,7 @@ from evokai.core.security import (
 )
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.gateway import force, mcp_servers, rules
+from evokai.gateway import force, mcp_servers, rules, skills
 from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
@@ -174,7 +174,8 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
         wait for a change), desktop (what the company decides there), updates (``person`` or
         ``company``: who decides the program's version), system and gateway (their
         policies), settings, models, own (the person's rules), mcp
-        (the decisions about the tools' MCP servers, while the gateway lists them), and
+        (the decisions about the tools' MCP servers, while the gateway lists them), skills
+        (the company's for this person, when there are some), and
         revision (which rules these are).
     """
     settings = gw.gateway or {}
@@ -216,10 +217,19 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
             if settings.get(k)
         },
         "models": gw.allowed_models or [],
-        "own": rules.of_person(person.rules).stored(),
+        "own": rules.of_person(person.rules).for_computer(),
     }
     if (servers := mcp_servers.of(settings)).inventory:
         said["mcp"] = servers.model_dump()
+    offered = skills.of(settings)
+    if mine := offered.for_person(person):
+        said["skills"] = {
+            "install": offered.install,
+            "items": [
+                {"name": n, **s.model_dump(include={"version", "description", "sha256"})}
+                for n, s in mine.items()
+            ],
+        }
     whole = json.dumps(said, sort_keys=True, separators=(",", ":"), default=str)
     return {**said, "revision": hashlib.sha256(whole.encode()).hexdigest()[:16]}
 
