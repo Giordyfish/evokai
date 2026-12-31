@@ -31,7 +31,7 @@ from itertools import pairwise
 from typing import Protocol
 
 from evokai.guard import source
-from evokai.guard.pii import EXTRA_LABELS, PII_TYPES, Span
+from evokai.guard.pii import EXTRA_LABELS, IBAN_SHAPE, PII_TYPES, Span, iban_like
 from evokai.guard.written import (
     DEPTH,
     Reading,
@@ -275,6 +275,7 @@ RULES: tuple[Rule, ...] = (
         None,
     ),
     ("bank_account", _cue(r"\biban\b", r"[A-Z]{2}\d{2}(?:\s?[A-Z0-9]){11,30}\b"), _digits(8)),
+    ("bank_account", IBAN_SHAPE, iban_like),
     ("card_detail", _cue(r"\bcv[vc]2?\b|security code", r"\d{3,4}\b"), None),
     (
         "card_detail",
@@ -721,6 +722,8 @@ def _value(view: View, start: int, end: int, kind: str, *, cell: bool = False) -
         end -= 1
     if text[start:end].casefold() in _EMPTY:
         return []
+    if kind == "birth_date" and not any(c.isdigit() for c in text[start:end]):
+        return []  # the name of a type or of a column
     return [view.span(start, end, kind)]
 
 
@@ -1047,6 +1050,19 @@ _HANDLE = re.compile(
 """What programs call things: a name of a variable, a random id in small letters, a UUID."""
 
 
+_AROUND = "`.,:;()[]{}<>*_\"'"
+_LETTERS = re.compile(r"[^\W\d_]{3}|[^\W\d_][a-z\u00df-\u00ff]|[^\x00-\u024f]")
+
+
+def _telling_word(kind: str, value: str) -> bool:
+    """Whether a value the local model read as a name or a sensitive fact can be one.
+
+    Returns:
+        False for a version number, a size or two capitals: «0.24.0», «PR».
+    """
+    return kind not in ("person_name", "sensitive", "username") or bool(_LETTERS.search(value))
+
+
 def _ordinary(value: str) -> bool:
     """Whether a value is one short lower-case word.
 
@@ -1195,7 +1211,7 @@ class Extras:
             self._learn(s)
 
     def _learn(self, s: Span) -> None:
-        if s.type in NOT_LEARNED or (self.code and _ordinary(s.value)):
+        if s.type in NOT_LEARNED or (self.code and _ordinary(s.value.strip(_AROUND))):
             return
         if source.is_word(s.value):
             return  # a literal or a type: every program is full of them
@@ -1217,7 +1233,7 @@ class Extras:
                 kind == "address" and not any(c.isalpha() for c in s.value)
             ):
                 continue
-            if source.is_word(s.value):
+            if source.is_word(s.value) or not _telling_word(kind, s.value):
                 continue
             if self.code and kind == "customer_code" and _HANDLE.fullmatch(s.value):
                 continue  # the id of a task, a commit, a session

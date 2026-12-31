@@ -179,7 +179,7 @@ rule makes a tool that only reads, or a call with certain arguments, wait for th
   content is defused. Datamarking (rewriting every space) is not used: it degrades the reading of JSON tool output.
 - **Personal data** (`pii.py`): codice fiscale (check letter, omocodia), partita IVA (checksum), IBAN (mod 97, any
   country), e-mail, phones (Italian mobile, landline with a
-  separator, international), payment cards (Luhn and an issuer prefix), and the application's
+  separator, international; not the end of a date or of a time, nor the number of a run or a process), payment cards (Luhn and an issuer prefix), and the application's
   [own identifiers](#application-identifiers). Tokens are `[CODICE_FISCALE_3f9a1c]`: a keyed hash of the value per
   conversation, stable across turns. Masks are `[CODICE_FISCALE]`. Identifiers and secrets are read as the text reads
   (`written.py`): after an escaped line end, tab or `\uXXXX` in JSON, or in JSON inside JSON, a value is found like
@@ -553,7 +553,7 @@ application:
 |---|---|---|
 | `person_name`, `address`, `birth_date` | `[NAME_…]`, `[ADDRESS_…]`, `[BIRTH_DATE_…]` | |
 | `identity_document`, `health_card`, `vehicle_plate`, `cadastral` | `[DOCUMENT_…]`, `[HEALTH_CARD_…]`, `[PLATE_…]`, `[CADASTRAL_…]` | |
-| `bank_account`, `card_detail`, `credential` | `[BANK_ACCOUNT_…]`, `[CARD_DETAIL_…]`, `[CREDENTIAL_…]` | BIC, account number; expiry, CVV; passwords, PINs |
+| `bank_account`, `card_detail`, `credential` | `[BANK_ACCOUNT_…]`, `[CARD_DETAIL_…]`, `[CREDENTIAL_…]` | BIC, account number, an IBAN with a wrong check; expiry, CVV; passwords, PINs |
 | `device`, `location`, `username`, `customer_code` | `[DEVICE_…]`, `[LOCATION_…]`, `[USERNAME_…]`, `[CUSTOMER_CODE_…]` | IP and MAC addresses, coordinates, handles, codes |
 | `sensitive` | `[SENSITIVE_…]` | `strong` only: health, religion, politics, unions and the like; often missed |
 | `place`, `attribute`, `organization` | `[PLACE_…]`, `[ATTRIBUTE_…]`, `[ORGANIZATION_…]` | only when named in `types`: cities, ages and companies carry the meaning of most questions |
@@ -576,6 +576,8 @@ application:
 - **When the local model cannot read a text** (not installed, failed, over `EVOKAI_PII_TIMEOUT_MS`) one
   `local_model_unavailable` event per turn says so. `on_error: open` sends the text with the rules and fields applied;
   `closed` sends a notice in its place. What was read is remembered, so a long document goes on from there.
+- **The local model must be sure**: what it gives less than 70% is left as written, and so is a version number or two capitals
+  read as a name or as a sensitive fact. Below that it takes ordinary words («the», «PR») for people and for crimes.
 - **The local model** is [EU PII Anonimization Multilingual Detector v3](https://huggingface.co/bardsai/eu-pii-anonimization-multilang-v3)
   by bards.ai (Apache-2.0), an optional part of the image
   ([deployment](deployment.md#an-image-with-the-local-personal-data-model)).

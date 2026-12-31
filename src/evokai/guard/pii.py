@@ -54,14 +54,19 @@ _DIGITS = re.compile(r"(?<![\w.,/-])(?:IT ?)?\d(?:[ -]?\d){10,18}(?![\w/-]|[.,]\
 _NOBODY = re.compile(r"(?i)(?:do[-_.]?not|no)[-_.]?reply@")
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
 _PHONE = re.compile(
-    r"(?<![\w+])(?:"
+    r"(?<![\w+])(?<!\d[.:])(?:"
     r"(?:\+|00)\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d){5,11}"  # international
     r"|3\d{2}[ .-]?\d{3}[ .-]?\d{3,4}"  # Italian mobile
     r")(?![\w])"
 )
-_LANDLINE = re.compile(r"(?<![\w+])0\d{1,3}(?:[ .-]\d{2,8}){1,4}(?![\w])")
+_LANDLINE = re.compile(r"(?<![\w+])(?<!\d[-./:])0\d{1,3}(?:[ .-]\d{2,8}){1,4}(?![\w])")
 """An Italian landline: the prefix and its groups, whatever the separator (06 1234 5678,
-0571 123 456, 06-1234-5678); 6 to 11 digits in all, and never a date (02-11-2026)."""
+0571 123 456, 06-1234-5678); 6 to 11 digits in all, and never a date (02-11-2026) or
+the rest of a date or a time (2026-01-12 0033, 00:26:02.328174)."""
+_RUN = re.compile(
+    r"\b(?:run|job|pid|build)s?(?:[ _-]?(?:id|number|no\.?|n\.))?[\"'\s:=/#]{1,4}\Z", re.I
+)
+"""What makes the number after it the one of a process, not of a phone."""
 _DATE = re.compile(r"\d{2}([ .-])\d{2}\1\d{2}(?:\d{2})?")
 _UUID = re.compile(
     r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
@@ -367,6 +372,30 @@ def _digit_spans(text: str) -> list[Span]:
     return out
 
 
+_IBAN_COUNTRIES = (
+    "A[DELTZ]|B[AEGHRY]|C[HRYZ]|D[EKO]|E[EGS]|F[IOR]|G[BEILRT]|H[RU]|I[ELQST]|J[O]|K[WZ]|L[BCITUVY]"
+    "|M[CDEKNRTU]|N[IL]|OM|P[KLST]|QA|R[OSU]|S[ACDEIKMOTV]|T[LNR]|UA|V[AG]|XK"
+)
+IBAN_SHAPE = re.compile(
+    rf"(?<![\w/-])((?:{_IBAN_COUNTRIES})\d{{2}}(?: ?(?=[A-Z]*\d)[A-Z0-9]+){{1,9}})(?![\w-])"
+)
+"""A country that has IBANs, two digits and the rest, every group with a digit."""
+
+
+def iban_like(value: str) -> bool:
+    """Whether a value has the shape of an IBAN and is not a valid one.
+
+    A mistyped IBAN is still somebody's: it is hidden like a right one, which has a type of its own.
+
+    Returns:
+        True for 15 to 34 characters, ten digits at least, that fail the check.
+    """
+    compact = value.replace(" ", "")
+    return (
+        15 <= len(compact) <= 34 and sum(c.isdigit() for c in compact) >= 10 and not iban_ok(value)
+    )
+
+
 def _iban_span(m: re.Match[str]) -> Span | None:
     """An IBAN match, or the longest valid IBAN it starts with.
 
@@ -565,6 +594,7 @@ def _ranked(
             for m in [*_PHONE.finditer(text), *_LANDLINE.finditer(text)]
             if not any(a <= m.start() and m.end() <= b for a, b in ids)
             and (m.re is _PHONE or _landline_ok(m.group(0)))
+            and not (m.group(0).isdigit() and _RUN.search(text[max(0, m.start() - 24) : m.start()]))
         ]
     return ranked
 

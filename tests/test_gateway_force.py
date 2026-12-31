@@ -166,7 +166,7 @@ async def test_a_value_let_through_is_not_hidden_any_more(gate: Gate) -> None:
     await people_decide(gate, "pii.model")
     svc = gate.env.svc
     r = await gate.send(message(f"write to {EMAIL}"))
-    token = "[" + read_anthropic(r.content)[0].split("`")[1] + "]"
+    token = read_anthropic(r.content)[0].split("`")[1]
     assert token.encode() in gate.up.bodies[0]
     await svc.gateway.choices.add(gate.key_id, [token], "send", always=True)
     await gate.send(message(f"write to {EMAIL} and {OTHER}"))

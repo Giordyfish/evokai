@@ -120,6 +120,19 @@ def _too_long(policy: Any, parts: list[str], chosen: Mapping[str, Any]) -> tuple
     return tuple(names) if len(names) <= 50 else (whole,)
 
 
+def _items(groups: dict[str, Any]) -> list[dict[str, str]]:
+    """The values of a message, for a tool that shows the marks in it.
+
+    Returns:
+        value, show (a secret by its ends only), token and how, for each.
+    """
+    return [
+        {"value": it.value, "show": marks.plain(it), "token": it.token[1:-1], "how": how}
+        for how, items in groups.items()
+        for it in items
+    ]
+
+
 def _typed(person: GatewayPerson, text: str) -> str:
     digest = hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()
     return f"{person.key_id}:{digest}"
@@ -440,7 +453,7 @@ class GatewayService:
     async def masked(
         self, kind: str, body: dict[str, Any], found: checks.Checked
     ) -> masking.Masked:
-        """Mask a checked request (``found.mask``) at its policy's level.
+        """Mask a checked request (``found.mask``) at its policy's level, and tell the model.
 
         Returns:
             The masked request; ``unchecked`` when it must not go.
@@ -450,7 +463,8 @@ class GatewayService:
             masked = await masking.mask(
                 kind, body, found.mask, found.level, self.svc.guard.detector
             )
-        if found.changed and masked.body is None and not masked.unchecked:
+        told = masked.values and not found.structured and instructions.explain(kind, body)
+        if told or (found.changed and masked.body is None and not masked.unchecked):
             masked.body = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode()
         return masked
 
@@ -834,9 +848,9 @@ class GatewayService:
             shown: The tool is about to send it: the answer does not have to say the same.
 
         Returns:
-            items (value, token, how: ``hidden``, ``seen`` or ``sent``), line (what to write
-            beneath; empty when nothing was touched), wait (a control stops the message, and the
-            person may still decide).
+            items (value, token, show, how: ``hidden``, ``seen``, ``sent`` or ``stopped``),
+            line (what to write beneath; empty when nothing was touched), wait (a control stops the
+            message and the person may still decide: the rest is how it looks if they do not).
         """
         out = checks.Checked()
         nothing = {"items": [], "line": ""}
@@ -864,18 +878,21 @@ class GatewayService:
             masker.texts([text])
             hidden = tuple(Touched(v, masker.kinds[t], t) for t, v in masker.values.items())
         found: dict[str, Any] = {"key": key, "known": known, "own": own, "level": level}
-        if not checks.masks(policy) and checks.values_in(policy, clean, **found):
-            return {**nothing, "wait": True}
+        stopped = () if checks.masks(policy) else checks.values_in(policy, clean, **found)
+        if stopped:
+            control = checks.control_of(stopped[0].kind)
+            reason = Texts(gw).get(f"reason.{control}")
+            return {
+                "items": _items({"stopped": stopped}),
+                "line": Texts(gw).get("mark.stopped", reason=reason),
+                "wait": True,
+            }
         seen = checks.values_in(policy, [text], **found, mode="monitor")
         groups = {"hidden": hidden, "seen": seen, "sent": out.sent}
         if shown and any(groups.values()):
             self._shown.set(_typed(person, text), "1")
         return {
-            "items": [
-                {"value": it.value, "token": it.token[1:-1], "how": how}
-                for how, items in groups.items()
-                for it in items
-            ],
+            "items": _items(groups),
             "line": marks.line(Texts(gw), hidden, seen, out.sent),
         }
 

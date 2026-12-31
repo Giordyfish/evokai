@@ -9,7 +9,8 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import sqlalchemy as sa
@@ -19,7 +20,7 @@ from evokai.db import models as m
 from evokai.gateway import scan
 from evokai.guard import identifiers, output, pii, secrets
 from evokai.guard.config import SecurityPolicy
-from evokai.guard.detector import Hit, PiiDetector, pieces
+from evokai.guard.detector import LEAST, Hit, OnnxBackend, PiiDetector, pieces
 from evokai.guard.extras import (
     EXTRA_TYPES,
     OPT_IN,
@@ -400,6 +401,75 @@ def test_pieces_are_the_whole_text() -> None:
     cut = pieces(text)
     assert "".join(p for _, p in cut) == text and max(len(p) for _, p in cut) <= 1_600
     assert all(text[at : at + len(p)] == p for at, p in cut)
+
+
+IBAN_SHAPED = "IT" + "021934932818321"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "at 2026-12-31 00:26:" + "44.504229",
+        "log 2026-" + "12-31 0023",
+        "run " + "3281234567 failed",
+        "run_id=" + "3281234567",
+        "upgrade to 0.24.0 of the PR",
+        "ISO DE" + "1234567890",
+        "sha AB" + "12CD34EF56",
+        '{"date_of_birth": "string"}',
+    ],
+)
+def test_what_looks_like_data_and_is_not(text: str) -> None:
+    assert hide(text, extras("strong")) == text
+
+
+@pytest.mark.parametrize("value", [IBAN_SHAPED, IBAN_SHAPED[:12] + " " + IBAN_SHAPED[12:]])
+def test_a_wrong_iban_is_always_a_bank_account(value: str) -> None:
+    for text in (value, f"pay {value} today", f"iban {value}"):
+        assert hide(text) == text.replace(value, "[BANK_ACCOUNT]")
+    assert hide("tel " + "3281234567") == "tel [PHONE]"
+
+
+@pytest.mark.parametrize(("word", "kind"), [("0.24.0", "sensitive"), ("PR", "person_name")])
+def test_the_local_models_odd_readings_are_dropped(word: str, kind: str) -> None:
+    e = extras("strong")
+    text = f"See {word} and Bo"
+    e.model_found(text, View(text), [(4, 4 + len(word), kind), (len(text) - 2, len(text), kind)])
+    found = [s.value for s in e.spans(text, lambda t: pii.split(t, None, (), frozenset()))]
+    assert found == ["Bo"]
+
+
+def test_an_ordinary_word_after_password_stays_in_the_rest_of_a_program() -> None:
+    word = "hid" + "den"
+    e = extras("strong", code=True)
+    e.note(f"password: `{word}`")
+    rest = f"the {word} layer"
+    assert hide(rest, e) == rest
+
+
+def test_the_local_model_must_be_sure() -> None:
+    np = pytest.importorskip("numpy")
+    kinds = ["O", "PERSON_NAME"]
+
+    class Encoded:
+        ids = (0, 1)
+        offsets = ((0, 3), (4, 7))
+
+    class Session:
+        def __init__(self, sure: float) -> None:
+            self.row = np.log(np.array([1 - sure, sure], dtype=np.float32))
+
+        def run(self, _names: Any, _feed: Any) -> list[Any]:
+            return [np.array([[self.row, self.row]])]
+
+    def read(sure: float) -> list[Hit]:
+        b = object.__new__(OnnxBackend)
+        b._np, b.kinds, b.pool = np, kinds, np.eye(2, dtype=np.float32)
+        b.tokenizer = cast(Any, SimpleNamespace(encode=lambda _: Encoded()))
+        b.session = cast(Any, Session(sure))
+        return b.find("Ada Bea")
+
+    assert read(0.9) == [(0, 7, "person_name")] and read(LEAST - 0.05) == []
 
 
 # settings

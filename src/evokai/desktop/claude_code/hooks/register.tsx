@@ -9,17 +9,23 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-type Item = { value: string; token: string; how: 'hidden' | 'seen' | 'sent' }
-/** `line` is what goes beneath the message; `wait`: a control stops it, and the person may still decide. */
+/** `show` is how a secret is written: by its ends. */
+type Item = { value: string; show?: string; token: string; how: 'hidden' | 'seen' | 'sent' | 'stopped' }
+/**
+ * `line` is what goes beneath the message. `wait`: a control stops it and the person may still decide; the rest is
+ * how it looks once they did not send it.
+ */
 type Marks = { items: Item[]; line: string; wait?: boolean }
 
 const NONE: Marks = { items: [], line: '' }
-const ICON = { hidden: '🔒', seen: '👀', sent: '⚠️' } as const
+const ICON = { hidden: '🔒', seen: '👀', sent: '⚠️', stopped: '✋' } as const
 const COLOR = {
   hidden: { color: '#ffffff', backgroundColor: '#6a3df0' },
   seen: { color: '#1c1a10', backgroundColor: '#e3b341' },
   sent: { color: '#1c1a10', backgroundColor: '#e3b341' },
+  stopped: { color: '#ffffff', backgroundColor: '#b3261e' },
 } as const
+const VIOLET = '#a78bfa'
 /** A longer message keeps Claude Code's own drawing, with the line beneath. */
 const LONGEST = 4000
 const KEPT = 400
@@ -44,7 +50,18 @@ const pieces = (text: string, items: readonly Item[]): Piece[] => {
   return out
 }
 
-/** Values in an answer, as markdown code: outside the code it already has, where a mark would become part of it. */
+/** A paragraph with nothing for markdown to draw: it can be drawn here, word by word. */
+const isPlainText = (text: string): boolean => !/[`*_#<>|~\\[\]]|^\s*(?:[-+]|\d+[.)])\s|^\s{4}|https?:/m.test(text)
+
+/** An answer cut at its blank lines, its code blocks whole. */
+const paragraphs = (text: string): string[] =>
+  text
+    .split(/(```[\s\S]*?(?:```|$))/)
+    .flatMap((part, i) => (i % 2 ? [part] : part.split(/\n{2,}/)))
+    .map(part => part.replace(/^\n+|\s+$/g, ''))
+    .filter(part => part)
+
+/** Values in the rest of an answer, as markdown code: outside the code it already has, where a mark would become part of it. */
 const inAnswer = (text: string, items: readonly Item[]): string =>
   text
     .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`|\]\([^)\n]*\)|<[^>\n]*>)/)
@@ -82,9 +99,9 @@ export const register: Register = on => {
   })
 
   on('turn.complete', async ($, e, next) => {
-    let waited = false
-    for (const [text, marks] of known) if (marks.wait) waited = known.delete(text) || waited
-    if (waited) await update($, turns, n => n + 1)
+    const waiting = [...known].filter(([, marks]) => marks.wait)
+    for (const [text] of waiting) remember(text, { ...(await ask($, text, false)), wait: false })
+    if (waiting.length) await update($, turns, n => n + 1)
     return next(e)
   })
 
@@ -92,8 +109,9 @@ export const register: Register = on => {
     const { text, origin } = e.props
     if (origin.kind === 'task-notification' || !text.trim()) return next(e)
     await read($, turns)
-    const marks = known.get(text) ?? remember(text, await ask($, text, false))
-    if (!marks.line) return next(e)
+    // A message of a conversation opened again: nobody knows any more whether it was stopped.
+    const marks = known.get(text) ?? remember(text, await askAgain($, text))
+    if (!marks.line || marks.wait) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const isPlain = e.surface === 'terminal' && text.length <= LONGEST
     return (
@@ -102,7 +120,7 @@ export const register: Register = on => {
           <Box backgroundColor="userMessageBackground">
             <Text>
               {'❯ '}
-              {pieces(text, marks.items).map(p => (p.item ? <Text {...COLOR[p.item.how]}>{` ${ICON[p.item.how]} ${p.text} `}</Text> : p.text))}
+              {pieces(text, marks.items).map(p => (p.item ? <Text {...COLOR[p.item.how]}>{`${ICON[p.item.how]} ${p.item.how === 'stopped' ? (p.item.show ?? '•••') : p.text}`}</Text> : p.text))}
             </Text>
           </Box>
         ) : (
@@ -110,7 +128,7 @@ export const register: Register = on => {
         )}
         <Text>
           {'  '}
-          <Text color="#a78bfa" bold>
+          <Text color={VIOLET} bold>
             🪄 Evokai
           </Text>
           <Text dimColor>{` · ${marks.line}`}</Text>
@@ -120,9 +138,37 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
-    if (!hidden.size) return next(e)
-    const text = inAnswer(e.props.text, [...hidden.values()])
-    return next(text === e.props.text ? e : { ...e, props: { ...e.props, text } })
+    const items = [...hidden.values()].filter(item => e.props.text.includes(item.value))
+    if (!items.length) return next(e)
+    const parts = paragraphs(e.props.text)
+    const isDrawn = (part: string) => isPlainText(part) && items.some(item => part.includes(item.value))
+    if (e.surface !== 'terminal' || e.props.isSummary || !parts.some(isDrawn))
+      return next({ ...e, props: { ...e.props, text: inAnswer(e.props.text, items) } })
+    const { Box, Text, Markdown } = $.ui.resolve(e)
+    return (
+      <Box flexDirection="row" marginTop={1}>
+        <Text>{e.props.isFirstOfReply ? '● ' : '  '}</Text>
+        <Box flexDirection="column" flexGrow={1} flexShrink={1} gap={1}>
+          {parts.map(part =>
+            isDrawn(part) ? (
+              <Text>
+                {pieces(part, items).map(p =>
+                  p.item ? (
+                    <Text color={VIOLET} underline>
+                      {p.text}
+                    </Text>
+                  ) : (
+                    p.text
+                  ),
+                )}
+              </Text>
+            ) : (
+              <Markdown text={inAnswer(part, items)} />
+            ),
+          )}
+        </Box>
+      </Box>
+    )
   })
 }
 
@@ -143,4 +189,9 @@ async function ask($: EngineInterface, text: string, shown: boolean): Promise<Ma
   } catch {
     return NONE
   }
+}
+
+async function askAgain($: EngineInterface, text: string): Promise<Marks> {
+  const marks = await ask($, text, false)
+  return marks.wait ? NONE : marks
 }

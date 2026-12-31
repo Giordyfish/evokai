@@ -170,7 +170,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         said = {"sender": "human", "text": "", "content": [{"type": "text", "text": sent}]}
         pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": [said]})
         shown = (await app.get(url)).json()["chat_messages"][0]["content"][0]["text"]
-        assert shown == f"Write to {MAIL}\n\n🪄 Evokai · 🔒 {MAIL} → {token[1:-1]}"
+        assert shown == f"Write to 🔒 {MAIL}\n\n🪄 Evokai · 1 value hidden"
         pc.up.answers[CHAT + "/completion"] = _claude
         await app.post(url + "/completion", json=fx.chat_body(shown))
         assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
@@ -348,7 +348,7 @@ def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
     again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
     again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
     parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
-    assert parts == ["Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000"]
+    assert parts == ["Hi 🔒 Ada\n\n🪄 Evokai · 1 value hidden"]
     # Half an emoji, as in a title cut by the app: the conversation opens all the same.
     again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
     again.feed(json.dumps({"mapping": {"a": node}, "title": "x \ud83d"}).encode())
