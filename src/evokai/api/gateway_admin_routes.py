@@ -28,7 +28,7 @@ from evokai.core.util import utcnow
 from evokai.data_door import sharing
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.gateway import desktops, ending, force, mcp_servers, profiles, rules
+from evokai.gateway import ai_services, desktops, ending, force, mcp_servers, profiles, rules
 from evokai.gateway import privacy as gateway_privacy
 from evokai.gateway import rules as rules_
 from evokai.gateway.checks import ProviderId, initial_policy
@@ -126,8 +126,9 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
     Returns:
         id, slug, name, status, providers, blockedTools, allowedModels, tokensPerDay,
         tokensPerMonth, toolRules, desktop, mcpServers (whether computers say which ones their
-        tools have), data (what it shares with people's AI apps), createdAt, and the
-        caller's role and the count of active people when known.
+        tools have), blockAis (the AI services blocked on the computers with Evokai Desktop),
+        data (what it shares with people's AI apps), createdAt, and the caller's role and the
+        count of active people when known.
     """
     g = gw.gateway or {}
     out: dict[str, Any] = {
@@ -145,6 +146,7 @@ def gateway_view(gw: m.Application, role: str | None = None, people: int | None 
         "desktop": rules.of_desktops(g).model_dump(),
         "mcpServers": mcp_servers.of(g).inventory,
         "peopleDecide": list(force.allowed(g)),
+        "blockAis": ai_services.of(g.get(ai_services.SETTING)).stored(),
         "data": g.get(rules.SHARED) or {},
         "createdAt": gw.created_at.isoformat(),
     }
@@ -273,6 +275,9 @@ class GatewayChange(BaseModel):
     people_decide: list[ControlId] | None = None
     """The controls whose stopped messages the person may send anyway, after they are asked
     (``evokai.gateway.force``). Each time is recorded, without the value."""
+    block_ais: ai_services.AiBlocks | None = None
+    """The AI services blocked on the computers with Evokai Desktop that join the gateway
+    (``GET /v1/admin/ai-services`` lists them); those of its providers only by name."""
     data: sharing.Sharing | None = None
     """What the gateway shares with people's own AI apps, whole (``evokai.data_door``): only from
     applications the caller owns."""
@@ -320,6 +325,8 @@ async def patch_gateway(body: GatewayChange, svc: Svc, a: Gw, request: Request) 
         settings["desktop"] = body.desktop.model_dump()
     if body.people_decide is not None:
         settings[force.SETTING] = [c for c in force.CONTROLS if c in body.people_decide]
+    if body.block_ais is not None:
+        settings[ai_services.SETTING] = ai_services.checked(body.block_ais)
     if body.data is not None:
         settings[rules.SHARED] = await sharing.saved(svc, a.login, settings, body.data)
     for name in ("tokens_per_day", "tokens_per_month"):

@@ -109,6 +109,7 @@ export const METRICS: Array<{ key: keyof VersionStats; higher: boolean; kind: 'c
   { key: 'toolErrorRate', higher: false, kind: 'pct' },
   { key: 'guardRate', higher: false, kind: 'pct' },
   { key: 'feedbackRatio', higher: true, kind: 'pct' },
+  { key: 'unsupportedRate', higher: false, kind: 'pct' },
   { key: 'usageShare', higher: false, kind: 'pct' },
 ]
 

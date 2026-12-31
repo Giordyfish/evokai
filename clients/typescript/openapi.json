@@ -384,6 +384,16 @@
             ],
             "title": "Skills"
           },
+          "source_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceCheckDef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "subagents": {
             "items": {
               "type": "string"
@@ -620,6 +630,71 @@
           }
         },
         "title": "AiActAnswers",
+        "type": "object"
+      },
+      "AiBlocks": {
+        "additionalProperties": false,
+        "description": "Which AI services are blocked.",
+        "properties": {
+          "all": {
+            "default": false,
+            "title": "All",
+            "type": "boolean"
+          },
+          "allowed": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Allowed",
+            "type": "array"
+          },
+          "kinds": {
+            "items": {
+              "enum": [
+                "chat",
+                "search",
+                "writing",
+                "images",
+                "voice",
+                "meetings",
+                "coding",
+                "agents",
+                "companions",
+                "developer"
+              ],
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Kinds",
+            "type": "array"
+          },
+          "regions": {
+            "items": {
+              "enum": [
+                "cn",
+                "eu",
+                "us",
+                "other"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "title": "Regions",
+            "type": "array"
+          },
+          "services": {
+            "items": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,39}$",
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Services",
+            "type": "array"
+          }
+        },
+        "title": "AiBlocks",
         "type": "object"
       },
       "Answer": {
@@ -859,6 +934,17 @@
             ],
             "title": "Exchange Rate"
           },
+          "improvements": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Improvements"
+          },
           "locale": {
             "anyOf": [
               {
@@ -961,6 +1047,19 @@
               }
             ],
             "title": "Name"
+          },
+          "promote_min_pass_rate": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promote Min Pass Rate"
           },
           "redteam_gate": {
             "anyOf": [
@@ -1114,6 +1213,17 @@
             ],
             "title": "Tracing Content"
           },
+          "unanswered_questions": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unanswered Questions"
+          },
           "voice_engine": {
             "anyOf": [
               {
@@ -1141,6 +1251,30 @@
           }
         },
         "title": "AppPatch",
+        "type": "object"
+      },
+      "ApplyBody": {
+        "description": "Apply changes.",
+        "properties": {
+          "changes": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Changes",
+            "type": "array"
+          },
+          "untested": {
+            "default": false,
+            "title": "Untested",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "ApplyBody",
         "type": "object"
       },
       "AskRule": {
@@ -2009,6 +2143,25 @@
           "events"
         ],
         "title": "ChatResult",
+        "type": "object"
+      },
+      "ChosenBody": {
+        "description": "The changes of a proposal to try or to apply.",
+        "properties": {
+          "changes": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Changes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "ChosenBody",
         "type": "object"
       },
       "ChunkSettings": {
@@ -2912,6 +3065,40 @@
         "title": "DocumentPatch",
         "type": "object"
       },
+      "DraftBody": {
+        "description": "A document being written to answer a subject.",
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
+          "text": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "DraftBody",
+        "type": "object"
+      },
       "EffortBody": {
         "description": "The efforts to compare (default: every one the model takes) and the tolerance.",
         "properties": {
@@ -2970,7 +3157,7 @@
         "type": "object"
       },
       "EvokaiOptions": {
-        "description": "Evokai's extension of the request (``tags`` and ``groups``: server key only).",
+        "description": "Evokai's extension of the request (all but ``confirm``: server key only).",
         "properties": {
           "confirm": {
             "anyOf": [
@@ -2981,6 +3168,15 @@
                 "type": "null"
               }
             ]
+          },
+          "environment": {
+            "default": "production",
+            "enum": [
+              "production",
+              "test"
+            ],
+            "title": "Environment",
+            "type": "string"
           },
           "groups": {
             "items": {
@@ -3239,6 +3435,16 @@
               }
             ],
             "title": "Allowed Models"
+          },
+          "block_ais": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiBlocks"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "blocked_tools": {
             "anyOf": [
@@ -6291,6 +6497,16 @@
             "title": "Allowed Orgs",
             "type": "object"
           },
+          "block_ais": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AiBlocks"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "default_gateway": {
             "anyOf": [
               {
@@ -6332,7 +6548,7 @@
       },
       "ProxySite": {
         "additionalProperties": false,
-        "description": "A site outside the catalogue that the PAC sends to the proxy.",
+        "description": "A site the PAC sends to the proxy: not one of a provider a gateway enables.",
         "properties": {
           "action": {
             "title": "Action",
@@ -6373,6 +6589,25 @@
           }
         },
         "title": "PublishBody",
+        "type": "object"
+      },
+      "QuestionPatch": {
+        "description": "A decision on a subject.",
+        "properties": {
+          "status": {
+            "enum": [
+              "open",
+              "solved",
+              "ignored"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "QuestionPatch",
         "type": "object"
       },
       "RedTeamBody": {
@@ -6766,6 +7001,25 @@
         "title": "RoleRule",
         "type": "object"
       },
+      "RollbackBody": {
+        "description": "Which version to go back to.",
+        "properties": {
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "RollbackBody",
+        "type": "object"
+      },
       "Rules": {
         "additionalProperties": false,
         "description": "What a tool or a person changes; what is left out stays as the gateway says.",
@@ -7105,6 +7359,15 @@
             "maxItems": 33,
             "title": "Clienttools",
             "type": "array"
+          },
+          "environment": {
+            "default": "production",
+            "enum": [
+              "production",
+              "test"
+            ],
+            "title": "Environment",
+            "type": "string"
           },
           "groups": {
             "items": {
@@ -8100,6 +8363,29 @@
         "title": "Source",
         "type": "object"
       },
+      "SourceCheckDef": {
+        "description": "Whether answers are compared with the sources they were made from (``evokai.quality``).",
+        "properties": {
+          "mode": {
+            "default": "off",
+            "enum": [
+              "off",
+              "monitor",
+              "show"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "model": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "title": "SourceCheckDef",
+        "type": "object"
+      },
       "SourceDef": {
         "description": "Where a base's documents come from besides uploads, synced on demand.",
         "properties": {
@@ -8745,6 +9031,21 @@
               }
             ],
             "title": "Conversationid"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "enum": [
+                  "production",
+                  "test"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
           },
           "exitCode": {
             "anyOf": [
@@ -9544,6 +9845,22 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VersionBody": {
+        "description": "A stored version of the agent.",
+        "properties": {
+          "version": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "VersionBody",
+        "type": "object"
+      },
       "VoiceBody": {
         "description": "A voice of a text-to-speech provider.",
         "properties": {
@@ -10086,6 +10403,151 @@
         ]
       }
     },
+    "/agent/v1/admin/agents/{agent}/environments": {
+      "get": {
+        "description": "What answers in production and in test.\n\nReturns:\n    production (version, previousVersion: where a rollback goes, updatedAt, updatedBy), test\n    (None when it answers with production's version; else version, updatedAt, updatedBy,\n    publishState, tests: how its test cases went, shared: what it shares with production),\n    and minPassRate (the lowest pass rate to promote, None for no condition).",
+        "operationId": "get_environments_agent_v1_admin_agents__agent__environments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Environments Agent V1 Admin Agents  Agent  Environments Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Environments",
+        "tags": [
+          "environments"
+        ]
+      }
+    },
+    "/agent/v1/admin/agents/{agent}/environments/test": {
+      "delete": {
+        "description": "Empty test: it answers with production's version again.\n\nReturns:\n    ok.",
+        "operationId": "clear_test_agent_v1_admin_agents__agent__environments_test_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Clear Test Agent V1 Admin Agents  Agent  Environments Test Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Test",
+        "tags": [
+          "environments"
+        ]
+      },
+      "put": {
+        "description": "Put a stored version in test. Conversations in test follow from their next message.\n\nReturns:\n    version.\n\nRaises:\n    BadRequest: Not a version of this agent (``unknown_version``).",
+        "operationId": "set_test_agent_v1_admin_agents__agent__environments_test_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Set Test Agent V1 Admin Agents  Agent  Environments Test Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Test",
+        "tags": [
+          "environments"
+        ]
+      }
+    },
     "/agent/v1/admin/agents/{agent}/evals/cases": {
       "get": {
         "description": "An agent's test cases.\n\nReturns:\n    items.",
@@ -10421,6 +10883,94 @@
         ]
       }
     },
+    "/agent/v1/admin/agents/{agent}/improvements": {
+      "get": {
+        "description": "The changes proposed for an agent, newest first.\n\nReturns:\n    enabled, version (the active one), testCases (how many run), and items: id, status,\n    reason, changes (id, field, name, before, after, why, cases, removes), dropped (what was\n    left out, by reason), cases (key, kind, ref, question), chosen, version, evalRunId, model,\n    baseVersion, createdAt, createdBy, decidedAt, decidedBy.",
+        "operationId": "list_improvements_agent_v1_admin_agents__agent__improvements_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Improvements Agent V1 Admin Agents  Agent  Improvements Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Improvements",
+        "tags": [
+          "quality"
+        ]
+      },
+      "post": {
+        "description": "Draft changes to an agent from what went wrong, in the background (poll it; audited).\n\nReturns:\n    id.\n\nRaises:\n    Conflict: Turned off (``improvements_off``), or one is being drafted\n        (``improvement_drafting``).",
+        "operationId": "start_improvement_agent_v1_admin_agents__agent__improvements_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Improvement Agent V1 Admin Agents  Agent  Improvements Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Improvement",
+        "tags": [
+          "quality"
+        ]
+      }
+    },
     "/agent/v1/admin/agents/{agent}/model-recommendations": {
       "get": {
         "description": "The agent's latest model comparison and the models it could try now.\n\nReturns:\n    latest (the comparison: models with passRate, passRateDelta, relativeCostPct, latencyMs,\n    passes, recommended; or None), candidates (cheaper models allowed now), history.",
@@ -10516,6 +11066,61 @@
         "summary": "Start Comparison",
         "tags": [
           "costs"
+        ]
+      }
+    },
+    "/agent/v1/admin/agents/{agent}/promote": {
+      "post": {
+        "description": "Put the version in test in production, for everybody.\n\n``version`` is the one the caller saw in test. With ``promote_min_pass_rate`` set, the agent's\ntest cases must have run on it and passed that often. The red team gate holds as for any save.\n\nReturns:\n    As saving an agent: version, created, published, publishState (``pending``: it waits for\n    its red team run).\n\nRaises:\n    Conflict: Nothing in test (``environment_empty``), test changed meanwhile\n        (``environment_changed``), it is in production already (``same_version``), or its\n        test cases did not pass (``evals_not_passed``).",
+        "operationId": "promote_agent_v1_admin_agents__agent__promote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Promote Agent V1 Admin Agents  Agent  Promote Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Promote",
+        "tags": [
+          "environments"
         ]
       }
     },
@@ -10624,6 +11229,61 @@
         "summary": "Start",
         "tags": [
           "redteam"
+        ]
+      }
+    },
+    "/agent/v1/admin/agents/{agent}/rollback": {
+      "post": {
+        "description": "Go back to a version that was in production, at once.\n\nReturns:\n    As saving an agent: version, created, published.\n\nRaises:\n    BadRequest: Not a version of this agent (``unknown_version``).\n    Conflict: No earlier version is known (``no_previous_version``), or the one asked for\n        was never published (``never_published``).",
+        "operationId": "rollback_agent_v1_admin_agents__agent__rollback_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "agent",
+            "required": true,
+            "schema": {
+              "title": "Agent",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Rollback Agent V1 Admin Agents  Agent  Rollback Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rollback",
+        "tags": [
+          "environments"
         ]
       }
     },
@@ -10908,7 +11568,7 @@
         ]
       },
       "put": {
-        "description": "Create or update an agent; a changed definition becomes a new active version.\n\nReturns:\n    version and whether it is new.\n\nRaises:\n    BadRequest: Name mismatch, or a model outside the deployment's allow-list.\n    NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or\n        channel the application is not granted (400 ``not_granted``, with ``problems``).\n    InheritedNotAllowed: It would follow a model the application may not use (400\n        ``inherited_not_allowed``, with ``problems``).\n    NotFound: The application is gone.\n    AppError: A model outside the application's data residency (400 ``residency``).\n    Forbidden: A console operator changing the agent's security policy (owner only).\n    Conflict: The red team gate blocked this version (409 ``redteam_blocked``).\n    BadRequest: A prompt module that does not exist or whose parameters do not fit\n        (``unknown_module``, ``module_params``).",
+        "description": "Create or update an agent; a changed definition becomes a new active version.\n\nWith ``environment=test`` the version goes to test only (``docs/environments.md``): what\npeople get stays as it is, the description included.\n\nReturns:\n    version and whether it is new.\n\nRaises:\n    BadRequest: Name mismatch; what else a save refuses is on ``save_agent``.\n    Conflict: To test, an agent that is not in production yet (409 ``unknown_agent``).",
         "operationId": "put_agent_agent_v1_admin_agents__name__put",
         "parameters": [
           {
@@ -10917,6 +11577,20 @@
             "required": true,
             "schema": {
               "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "default": "production",
+              "enum": [
+                "production",
+                "test"
+              ],
+              "title": "Environment",
               "type": "string"
             }
           }
@@ -11023,7 +11697,7 @@
     },
     "/agent/v1/admin/agents/{name}/version-stats": {
       "get": {
-        "description": "Each version of an agent side by side, over a period (default: the last 30 days).\n\nEval cases are left out (they are not people's turns). Shares only: ``usageShare`` is the\nversion's part of the agent's usage in the period, in percent.\n\nReturns:\n    items per version (newest first): version, active, createdAt, turns, medianMs, p95Ms,\n    medianFirstTokenMs, errorRate, toolCalls, toolErrorRate, guardTurns, guardRate,\n    thumbsUp, thumbsDown, feedbackRatio, usageShare, avgInputTokens, avgOutputTokens,\n    outcomes; and from, to.\n\nRaises:\n    NotFound: No such agent.",
+        "description": "Each version of an agent side by side, over a period (default: the last 30 days).\n\nProduction only, unless ``environment`` is ``test`` or ``all``.\nEval cases are left out (they are not people's turns). Shares only: ``usageShare`` is the\nversion's part of the agent's usage in the period, in percent.\n\nReturns:\n    items per version (newest first): version, active, createdAt, turns, medianMs, p95Ms,\n    medianFirstTokenMs, errorRate, toolCalls, toolErrorRate, guardTurns, guardRate,\n    thumbsUp, thumbsDown, feedbackRatio, sourceChecks (answers whose sources were checked),\n    unsupportedRate (sentences no source supports, in percent), usageShare, avgInputTokens,\n    avgOutputTokens, outcomes; and from, to.\n\nRaises:\n    NotFound: No such agent.",
         "operationId": "version_stats_agent_v1_admin_agents__name__version_stats_get",
         "parameters": [
           {
@@ -11068,6 +11742,17 @@
               ],
               "title": "To"
             }
+          },
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "default": "production",
+              "pattern": "^(production|test|all)$",
+              "title": "Environment",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11102,7 +11787,7 @@
     },
     "/agent/v1/admin/agents/{name}/versions": {
       "get": {
-        "description": "Every version of an agent, newest first (for history and diffs); its name or its id.\n\nReturns:\n    items: version, active, createdAt, createdBy (``config``, ``operator`` or an admin key's\n    id), definition.\n\nRaises:\n    NotFound: No such agent.",
+        "description": "Every version of an agent, newest first (for history and diffs); its name or its id.\n\nReturns:\n    items: version, active, test (it is the one in test), publishState, createdAt, createdBy\n    (``config``, ``operator`` or an admin key's id), definition.\n\nRaises:\n    NotFound: No such agent.",
         "operationId": "agent_versions_agent_v1_admin_agents__name__versions_get",
         "parameters": [
           {
@@ -11197,6 +11882,30 @@
         "summary": "Patch Agent",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/agent/v1/admin/ai-services": {
+      "get": {
+        "description": "The AI services that can be blocked.\n\nReturns:\n    regions and kinds (in the order to show them), items (id, name, company, country and region\n    of the company, kinds, domains, and provider for a service Evokai itself can read).",
+        "operationId": "list_ai_services_agent_v1_admin_ai_services_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Ai Services Agent V1 Admin Ai Services Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Ai Services",
+        "tags": [
+          "gateway proxy"
         ]
       }
     },
@@ -12960,6 +13669,23 @@
                 }
               ],
               "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(production|test)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
             }
           },
           {
@@ -15208,6 +15934,208 @@
         ]
       }
     },
+    "/agent/v1/admin/improvements/{improvement_id}": {
+      "get": {
+        "description": "One proposal.\n\nReturns:\n    It, as in the list.",
+        "operationId": "get_improvement_agent_v1_admin_improvements__improvement_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "improvement_id",
+            "required": true,
+            "schema": {
+              "title": "Improvement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Improvement Agent V1 Admin Improvements  Improvement Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Improvement",
+        "tags": [
+          "quality"
+        ]
+      }
+    },
+    "/agent/v1/admin/improvements/{improvement_id}/apply": {
+      "post": {
+        "description": "Save the agent with the chosen changes, as any other save (audited).\n\nReturns:\n    As saving an agent: version, created, published, publishState.\n\nRaises:\n    Conflict: Off, closed, the agent changed since, or its test cases did not finish on\n        exactly these changes, or one had no check that could be made, and ``untested`` is\n        not given (``improvement_untested``).",
+        "operationId": "apply_improvement_agent_v1_admin_improvements__improvement_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "improvement_id",
+            "required": true,
+            "schema": {
+              "title": "Improvement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApplyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Apply Improvement Agent V1 Admin Improvements  Improvement Id  Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Improvement",
+        "tags": [
+          "quality"
+        ]
+      }
+    },
+    "/agent/v1/admin/improvements/{improvement_id}/dismiss": {
+      "post": {
+        "description": "Close a proposal without applying it (audited).\n\nReturns:\n    ok.\n\nRaises:\n    Conflict: It was applied or closed already.",
+        "operationId": "dismiss_improvement_agent_v1_admin_improvements__improvement_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "improvement_id",
+            "required": true,
+            "schema": {
+              "title": "Improvement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Dismiss Improvement Agent V1 Admin Improvements  Improvement Id  Dismiss Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Improvement",
+        "tags": [
+          "quality"
+        ]
+      }
+    },
+    "/agent/v1/admin/improvements/{improvement_id}/try": {
+      "post": {
+        "description": "Make a version of the chosen changes that nobody gets, and run the test cases on it.\n\nThey run against the version in use, in the background (poll the run).\n\nReturns:\n    version, evalRunId (None when the agent has no test case).\n\nRaises:\n    Conflict: Off, closed, the agent changed since, or a run of the agent is going.",
+        "operationId": "try_improvement_agent_v1_admin_improvements__improvement_id__try_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "improvement_id",
+            "required": true,
+            "schema": {
+              "title": "Improvement Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChosenBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Try Improvement Agent V1 Admin Improvements  Improvement Id  Try Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Try Improvement",
+        "tags": [
+          "quality"
+        ]
+      }
+    },
     "/agent/v1/admin/keys": {
       "get": {
         "description": "The application's keys (never their secrets).\n\nReturns:\n    items.",
@@ -17064,7 +17992,7 @@
     },
     "/agent/v1/admin/proxy": {
       "get": {
-        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), settings, gateways, catalogue, canEdit, legal (the legal checklist's record,\n    with ``warning`` while a proxy runs without it).\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
+        "description": "The proxy's status page.\n\nReturns:\n    switch (``EVOKAI_PROXY`` as this API process reads it), configured, running, instances\n    (the running ones and those gone for less than an hour, with their state and open\n    connections), providers, used (the providers with a host the CA covers), reads (those\n    hosts),\n    pacFallback, lastDay (requests, people, accounts, pcs (None when\n    no instance counts PCs),\n    unidentified, surfaces, formatAlerts, refusedOrgs), sites (attempts per listed site over the\n    last 7 days), ais (the same per blocked AI service, by id), settings,\n    gateways, catalogue, canEdit, legal (the legal checklist's record,\n    with ``warning`` while a proxy runs without it).\n\nRaises:\n    Forbidden: Not an operator or owner of the deployment.",
         "operationId": "proxy_status_agent_v1_admin_proxy_get",
         "responses": {
           "200": {
@@ -17176,7 +18104,7 @@
         ]
       },
       "put": {
-        "description": "Set the ``proxy`` console setting (deployment owners), with an audit row.\n\nReturns:\n    The settings, as the status page shows them.\n\nRaises:\n    BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a\n        site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,\n        ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,\n        ``proxy_site_duplicate``, ``proxy_sites_too_many``).",
+        "description": "Set the ``proxy`` console setting (deployment owners), with an audit row.\n\nReturns:\n    The settings, as the status page shows them.\n\nRaises:\n    BadRequest: An unknown provider, too many organisations, an unknown default gateway, or a\n        site the list cannot hold (``proxy_site_invalid``, ``proxy_site_ip``,\n        ``proxy_site_suffix``, ``proxy_site_action``, ``proxy_site_catalogue``,\n        ``proxy_site_duplicate``, ``proxy_sites_too_many``), or an AI service the catalogue\n        does not have (``ai_service_unknown``).",
         "operationId": "put_proxy_settings_agent_v1_admin_proxy_settings_put",
         "requestBody": {
           "content": {
@@ -17239,6 +18167,310 @@
         "summary": "Proxy Setup",
         "tags": [
           "gateway proxy"
+        ]
+      }
+    },
+    "/agent/v1/admin/questions": {
+      "get": {
+        "description": "The questions the knowledge bases could not answer, by subject, the most asked first.\n\nReturns:\n    enabled (whether they are collected now), and items: id, status, question (the latest of\n    the group, masked), questions, people, agents, signals, firstAt, lastAt, askedAgain,\n    decidedAt, decidedBy, draft.",
+        "operationId": "list_questions_agent_v1_admin_questions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "open",
+                    "solved",
+                    "ignored"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Questions Agent V1 Admin Questions Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Questions",
+        "tags": [
+          "quality"
+        ]
+      }
+    },
+    "/agent/v1/admin/questions/{group_id}": {
+      "delete": {
+        "description": "Delete a subject with its questions; the conversations stay (audited).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: No such group in this application.",
+        "operationId": "delete_question_agent_v1_admin_questions__group_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Delete Question Agent V1 Admin Questions  Group Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Question",
+        "tags": [
+          "quality"
+        ]
+      },
+      "get": {
+        "description": "One subject with its questions.\n\nReturns:\n    The group, and items: id (the turn), question (masked), agent, signals, at,\n    conversationId.\n\nRaises:\n    NotFound: No such group in this application.",
+        "operationId": "get_question_agent_v1_admin_questions__group_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Question Agent V1 Admin Questions  Group Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Question",
+        "tags": [
+          "quality"
+        ]
+      },
+      "patch": {
+        "description": "Mark a subject solved (a new question opens it again) or ignored, or open it (audited).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: No such group in this application.",
+        "operationId": "patch_question_agent_v1_admin_questions__group_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Patch Question Agent V1 Admin Questions  Group Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Patch Question",
+        "tags": [
+          "quality"
+        ]
+      }
+    },
+    "/agent/v1/admin/questions/{group_id}/draft": {
+      "delete": {
+        "description": "Drop a subject's draft (audited).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: No such group in this application.",
+        "operationId": "delete_draft_agent_v1_admin_questions__group_id__draft_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Delete Draft Agent V1 Admin Questions  Group Id  Draft Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Draft",
+        "tags": [
+          "quality"
+        ]
+      },
+      "put": {
+        "description": "Keep the document somebody is writing for a subject (audited, without its text).\n\nA draft is never searched: it becomes knowledge when a person uploads it to a base\n(``POST /v1/admin/knowledge/{name}/documents``).\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: No such group in this application.",
+        "operationId": "put_draft_agent_v1_admin_questions__group_id__draft_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "group_id",
+            "required": true,
+            "schema": {
+              "title": "Group Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DraftBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Put Draft Agent V1 Admin Questions  Group Id  Draft Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Draft",
+        "tags": [
+          "quality"
         ]
       }
     },
@@ -18412,6 +19644,23 @@
           },
           {
             "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(production|test)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment"
+            }
+          },
+          {
+            "in": "query",
             "name": "before",
             "required": false,
             "schema": {
@@ -18472,7 +19721,7 @@
     },
     "/agent/v1/admin/traces/{trace_id}": {
       "get": {
-        "description": "One trace with its spans (the waterfall), and the conversation it belongs to.\n\nReturns:\n    The summary, ``spans`` (id, parent, kind, name, start and ms from the trace's start,\n    status, attrs, content), ``conversation`` (whether it can be opened) and its notes.\n\nRaises:\n    NotFound: Not a trace of this application.",
+        "description": "One trace with its spans (the waterfall), and the conversation it belongs to.\n\nReturns:\n    The summary, ``spans`` (id, parent, kind, name, start and ms from the trace's start,\n    status, attrs, content), ``conversation`` (whether it can be opened), its notes, and\n    ``sourceCheck`` (whether what was read supports the answer).\n\nRaises:\n    NotFound: Not a trace of this application.",
         "operationId": "trace_agent_v1_admin_traces__trace_id__get",
         "parameters": [
           {
@@ -18517,7 +19766,7 @@
     },
     "/agent/v1/admin/usage/summary": {
       "get": {
-        "description": "Turns and subjects of a period (default: this month), for the console's usage page.\n\nReturns:\n    turns, fallbackTurns, medianFirstTokenMs, subjects, tags (every tag seen), from, to.",
+        "description": "Turns and subjects of a period (default: this month), for the console's usage page.\n\nProduction only, unless ``environment`` is ``test`` or ``all``.\n\nReturns:\n    turns, fallbackTurns, medianFirstTokenMs, subjects, tags (every tag seen), from, to.",
         "operationId": "usage_summary_agent_v1_admin_usage_summary_get",
         "parameters": [
           {
@@ -18584,6 +19833,17 @@
                 }
               ],
               "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "default": "production",
+              "pattern": "^(production|test|all)$",
+              "title": "Environment",
+              "type": "string"
             }
           }
         ],
@@ -20530,6 +21790,30 @@
         ]
       }
     },
+    "/agent/v1/console/keys-made": {
+      "get": {
+        "description": "How many keys the console users made that still work.\n\nReturns:\n    users (console user id to how many keys of applications, only who made some) and unknown\n    (how many live keys nobody knows the author of).",
+        "operationId": "keys_made_agent_v1_console_keys_made_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Keys Made Agent V1 Console Keys Made Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Keys Made",
+        "tags": [
+          "console"
+        ]
+      }
+    },
     "/agent/v1/console/login": {
       "post": {
         "description": "Exchange a key, or a one-time code, for a short console cookie.\n\nThe cookie is ``HttpOnly`` and ``SameSite=Strict``. A code comes from\n``POST /v1/console/login-code``, is valid for a minute and works once. Too many failed\nattempts from one address answer 429.\n\nRaises:\n    Unauthorized: Not an admin or operator key (``key``), or an unknown, expired or used\n        code (``login_code``).",
@@ -21807,6 +23091,107 @@
         ]
       }
     },
+    "/agent/v1/console/users/{user_id}/keys": {
+      "get": {
+        "description": "The keys of applications a console user made that still work.\n\nReturns:\n    items (id, application, kind, prefix, label, description, createdAt, lastUsedAt) and\n    gateway (how many people's personal gateway keys they made).",
+        "operationId": "users_keys_agent_v1_console_users__user_id__keys_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Users Keys Agent V1 Console Users  User Id  Keys Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Users Keys",
+        "tags": [
+          "console"
+        ]
+      }
+    },
+    "/agent/v1/console/users/{user_id}/keys/{key_id}": {
+      "delete": {
+        "description": "Revoke a key a console user made: what uses it is refused at once.\n\nReturns:\n    ok.\n\nRaises:\n    NotFound: No live key of an application they made.",
+        "operationId": "revoke_made_key_agent_v1_console_users__user_id__keys__key_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "key_id",
+            "required": true,
+            "schema": {
+              "title": "Key Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Revoke Made Key Agent V1 Console Users  User Id  Keys  Key Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Made Key",
+        "tags": [
+          "console"
+        ]
+      }
+    },
     "/agent/v1/console/users/{user_id}/view": {
       "post": {
         "description": "What a console user may see and change, and why (deployment owner).\n\nReturns:\n    user (id, name, email), entry (``open`` or why their next sign-in is refused: ``disabled``,\n    ``left``, ``not_in_directory``), keptByDirectory (the last owner: the console alone),\n    deploymentOwner, lastLoginAt (the roles are those of that sign-in) and items: every\n    application and gateway they see, with slug, name, kind, role and from (``*`` or the slug\n    the role was given for).\n\nRaises:\n    NotFound: Unknown user.",
@@ -22514,7 +23899,7 @@
     },
     "/agent/v1/session-tokens": {
       "post": {
-        "description": "Mint a short-lived session token for the browser.\n\nReturns:\n    token, expiresAt, conversationId.\n\nRaises:\n    NotFound: Unknown agent, conversation or application.\n    Conflict: The conversation is closed, or kept in another storage mode.\n    Forbidden: The agent runs on the server only, or the model or the voice asked for is not\n        the locked one (403 ``model_locked``, ``voice_locked``).\n    NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,\n        or browser sessions, are not granted to the application (403 ``*_not_granted``).\n    BadRequest: A malformed locale, or a prompt module choice that is refused\n        (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).",
+        "description": "Mint a short-lived session token for the browser.\n\nReturns:\n    token, expiresAt, conversationId.\n\nRaises:\n    NotFound: Unknown agent, conversation or application.\n    Conflict: The conversation is closed, or kept in another storage mode or environment.\n    Forbidden: The agent runs on the server only, or the model or the voice asked for is not\n        the locked one (403 ``model_locked``, ``voice_locked``).\n    NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,\n        or browser sessions, are not granted to the application (403 ``*_not_granted``).\n    BadRequest: A malformed locale, or a prompt module choice that is refused\n        (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).",
         "operationId": "mint_agent_v1_session_tokens_post",
         "requestBody": {
           "content": {
@@ -23589,6 +24974,54 @@
         ]
       }
     },
+    "/agent/v1/session/turns/{turn_id}/source-check": {
+      "get": {
+        "description": "Whether what was read supports a turn's answer, when ``done`` said ``sourceCheck: pending``.\n\nWaits a while for the outcome; ``pending`` means «ask again». Kept ten minutes.\n\nReturns:\n    status (``pending``, ``checked``, ``not_checked``), and the ``sentences`` no source\n    supports: ``text`` as in the answer, ``why`` (none, contradicted, number, date,\n    negation), ``source`` (the citation that says otherwise).\n\nRaises:\n    NotFound: Not a turn of this conversation, or its agent shows no outcome.",
+        "operationId": "source_check_agent_v1_session_turns__turn_id__source_check_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Source Check Agent V1 Session Turns  Turn Id  Source Check Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Source Check",
+        "tags": [
+          "session"
+        ]
+      }
+    },
     "/agent/v1/session/voice/offer": {
       "patch": {
         "description": "Add ICE candidates to this session's connection.",
@@ -23666,7 +25099,7 @@
     },
     "/agent/v1/usage": {
       "get": {
-        "description": "Usage of the application, grouped by subject, agent, kind, model, day and/or tags.\n\n``tags`` groups by the set of tags a session carried (a list per row). With the server or admin\nkey the rows carry amounts (server to server); a console login gets shares of the caps instead.\n\nReturns:\n    rows, and the application's caps and the spend of their current windows. With a key the\n    application also gets its ``currency`` and the ``exchangeRate`` every amount in its\n    currency was converted with (rows keep ``costUsd`` and add ``cost``), and ``caps``: each\n    cap with its window, its maximum (``amount`` in its currency, ``capUsd``) and, for the\n    application's own caps, what the window spent (``spentUsd``, ``spent``).\n\nRaises:\n    BadRequest: Unknown grouping or inverted period.\n    NotFound: The application is gone.",
+        "description": "Usage of the application, grouped by subject, agent, kind, model, day and/or tags.\n\nProduction only, unless ``environment`` is ``test`` or ``all``; the caps and what was\nspent of them count every environment.\n\n``tags`` groups by the set of tags a session carried (a list per row). With the server or admin\nkey the rows carry amounts (server to server); a console login gets shares of the caps instead.\n\nReturns:\n    rows, and the application's caps and the spend of their current windows. With a key the\n    application also gets its ``currency`` and the ``exchangeRate`` every amount in its\n    currency was converted with (rows keep ``costUsd`` and add ``cost``), and ``caps``: each\n    cap with its window, its maximum (``amount`` in its currency, ``capUsd``) and, for the\n    application's own caps, what the window spent (``spentUsd``, ``spent``).\n\nRaises:\n    BadRequest: Unknown grouping or inverted period.\n    NotFound: The application is gone.",
         "operationId": "usage_agent_v1_usage_get",
         "parameters": [
           {
@@ -23759,6 +25192,17 @@
                 }
               ],
               "title": "Agent"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment",
+            "required": false,
+            "schema": {
+              "default": "production",
+              "pattern": "^(production|test|all)$",
+              "title": "Environment",
+              "type": "string"
             }
           }
         ],

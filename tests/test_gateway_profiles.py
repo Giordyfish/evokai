@@ -12,13 +12,14 @@ from evokai.identity import directory
 from evokai.identity.models import GatewayPerson
 from evokai.identity.sso import SsoConfig
 from tests.conftest import Env
+from tests.some import some
 from tests.test_console_sso import CONFIG, CONSOLE, FakeIdp, idp  # ruff: ignore[unused-import] (a fixture)
 from tests.test_data_door import OP as SHOP_OP
 from tests.test_data_door import Shop, console, shop  # ruff: ignore[unused-import] (a fixture)
 from tests.test_data_door_oauth import _sso
 from tests.test_gateway import GW, OP, SECRET, Gate, Upstream, _gateway, message
 
-WORK = "ada" + "@" + CONFIG["allowed_domains"][0]
+WORK = "ada" + "@" + str(CONFIG["allowed_domains"][0])  # ty: ignore[not-subscriptable]
 
 
 @pytest.fixture
@@ -166,17 +167,20 @@ async def test_a_computer_gets_the_rules_already_put_together(gate: Gate) -> Non
         ),
     )
     gw = await svc.store.applications.get(gate.id)
-    settings = {**gw.gateway, "mcp": {"inventory": True, "rules": {"remote:a.example": "block"}}}
+    settings = {
+        **some(some(gw).gateway),
+        "mcp": {"inventory": True, "rules": {"remote:a.example": "block"}},
+    }
     await svc.store.applications.update(gate.id, by="test", gateway=settings)
     gw = await svc.store.applications.get(gate.id)
     key = await svc.store.applications.key(gate.key_id)
-    said = desktops.rules_for(svc, gw, GatewayPerson.of(key))
+    said = desktops.rules_for(svc, some(gw), GatewayPerson.of(key))
     assert said["own"] == {"level": "strong", "tools": {"codex": "allow"}}
     assert said["models"] == ["claude-*"]
     assert said["mcp"]["new"] == "review"
     assert said["mcp"]["rules"] == {"remote:a.example": "block", "remote:files.example": "block"}
     assert "profiles" not in str(said)  # a computer of an older version refuses unknown words
-    other = desktops.rules_for(svc, gw, GatewayPerson(gate.id, "k2", "Other"))
+    other = desktops.rules_for(svc, some(gw), GatewayPerson(gate.id, "k2", "Other"))
     assert (other["own"], other["models"], other["mcp"]["new"]) == ({}, [], "allow")
     shown = await effective(gate)
     assert short(shown["mcp"]["new"]) == row("review", "profile", "Dev")
@@ -215,9 +219,9 @@ async def test_a_rule_on_models_can_name_a_profile_which_then_stays(gate: Gate) 
     assert (await put(gate, profile("other"), status=409))["error"] == "in_use"
     gw = await gate.env.svc.store.applications.get(gate.id)
     person = GatewayPerson.of(await gate.env.svc.store.applications.key(gate.key_id))
-    (sent,) = desktops.rules_for(gate.env.svc, gw, person)["model_rules"]
+    (sent,) = desktops.rules_for(gate.env.svc, some(gw), person)["model_rules"]
     assert "when" not in sent
-    said = desktops.rules_for(gate.env.svc, gw, GatewayPerson(gate.id, "k2", "Other"))
+    said = desktops.rules_for(gate.env.svc, some(gw), GatewayPerson(gate.id, "k2", "Other"))
     assert "model_rules" not in said
     await put(gate, {**dev, "people": []})
     assert (await gate.send(message("hello"))).status_code == 200
@@ -297,7 +301,7 @@ async def test_the_sign_in_gives_the_profile_and_takes_it_back(shop: Shop, idp: 
     assert r.headers["location"] == "/agent/data"
     assert await names() == ["Design"]
     key = await svc.store.applications.key(shop.key_id)
-    assert key.directory["groups"] == ["G-Design"]  # what no profile names is not kept
+    assert some(some(key).directory)["groups"] == ["G-Design"]  # what no profile names is not kept
     # Too many groups to be listed: what was known stays.
     await _sso(shop, idp, {**ada, "hasgroups": True})
     assert await names() == ["Design"]
@@ -319,4 +323,4 @@ async def test_a_persons_groups_are_exported_and_erased(gate: Gate) -> None:
     assert r.json()["people"][0]["directory"]["groups"] == ["g-design"]
     r = await gate.env.client.post(f"{where}/erase", json={"key_id": gate.key_id}, headers=OP)
     assert r.status_code == 200, r.text
-    assert (await svc.store.applications.key(gate.key_id)).directory is None
+    assert some(await svc.store.applications.key(gate.key_id)).directory is None

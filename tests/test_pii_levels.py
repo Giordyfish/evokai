@@ -9,7 +9,8 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 import sqlalchemy as sa
@@ -19,7 +20,7 @@ from evokai.db import models as m
 from evokai.gateway import scan
 from evokai.guard import identifiers, output, pii, secrets
 from evokai.guard.config import SecurityPolicy
-from evokai.guard.detector import Hit, PiiDetector, pieces
+from evokai.guard.detector import LEAST, Hit, OnnxBackend, PiiDetector, pieces
 from evokai.guard.extras import (
     EXTRA_TYPES,
     OPT_IN,
@@ -400,6 +401,162 @@ def test_pieces_are_the_whole_text() -> None:
     cut = pieces(text)
     assert "".join(p for _, p in cut) == text and max(len(p) for _, p in cut) <= 1_600
     assert all(text[at : at + len(p)] == p for at, p in cut)
+
+
+IBAN_SHAPED = "IT" + "021934932818321"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "at 2026-12-31 00:26:" + "44.504229",
+        "log 2026-" + "12-31 0023",
+        "run " + "3281234567 failed",
+        "run_id=" + "3281234567",
+        "upgrade to 0.24.0 of the PR",
+        "ISO DE" + "1234567890",
+        "sha AB" + "12CD34EF56",
+        '{"date_of_birth": "string"}',
+    ],
+)
+def test_what_looks_like_data_and_is_not(text: str) -> None:
+    assert hide(text, extras("strong")) == text
+
+
+@pytest.mark.parametrize("value", [IBAN_SHAPED, IBAN_SHAPED[:12] + " " + IBAN_SHAPED[12:]])
+def test_a_wrong_iban_is_always_a_bank_account(value: str) -> None:
+    for text in (value, f"pay {value} today", f"iban {value}"):
+        assert hide(text) == text.replace(value, "[BANK_ACCOUNT]")
+    assert hide("tel " + "3281234567") == "tel [PHONE]"
+
+
+@pytest.mark.parametrize(("word", "kind"), [("0.24.0", "sensitive"), ("PR", "person_name")])
+def test_the_local_models_odd_readings_are_dropped(word: str, kind: str) -> None:
+    e = extras("strong")
+    text = f"See {word} and Bo"
+    e.model_found(
+        text, View(text), [(4, 4 + len(word), kind), (len(text) - 2, len(text), "person_name")]
+    )
+    found = [s.value for s in e.spans(text, lambda t: pii.split(t, None, (), frozenset()))]
+    assert found == ["Bo"]
+
+
+def test_an_ordinary_word_after_password_stays_in_the_rest_of_a_program() -> None:
+    word = "hid" + "den"
+    e = extras("strong", code=True)
+    e.note(f"password: `{word}`")
+    rest = f"the {word} layer"
+    assert hide(rest, e) == rest
+
+
+def test_the_local_model_must_be_sure() -> None:
+    np = pytest.importorskip("numpy")
+    kinds = ["O", "PERSON_NAME"]
+
+    class Encoded:
+        ids = (0, 1)
+        offsets = ((0, 3), (4, 7))
+
+    class Session:
+        def __init__(self, sure: float) -> None:
+            self.row = np.log(np.array([1 - sure, sure], dtype=np.float32))
+
+        def run(self, _names: Any, _feed: Any) -> list[Any]:
+            return [np.array([[self.row, self.row]])]
+
+    def read(sure: float) -> list[Hit]:
+        b: Any = object.__new__(OnnxBackend)
+        b._np, b.kinds, b.pool = np, kinds, np.eye(2, dtype=np.float32)
+        b.tokenizer = cast(Any, SimpleNamespace(encode=lambda _: Encoded()))
+        b.session = cast(Any, Session(sure))
+        return b.find("Ada Bea")
+
+    assert read(0.9) == [(0, 7, "person_name")] and read(LEAST - 0.05) == []
+
+
+MOBILE = "347" + "1234567"
+LANDLINE = "06 " + "1234567"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Tel. LANDLINE/LANDLINE",
+        "MOBILE/LANDLINE",
+        "1.MOBILE",
+        "n.1:MOBILE",
+        "2:+39MOBILE",
+        "casa 5:LANDLINE",
+        "interno 3/LANDLINE",
+        "contact for the job: MOBILE",
+        "Job MOBILE call me",
+        '{"job": "MOBILE"}',
+    ],
+)
+def test_a_phone_after_a_number_or_a_sign_is_a_phone(text: str) -> None:
+    said = text.replace("MOBILE", MOBILE).replace("LANDLINE", LANDLINE)
+    assert "1234567" not in hide(said)
+    assert scan.find_pii(said) == {"phone": said.count("1234567")}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "at 2026-01-31 " + "00:26:04.504229",
+        "at 00:26:44." + "350422912",
+        "from 31-01-" + "2026",
+        "run " + MOBILE,
+        "run_id=" + MOBILE,
+        "job id " + MOBILE,
+        "build #" + MOBILE,
+        "took 0." + MOBILE,
+    ],
+)
+def test_dates_times_and_runs_are_no_phones(text: str) -> None:
+    assert hide(text) == text and scan.find_pii(text) == {}
+
+
+def test_a_right_iban_and_the_number_after_it() -> None:
+    iban = "IT60" + "X0542811101000000123456"
+    assert hide(f"pay {iban} 2026 now") == "pay [IBAN] 2026 now"
+
+
+def test_only_a_plain_word_after_password_is_ordinary() -> None:
+    for value in ("tramonto*", "<tramonto>", "tramonto_"):
+        e = extras("strong", code=True)
+        e.note(f"password: {value}")
+        assert value not in hide(f"I use {value} at home", e)
+
+
+@pytest.mark.parametrize(
+    ("said", "is_home"),
+    [
+        ("http://127.0.0.1:8080/agent", False),
+        ("https://docs.example.com/guide", False),
+        ("https://maps.example.com/?q=Via+Roma+12", True),
+        ("Via Roma 12, 20121 Milano", True),
+    ],
+)
+def test_the_address_of_a_site_is_not_a_home(said: str, is_home: bool) -> None:
+    text = f"See {said} today"
+    e = extras("strong")
+    e.model_found(text, View(text), [(4, 4 + len(said), "address")])
+    assert (said not in hide(text, e)) is is_home
+
+
+@pytest.mark.parametrize("kind", ["sensitive", "person_name"])
+@pytest.mark.parametrize("path", ["/srv/work/api", "~/work/api", "./src/main.py", r"C:\\work\\api"])
+def test_a_path_is_not_a_fact_about_somebody(path: str, kind: str) -> None:
+    text = f"Open {path} now"
+    e = extras("strong")
+    e.model_found(text, View(text), [(5, 5 + len(path), kind)])
+    assert hide(text, e) == text
+
+
+def test_a_short_party_name_is_a_sensitive_fact() -> None:
+    e = extras("strong")
+    e.model_found("I vote M5S", View("I vote M5S"), [(7, 10, "sensitive")])
+    assert "M5S" not in hide("I vote M5S", e)
 
 
 # settings

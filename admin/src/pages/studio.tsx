@@ -6,7 +6,7 @@ import NumberFlow from '@number-flow/react'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
 
-import type { AgentDef, ConsoleApplication } from '@client/core/types'
+import type { AgentDef, ConsoleApplication, Environment } from '@client/core/types'
 import { describe, forApp } from '../api'
 import { wordDiff } from '../diff'
 import { ago } from '../format'
@@ -54,10 +54,10 @@ export function Instructions({ value, saved, onChange, tools, disabled }: { valu
 }
 
 /** The agent as it answers now, to talk to while it is changed. */
-export function Try({ app, agent, unsaved }: { app: ConsoleApplication; agent: AgentDef; unsaved: boolean }) {
+export function Try({ app, agent, environment, unsaved }: { app: ConsoleApplication; agent: AgentDef; environment: Environment; unsaved: boolean }) {
   const c = useConsole()
   const [text, setText] = useState('')
-  const talk = useTalk({ app, agent, subject: 'playground:console', tags: 'playground', mode: 'text', choices: {}, locale: '', onEnd: () => void c.reloadApps() })
+  const talk = useTalk({ app, agent, subject: 'playground:console', tags: 'playground', mode: 'text', choices: {}, locale: '', environment, onEnd: () => void c.reloadApps() })
   const name = agent.title || agent.name
   const cases = useLoad(() => forApp(app.id).admin.evals.cases(agent.name), [app.id, agent.name])
   const asks = (cases.data ?? []).filter((x) => x.enabled && x.input && x.input.length < 120).slice(0, 3)
@@ -69,7 +69,7 @@ export function Try({ app, agent, unsaved }: { app: ConsoleApplication; agent: A
       head={
         <div class="try-h">
           <h3>{t('st.try')}</h3>
-          <span>{t(unsaved ? 'st.trySaved' : 'st.tryNow')}</span>
+          <span>{t(unsaved ? 'st.trySaved' : environment === 'test' ? 'env.tryNow' : 'st.tryNow')}</span>
           <span class="x">
             <Tip label={t('pg.newConvo')}>
               <button type="button" class="btn sq sm ghost" aria-label={t('pg.newConvo')} onClick={talk.reset} disabled={!talk.items.length}>
@@ -77,7 +77,7 @@ export function Try({ app, agent, unsaved }: { app: ConsoleApplication; agent: A
               </button>
             </Tip>
             <Tip label={t('st.openPlayground')}>
-              <a class="btn sq sm ghost" aria-label={t('st.openPlayground')} href={`#/playground?app=${encodeURIComponent(app.slug)}&agent=${encodeURIComponent(agent.name)}`}>
+              <a class="btn sq sm ghost" aria-label={t('st.openPlayground')} href={`#/playground?app=${encodeURIComponent(app.slug)}&agent=${encodeURIComponent(agent.name)}${environment === 'test' ? '&env=test' : ''}`}>
                 <Icon name="out" />
               </a>
             </Tip>
@@ -108,7 +108,7 @@ export function Try({ app, agent, unsaved }: { app: ConsoleApplication; agent: A
 }
 
 /** The agent's test cases: the last run case by case, and a new run. */
-export function CasesBar({ app, agent, version }: { app: ConsoleApplication; agent: string; version: string }) {
+export function CasesBar({ app, agent, version, live }: { app: ConsoleApplication; agent: string; version: string; live: string }) {
   const api = forApp(app.id)
   const [starting, setStarting] = useState(false)
   const load = useLoad(async () => {
@@ -129,7 +129,7 @@ export function CasesBar({ app, agent, version }: { app: ConsoleApplication; age
   const start = async () => {
     setStarting(true)
     try {
-      await api.admin.evals.start(agent)
+      await api.admin.evals.start(agent, version === live ? {} : { version, baseline: live })
       await load.reload()
     } catch (err) {
       toast(t('evals.notStarted'), describe(err), null)
@@ -143,7 +143,7 @@ export function CasesBar({ app, agent, version }: { app: ConsoleApplication; age
   if (!cases.length) info = t('st.noCases')
   else if (running) info = t('st.running')
   else if (!run) info = t('st.neverRun')
-  else info = run.version === version ? t('st.ranNow', { when: ago(run.startedAt) }) : t('st.ranOld', { when: ago(run.startedAt) })
+  else info = t(run.version !== version ? 'st.ranOld' : version === live ? 'st.ranNow' : 'env.ranTest', { when: ago(run.startedAt) })
   return (
     <div class="casebar" role="group" aria-label={t('evals.cases')}>
       <div>

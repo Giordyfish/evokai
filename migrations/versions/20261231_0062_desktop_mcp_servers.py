@@ -1,7 +1,7 @@
 """desktop mcp servers: which MCP servers the AI tools of a joined computer have
 
-Revision ID: gw01
-Revises: 0047
+Revision ID: 0062
+Revises: 0061
 Create Date: 2026-12-31 01:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "gw01"
-down_revision = "0047"
+revision = "0062"
+down_revision = "0061"
 branch_labels = None
 depends_on = None
 

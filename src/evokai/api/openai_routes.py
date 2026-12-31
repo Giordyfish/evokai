@@ -40,6 +40,7 @@ from evokai.core.errors import AppError, BadRequest, Forbidden, NotFound, Unauth
 from evokai.core.security import parse_key
 from evokai.core.util import new_id
 from evokai.db import models as m
+from evokai.environments import Environment, enter
 from evokai.grants import grants_of
 from evokai.identity.auth import bearer
 from evokai.identity.models import SessionPrincipal
@@ -157,12 +158,15 @@ class ConfirmAnswer(BaseModel):
 
 
 class EvokaiOptions(BaseModel):
-    """Evokai's extension of the request (``tags`` and ``groups``: server key only)."""
+    """Evokai's extension of the request (all but ``confirm``: server key only)."""
 
     tags: list[str] = Field(default_factory=list, max_length=20)
     """Usage tags of the run."""
     groups: list[str] = Field(default_factory=list, max_length=50)
     """The subject's groups, for knowledge bases restricted to some groups."""
+    environment: Environment = "production"
+    """``test``: the version the agent has in test (``docs/environments.md``). A session token
+    carries its own: this is not read."""
     confirm: ConfirmAnswer | None = None
     """The answer to the confirmation the last assistant message asked for (``openai:confirm``):
     the message must still be sent unmodified."""
@@ -268,13 +272,14 @@ async def _prepare(svc: Services, who: Caller, body: ChatCompletionRequest) -> _
     s = who.session
     if s is not None and body.model != s.claims.agent:
         raise Forbidden("This session token is for another agent.", code="agent")
+    ext = body.evokai or EvokaiOptions()
+    enter(s.claims.environment if s is not None else ext.environment)
     agent = await svc.agents.active(who.app.id, body.model)
     grants = await grants_of(svc.store, who.app)
     try:
         check_channel(agent, grants, who.channel)
     except Forbidden as e:
         raise NotFound(f"Unknown model: {body.model}", code="model_not_found") from e
-    ext = body.evokai or EvokaiOptions()
     if s is not None:
         claims = s.claims
         p = _Prepared(

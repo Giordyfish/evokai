@@ -16,7 +16,6 @@ from tests.test_console_sso import (
     _sign_in,
     idp,  # ruff: ignore[unused-import] (a fixture)
 )
-from tests.test_console_sso import OPERATOR_KEY as SSO_OPERATOR
 from tests.test_gateway import OPERATOR_KEY, Gate
 from tests.test_scim import ADA, BOB, Directory, gate, sd  # ruff: ignore[unused-import] (fixtures)
 
@@ -219,7 +218,6 @@ async def test_a_console_user_reads_who_looked(sd: Directory, idp: FakeIdp) -> N
     from evokai.identity.console import ConsoleLogin
 
     env = sd.env
-    assert SSO_OPERATOR
     for who in (ADA, BOB):
         await _sign_in(env, idp, _person(who, ["test-ops"], sub=f"sub-{who}"))
     ada, bob = sorted(await env.svc.store.console_users.all(), key=lambda u: u.email)

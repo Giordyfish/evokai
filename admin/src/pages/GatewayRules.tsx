@@ -15,6 +15,8 @@ import { Pick } from '../pop'
 import { differs, useUnsaved } from '../unsaved'
 import { Btn, Field, Modal, Panel, Seg, Switch, Tag } from '../ui'
 import { ownCount } from '../controlRules'
+import { NOTHING } from '../aiServices'
+import { AiServicesPanel } from './AiServices'
 import { ControlRules, Instructions, Supervisor } from './ControlRules'
 import { PersonSkills } from './GatewaySkills'
 import { ServerModel } from './SupervisorModel'
@@ -286,6 +288,25 @@ export function DesktopSettings({ g, reload }: { g: Gateway; reload: () => Promi
         </p>
       ) : null}
     </Panel>
+  )
+}
+
+/** The AI services the computers that join the gateway do not reach. */
+export function DesktopAis({ g, reload }: { g: Gateway; reload: () => Promise<void> }) {
+  return (
+    <AiServicesPanel
+      title={t('gwr.ais')}
+      sub={t('gwr.aisSub')}
+      saved={g.blockAis ?? NOTHING}
+      edit={g.role === 'owner'}
+      use={{ read: [], spare: g.providers }}
+      spares="gateway"
+      done={t('gwr.desktopSavedSub')}
+      save={async (block_ais) => {
+        await gateways.patch(g.id, { block_ais })
+        await reload()
+      }}
+    />
   )
 }
 

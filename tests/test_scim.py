@@ -23,6 +23,7 @@ from evokai.gateway import ending
 from evokai.identity import provisioning, scim, sso
 from evokai.identity.directory_store import Moved
 from tests.conftest import Env
+from tests.some import some
 from tests.test_console_sso import (
     AGENT,
     CONFIG,
@@ -39,7 +40,7 @@ from tests.test_gateway import OPERATOR_KEY, Gate, Upstream, _gateway, message
 SCIM = "/agent/scim/v2"
 DIRECTORY = "/agent/v1/console/directory"
 GW = "/agent/v1/admin/gateways"
-HOST = CONFIG["allowed_domains"][0]
+HOST = str(CONFIG["allowed_domains"][0])  # ty: ignore[not-subscriptable]
 ADA = "ada" + "@" + HOST
 BOB = "bob" + "@" + HOST
 PATCH = "urn:ietf:params:scim:api:messages:2.0:PatchOp"
@@ -445,6 +446,7 @@ async def test_a_deleted_person_stays_out(sd: Directory, idp: FakeIdp) -> None: 
     await sd.ask("DELETE", f"/Users/{made['id']}", status=204)
     assert "sso_error=left" in await _sign_in(sd.env, idp, _person(ADA, ["test-ops"]))
     row = await sd.env.svc.store.directory.user(made["id"], deleted=True)
+    row = some(row)
     assert row.user_key is None and row.email is None and ADA not in json.dumps(row.marks)
     # The directory brings them back: the same person, and in again.
     again = await sd.user(ADA)
@@ -513,7 +515,7 @@ async def test_the_last_owner_is_not_locked_out(sd: Directory, idp: FakeIdp) -> 
     said = (await sd.c.get(DIRECTORY, headers=CONSOLE)).json()
     assert said["kept"] == []
     sd.c.cookies.clear()
-    sd.c.cookies.set("evokai_console", first)
+    sd.c.cookies.set("evokai_console", some(first))
     assert await _me(sd) == 401
     assert "sso_error=left" in await _sign_in(sd.env, idp, _person(ADA, ["evokai-owners"]))
 
@@ -568,7 +570,7 @@ async def test_what_runs_in_the_console_ends(sd: Directory, idp: FakeIdp) -> Non
         assert reason == "revoked"
         stops.extend(ids)
 
-    svc.turns.stop = stop
+    svc.turns.stop = stop  # ty: ignore[invalid-assignment]
     await sd.off(made["id"])
     assert set(stops) == {talk, own.id}
     r = await sd.c.get("/agent/v1/session", headers={"Authorization": f"Bearer {token}"})
@@ -809,13 +811,13 @@ async def test_the_keys_somebody_made_are_told_and_stay(sd: Directory, idp: Fake
     await sd.off(ada["id"])
     off = next(x for x in await sd.actions() if x.action == "directory.user_deactivate")
     assert off.after["keysMade"] == [f"evk_srv_{second}"] and off.after["keysMadeCount"] == 1
-    assert (await apps.key(second_id)).revoked_at is None  # an owner decides
+    assert some(await apps.key(second_id)).revoked_at is None  # an owner decides
     r = await sd.c.get("/agent/v1/console/keys-made", headers=sd.op)
     assert r.json()["users"] == {user.id: 1}
     (left,) = (await sd.c.get(where, headers=sd.op)).json()["items"]
     assert (await sd.c.delete(f"{where}/{left['id']}", headers=sd.op)).status_code == 200
     assert (await sd.c.delete(f"{where}/{left['id']}", headers=sd.op)).status_code == 404
-    assert (await apps.key(second_id)).revoked_at is not None
+    assert some(await apps.key(second_id)).revoked_at is not None
     assert "key.revoke" in {x.action for x in await sd.actions()}
 
 
@@ -853,9 +855,9 @@ async def test_a_label_that_is_an_address_counts_as_one(gate: Gate) -> None:
     key_id = r.json()["id"]
     r = await d.c.patch(f"{people}/{key_id}", json={"label": "Bob"}, headers=d.op)
     assert r.status_code == 200, r.text
-    assert (await gate.env.svc.store.applications.key(key_id)).directory_id == bob["id"]
+    assert some(await gate.env.svc.store.applications.key(key_id)).directory_id == bob["id"]
     await d.off(bob["id"])
-    assert (await gate.env.svc.store.applications.key(key_id)).revoked_at is not None
+    assert some(await gate.env.svc.store.applications.key(key_id)).revoked_at is not None
 
 
 async def test_a_persons_export_has_what_the_directory_says(gate: Gate) -> None:
@@ -869,7 +871,7 @@ async def test_a_persons_export_has_what_the_directory_says(gate: Gate) -> None:
     assert said["user_name"] == ADA and said["groups"] == ["Studio"]
     r = await d.c.post(f"{where}/erase", json={"key_id": gate.key_id}, headers=d.op)
     assert r.status_code == 200
-    assert (await gate.env.svc.store.applications.key(gate.key_id)).directory_id is None
+    assert some(await gate.env.svc.store.applications.key(gate.key_id)).directory_id is None
 
 
 async def test_what_the_audit_log_says(d: Directory) -> None:
@@ -1017,5 +1019,5 @@ async def test_the_id_of_a_deleted_person_goes_to_who_has_it_now(d: Directory) -
     )
     assert said["externalId"] == ext
     store, key = d.env.svc.store.directory, d.env.svc.keyring.hash_key
-    assert (await store.known([ext], None, key)).id == new["id"]
-    assert (await store.known([], ADA, key)).id == old["id"]  # still refused
+    assert some(await store.known([ext], None, key)).id == new["id"]
+    assert some(await store.known([], ADA, key)).id == old["id"]  # still refused

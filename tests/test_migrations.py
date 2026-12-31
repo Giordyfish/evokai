@@ -73,7 +73,7 @@ def test_prompt_versions_stored_before_handlebars_become_legacy(tmp_path: Path) 
 def test_the_keys_there_are_get_the_author_the_audit_log_knows(tmp_path: Path) -> None:
     db = tmp_path / "authors.db"
     cfg = _config(db)
-    command.upgrade(cfg, "gw03")
+    command.upgrade(cfg, "0064")
     engine = sa.create_engine(f"sqlite:///{db}")
     at = datetime(2026, 11, 1, tzinfo=UTC)
     try:

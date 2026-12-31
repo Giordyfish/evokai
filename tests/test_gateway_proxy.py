@@ -46,6 +46,7 @@ from tests.proxy_harness import (
     proxy_ca,
     serve_upstream,
 )
+from tests.some import some
 
 OPERATOR_KEY = "evk_op_gateway_tests_operator_key_0123456789"  # gitleaks:allow
 OP = {"Authorization": f"Bearer {OPERATOR_KEY}"}
@@ -874,6 +875,7 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
         "unidentified": "record",
         "default_gateway": "dev",
         "sites": [],
+        "block_ais": {"all": False, "regions": [], "kinds": [], "services": [], "allowed": []},
     }
     assert r.json()["stored"] is True
     await gate.proxy.refresh()
@@ -896,6 +898,7 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
     assert r.json()["value"]["default_gateway"] is None
     await gate.proxy.refresh()
     assert gate.proxy.settings.default_gateway is None
+    nothing = {"all": False, "regions": [], "kinds": [], "services": [], "allowed": []}
     r = await env.client.delete(f"{PROXY}/settings", headers=OP)
     assert r.json() == {
         "value": {
@@ -903,12 +906,14 @@ async def test_the_settings_are_written_by_owners_with_an_audit_row(gate: Gate) 
             "unidentified": "block",
             "default_gateway": "dev",
             "sites": [],
+            "block_ais": nothing,
         },
         "environment": {
             "allowed_orgs": {},
             "unidentified": "block",
             "default_gateway": "dev",
             "sites": [],
+            "block_ais": nothing,
         },
         "stored": False,
         "sitesStored": False,
@@ -1064,7 +1069,7 @@ async def test_end_to_end_a_revoked_key_ends_the_answer_being_streamed(tmp_path:
                     if key is None:
                         (held,) = svc.gateway.running._held
                         key = await svc.store.applications.key(held)
-                        assert await ending.revoke(svc, key)
+                        assert await ending.revoke(svc, some(key))
         whole = b"".join(fx.ANTHROPIC_SSE)
         assert key is not None and got and whole.startswith(got) and len(got) < len(whole)
         for _ in range(100):  # the engine hears of the closed connection a moment later

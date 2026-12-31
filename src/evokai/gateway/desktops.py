@@ -37,7 +37,7 @@ from evokai.core.security import (
 )
 from evokai.core.util import utcnow
 from evokai.db import models as m
-from evokai.gateway import force, model_rules, profiles, rules, skills
+from evokai.gateway import ai_services, force, model_rules, profiles, rules, skills
 from evokai.gateway.checks import ProviderId
 from evokai.gateway.proxy.texts import Texts
 from evokai.gateway.tools import TOOLS
@@ -214,6 +214,7 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
                 "contact",
                 "proxy_messages",
                 force.SETTING,
+                ai_services.SETTING,
             )
             if settings.get(k)
         },

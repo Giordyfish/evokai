@@ -154,3 +154,22 @@ async def test_token_opens_only_the_admin_mcp_tools(env: Env) -> None:
     assert r.status_code == 403 and r.json()["error"] == "assistant_field", r.text
     keys = await env.svc.store.applications.keys(env.app_id)
     assert len(keys) == 2
+
+
+async def test_the_assistant_cannot_promote_nor_apply_a_proposal(env: Env) -> None:
+    """Which version people get, and what a proposal changes, is decided by a person."""
+    login = await _sso(env, {"test": "owner"})
+    token = mint_delegation(env.svc.keyring, login, env.app_id, "owner")
+    helper = "/agent/v1/admin/agents/helper"
+    for method, path, body in (
+        ("PUT", f"{helper}/environments/test", {"version": "x"}),
+        ("DELETE", f"{helper}/environments/test", None),
+        ("POST", f"{helper}/promote", {"version": "x"}),
+        ("POST", f"{helper}/rollback", {}),
+        ("POST", f"{helper}/improvements", None),
+        ("POST", "/agent/v1/admin/improvements/x/try", {"changes": [1]}),
+        ("POST", "/agent/v1/admin/improvements/x/apply", {"changes": [1]}),
+        ("POST", "/agent/v1/admin/improvements/x/dismiss", None),
+    ):
+        r = await env.client.request(method, path, json=body, headers=_bearer(token))
+        assert r.status_code == 403 and r.json()["error"] == "assistant_route", (path, r.text)

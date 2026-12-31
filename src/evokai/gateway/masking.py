@@ -455,6 +455,9 @@ def _anthropic_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
             continue
         if m.get("role") == "assistant":
             stripped = _strip_anthropic(m) or stripped
+        for b in m["content"] if isinstance(m.get("content"), list) else []:
+            if isinstance(b, dict) and b.get("type") == "tool_result":
+                stripped = _strip_anthropic(b) or stripped  # a subagent's answer
         found.walk(m)
     return found, stripped
 
@@ -499,6 +502,10 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
             continue
         if it.get("type") in (None, "message") and it.get("role") == "assistant":
             stripped = _strip_responses(it) or stripped
+        if it.get("type") == "function_call_output" and isinstance(it.get("output"), str):
+            new = strip_notice(it["output"])
+            if new and new != it["output"]:
+                it["output"], stripped = new, True
         found.walk(it)
     return found, stripped
 

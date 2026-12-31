@@ -1,7 +1,7 @@
 """company skills: the skills a gateway publishes for its people's coding tools
 
-Revision ID: gw02
-Revises: gw01
+Revision ID: 0063
+Revises: 0062
 Create Date: 2026-12-31 02:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "gw02"
-down_revision = "gw01"
+revision = "0063"
+down_revision = "0062"
 branch_labels = None
 depends_on = None
 

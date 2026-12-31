@@ -16,6 +16,7 @@ from evokai.agents.modules import (
 )
 from evokai.api.deps import server_app, services
 from evokai.core.errors import BadRequest, NotFound
+from evokai.environments import Environment, enter
 from evokai.grants import NotGranted, grants_of
 from evokai.i18n import is_language_tag
 from evokai.identity.models import AppPrincipal
@@ -65,6 +66,9 @@ class RunRequest(BaseModel):
     locale: str | None = Field(default=None, max_length=35)
     """The run's language, a BCP 47 tag (any language; 400 ``unknown_locale`` for a malformed
     one), as in a session token; omitted or ``""``: the application's locale."""
+    environment: Environment = "production"
+    """``test``: run the version the agent has in test (production's when it has none), left out
+    of production figures (``docs/environments.md``)."""
     clientTools: list[ClientToolDef] = Field(default_factory=list, max_length=MAX_CLIENT_TOOLS + 1)
     """Custom client tools for this run (``docs/client-tools.md``), granted by ``client:session``.
     Nobody can answer mid-run, so none may wait (400 ``client_tool_wait``): their calls come back
@@ -116,6 +120,7 @@ async def run_agent(name: str, body: RunRequest, svc: Svc, app: App) -> RunRespo
     application = await svc.store.applications.get(app.application_id)
     if application is None:
         raise NotFound()
+    enter(body.environment)
     agent = await svc.agents.active(app.application_id, name)
     await _check_client_tools(svc, application, agent, body.clientTools)
     options = None

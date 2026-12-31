@@ -26,6 +26,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/deployment.md`: Running and deploying Evokai
 - `references/desktop.md`: Evokai Desktop
 - `references/directory.md`: The company's directory (SCIM)
+- `references/environments.md`: Test and production
 - `references/evals.md`: Evals
 - `references/features.md`: Features
 - `references/gateway-proxy-setup.md`: Proxy: setting up the PCs
@@ -42,6 +43,7 @@ skill: read it with the file tool (`references/<page>.md`). Pages:
 - `references/openai-compatible.md`: OpenAI-compatible API
 - `references/privacy.md`: Privacy and data protection
 - `references/prompt-modules.md`: Prompt modules
+- `references/quality.md`: Quality of the answers
 - `references/quickstart.md`: Quick start: Evokai in five minutes
 - `references/redteam.md`: Red team
 - `references/security.md`: Security of agents

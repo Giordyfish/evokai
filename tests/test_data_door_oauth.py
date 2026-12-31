@@ -21,6 +21,7 @@ from evokai.data_door import oauth
 from evokai.db import models as m
 from evokai.mcp.client import McpClient
 from tests.conftest import Env
+from tests.some import some
 from tests.test_console_sso import CONFIG, FakeIdp, idp
 from tests.test_data_door import (
     GW,
@@ -616,12 +617,12 @@ async def test_an_email_nobody_verified_gives_nobody_anothers_key(shop: Shop, id
     people, apps = f"{GW}/{shop.gw}/people", shop.env.svc.store.applications
     r = await c.patch(f"{people}/{shop.key_id}", json={"email": ADA}, headers=OP)
     assert r.status_code == 200, r.text
-    assert (await apps.key(shop.key_id)).directory_id == ada["id"]
+    assert some(await apps.key(shop.key_id)).directory_id == ada["id"]
     # Bob writes Ada's address in his account.
     said = {"sub": "s-bob", "email": ADA}
     r = await _sso(shop, idp, said)
     assert "error=unknown_person" in r.headers["location"]
-    assert (await apps.key(shop.key_id)).directory_id == ada["id"]
+    assert some(await apps.key(shop.key_id)).directory_id == ada["id"]
     r = await _sso(shop, idp, {"sub": "s-ada", "email": ADA})
     assert r.headers["location"] == "/agent/data"
     # A key nobody has: only of who has its address.
@@ -629,9 +630,9 @@ async def test_an_email_nobody_verified_gives_nobody_anothers_key(shop: Shop, id
         key = m.ApiKey
         await s.execute(sa.update(key).where(key.id == shop.key_id).values(directory_id=None))
     assert "error=unknown_person" in (await _sso(shop, idp, said)).headers["location"]
-    assert (await apps.key(shop.key_id)).directory_id is None
+    assert some(await apps.key(shop.key_id)).directory_id is None
     await _sso(shop, idp, {"sub": "s-ada", "email": ADA})
-    assert (await apps.key(shop.key_id)).directory_id == ada["id"] != bob["id"]
+    assert some(await apps.key(shop.key_id)).directory_id == ada["id"] != bob["id"]
 
 
 async def test_where_people_have_an_account_a_copied_key_does_not_sign_in(

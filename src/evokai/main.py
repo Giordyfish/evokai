@@ -23,6 +23,7 @@ from evokai.api import (
     a2a_routes,
     admin_routes,
     agui_routes,
+    ai_services_routes,
     ai_use_routes,
     ask_routes,
     assistant_routes,
@@ -35,6 +36,7 @@ from evokai.api import (
     cost_routes,
     data_door_routes,
     directory_routes,
+    environment_routes,
     eval_routes,
     file_routes,
     gateway_admin_routes,
@@ -53,6 +55,7 @@ from evokai.api import (
     provider_routes,
     proxy_admin_routes,
     proxy_routes,
+    quality_routes,
     redteam_routes,
     run_routes,
     scim_routes,
@@ -130,6 +133,9 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.traces.purge():
                     state["tracesDeleted"] = n
                     logger.info("traces_purged", extra={"count": n})
+                if n := await svc.store.quality.purge():
+                    state["qualityDeleted"] = n
+                    logger.info("quality_purged", extra={"count": n})
                 ttl = svc.settings.security_event_ttl_days
                 if n := await svc.store.security_events.purge(ttl):
                     state["securityEventsDeleted"] = n
@@ -399,6 +405,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         redteam_routes.router,
         cost_routes.router,
         trace_routes.router,
+        quality_routes.router,
+        environment_routes.router,
         knowledge_routes.router,
         knowledge_routes.files,
         file_routes.router,
@@ -422,6 +430,7 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         gateway_routes.router,
         proxy_routes.router,
         proxy_admin_routes.router,
+        ai_services_routes.router,
     ):
         root.include_router(r, dependencies=gateway)
     # Core: console sign-in and shell (its applications' routes check the module themselves),

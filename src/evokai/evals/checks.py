@@ -20,6 +20,12 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
 from evokai.core import schemas
+from evokai.core.util import utcnow
+from evokai.guard import pii
+from evokai.quality.judge import Ask, Evidence
+from evokai.quality.judge import check as judged
+
+MAX_DETAIL = 500
 
 
 class Contains(BaseModel):
@@ -111,8 +117,16 @@ class Rubric(BaseModel):
         return self.pass_at if self.pass_at is not None else SCALES[self.scale or "0-2"]
 
 
+class Sources(BaseModel):
+    """What the tools returned supports the answer (``evokai.quality``), read by the judge model."""
+
+    type: Literal["sources"]
+    allow: int = Field(default=0, ge=0, le=20)
+    """How many unsupported sentences still pass."""
+
+
 Check = Annotated[
-    Contains | NotContains | Regex | JsonSchema | ToolCalled | ToolNotCalled | Rubric,
+    Contains | NotContains | Regex | JsonSchema | ToolCalled | ToolNotCalled | Rubric | Sources,
     Field(discriminator="type"),
 ]
 CHECKS: TypeAdapter[list[Check]] = TypeAdapter(list[Check])
@@ -182,6 +196,46 @@ Judge = Callable[[Grading], Awaitable[Verdict]]
 """Judges a rubric (``Grading``) → ``Verdict``."""
 
 
+async def supported(
+    check: Sources,
+    ask: Ask,
+    *,
+    answer: str,
+    question: str,
+    earlier: list[dict[str, str]],
+    results: list[dict[str, str]],
+) -> tuple[str, str]:
+    """Whether what the tools returned supports an answer.
+
+    Returns:
+        (outcome, detail): skipped when nothing was read, nothing is claimed, or a sentence could
+        not be checked and no other fails.
+    """
+    if not results:
+        return "skipped", "no tool returned anything to compare the answer with"
+    sources = [Evidence(r["text"], r["name"]) for r in reversed(results)]
+    sources += [Evidence(x) for x in (question, *(e["question"] for e in earlier))]
+    report = await judged(answer, sources, ask, today=utcnow().date().isoformat())
+    if len(report.unsupported) > check.allow:
+        found = "; ".join(f"{x.text} ({x.why})" for x in report.unsupported)
+        return "failed", shortened(found)
+    if report.count("unchecked"):
+        return "skipped", f"{report.count('unchecked')} of {report.claims} sentences not checked"
+    return "passed", ""
+
+
+def shortened(text: str) -> str:
+    """A text as it is kept with an outcome: at most 500 characters.
+
+    One to cut is masked first: an address across the cut would no longer be recognised by who
+    masks it later.
+
+    Returns:
+        The text.
+    """
+    return text if len(text) <= MAX_DETAIL else pii.mask(text)[:MAX_DETAIL]
+
+
 def check_spec(check: Check) -> dict[str, Any]:
     """A check as stored with its outcome: a rubric without a scale keeps its old form.
 
@@ -202,6 +256,7 @@ async def run_checks(
     calls: list[dict[str, Any]],
     question: str,
     judge: Judge | None,
+    ask: Ask | None = None,
     earlier: list[dict[str, str]] | None = None,
     results: list[dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
@@ -213,6 +268,7 @@ async def run_checks(
         calls: The tool calls it made: ``{"name", "args"}``.
         question: The case's input (for the judge).
         judge: The judge of rubrics, None when the application has none.
+        ask: Asks the same model whether the sources support the answer.
         earlier: The turns before this one (for the judge): ``{"question", "answer"}``.
         results: What the tools returned so far (for a graded rubric's judge).
 
@@ -267,6 +323,20 @@ async def run_checks(
             case ToolNotCalled():
                 ok = check.tool not in names
                 outcome, detail = ("passed", "") if ok else ("failed", "it was called")
+            case Sources():
+                outcome, detail = "skipped", "no judge model set for this application"
+                if ask is not None:
+                    try:
+                        outcome, detail = await supported(
+                            check,
+                            ask,
+                            answer=answer,
+                            question=question,
+                            earlier=earlier or [],
+                            results=results or [],
+                        )
+                    except Exception as e:
+                        detail = f"the judge did not answer ({type(e).__name__})"
             case Rubric():
                 if judge is None:
                     outcome, detail = "skipped", "no judge model set for this application"
@@ -287,13 +357,13 @@ async def run_checks(
                         detail = f"the judge did not answer ({type(e).__name__})"
                     if verdict is not None and check.scale is None:
                         outcome = "passed" if verdict.passed else "failed"
-                        detail = verdict.reason[:500]
+                        detail = shortened(verdict.reason)
                     elif verdict is not None and verdict.score is None:
                         outcome, detail = "skipped", "the judge gave no score"
                     elif verdict is not None and verdict.score is not None:
                         score = verdict.score
                         outcome = "passed" if score >= check.threshold() else "failed"
-                        detail = verdict.reason[:500]
+                        detail = shortened(verdict.reason)
         item: dict[str, Any] = {"check": spec, "outcome": outcome, "detail": detail}
         if score is not None:
             item["score"] = score

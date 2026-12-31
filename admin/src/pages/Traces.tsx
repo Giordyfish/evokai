@@ -5,7 +5,7 @@
  */
 import { useMemo, useState } from 'preact/hooks'
 
-import type { ConsoleApplication, TraceDetail, TraceQuery, TraceSummary, VersionStats } from '@client/core/types'
+import type { ConsoleApplication, Environment, TraceDetail, TraceQuery, TraceSummary, VersionStats } from '@client/core/types'
 import { Markdown } from '@ui/markdown'
 import { describe, forApp } from '../api'
 import { ago, dateTime, modelName, ms, sharePct } from '../format'
@@ -14,10 +14,12 @@ import { Orb } from '../orb'
 import { Back, Pane, Panes, Part, Row, TopActions, useKeys } from '../panes'
 import { Pick } from '../pop'
 import { replayKeys, StepPanel, stepsOf, Timeline, useClock, useStep } from '../replay'
+import { SourceCheckPart } from '../sourcecheck'
 import { appHref, go, setTitle, useLoad } from '../state'
 import { delta, labelText, METRICS, outcomeLabel, outcomeTone, paramsOf, queryOf, SLOW } from '../traces'
 import { Btn, Field, Hero, Icon, Panel, Seg, Tag } from '../ui'
 import { Loads } from './common'
+import { EnvironmentPick, TestTag } from './Environments'
 import { Filters } from './shared'
 import { num, t, tn, type TextKey } from '../i18n'
 
@@ -133,6 +135,13 @@ function TraceList({ app, id, q }: { app: ConsoleApplication; id: string | null;
               <Field label={t('tr.subject')} hint={t('tr.subjectHint')}>
                 <input class="in mono" value={query.subject ?? ''} placeholder={t('tr.any')} onChange={(e) => set({ subject: e.currentTarget.value.trim() || undefined })} />
               </Field>
+              <Field label={t('env.title')}>
+                <select class="in" value={query.environment ?? ''} onChange={(e) => set({ environment: (e.currentTarget.value || undefined) as Environment | undefined })}>
+                  <option value="">{t('tr.any')}</option>
+                  <option value="production">{t('env.production')}</option>
+                  <option value="test">{t('env.test')}</option>
+                </select>
+              </Field>
               <Field label={t('tr.kind')}>
                 <select class="in" value={query.kind ?? ''} onChange={(e) => set({ kind: (e.currentTarget.value || undefined) as TraceQuery['kind'] })}>
                   <option value="">{t('tr.any')}</option>
@@ -191,6 +200,7 @@ function TraceList({ app, id, q }: { app: ConsoleApplication; id: string | null;
                   top={`${x.agent}, ${t(`tr.kind.${x.kind}` as TextKey).toLowerCase()}`}
                   meta={
                     <>
+                      <TestTag of={x.environment} />
                       {x.guardEvents ? <span class="warn">{Icon({ name: 'security' })}</span> : null}
                       {x.feedback != null ? <span class={x.feedback > 0 ? 'ok' : 'bad'}>{Icon({ name: x.feedback > 0 ? 'thumbup' : 'thumbdown' })}</span> : null}
                       <span title={dateTime(x.startedAt)}>{ago(x.startedAt)}</span>
@@ -336,6 +346,7 @@ function OneTrace({ app, x, back }: { app: ConsoleApplication; x: TraceDetail; b
               </div>
             </dl>
           </Part>
+          <SourceCheckPart x={x.sourceCheck} />
           {x.notes.length ? (
             <Part title={t('cv.notes')}>
               <ul class="notes">
@@ -381,7 +392,8 @@ function metricText(v: VersionStats, kind: 'count' | 'ms' | 'pct', key: keyof Ve
 function Versions({ app, q }: { app: ConsoleApplication; q: URLSearchParams }) {
   const agents = useAgents(app)
   const agent = q.get('agent') ?? agents.data?.[0] ?? ''
-  const load = useLoad(async () => (agent ? forApp(app.id).admin.traces.versions(agent) : null), [app.id, agent])
+  const [environment, setEnvironment] = useState<Environment | 'all'>('production')
+  const load = useLoad(async () => (agent ? forApp(app.id).admin.traces.versions(agent, { environment }) : null), [app.id, agent, environment])
   const nav = (patch: Record<string, string | undefined>) => {
     const p = new URLSearchParams(q)
     p.set('view', 'versions')
@@ -401,6 +413,11 @@ function Versions({ app, q }: { app: ConsoleApplication; q: URLSearchParams }) {
               ))}
             </select>
           </Field>
+          {load.data?.testTurns || environment !== 'production' ? (
+            <Field label={t('env.title')}>
+              <EnvironmentPick value={environment} shown onChange={setEnvironment} />
+            </Field>
+          ) : null}
         </div>
       </Panel>
       <Loads load={load} what={t('what.versions')}>

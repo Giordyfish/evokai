@@ -11,6 +11,7 @@ import pytest
 from evokai.gateway import desktops, model_rules, targets
 from evokai.identity.models import GatewayPerson
 from tests.conftest import Env
+from tests.some import some
 from tests.test_gateway import GW, OP, SECRET, Gate, Upstream, _gateway, message
 
 LOCAL = "http://models.internal:11434"
@@ -238,7 +239,7 @@ async def test_only_owners_change_them_and_every_change_is_audited(gate: Gate) -
         for e in await gate.env.svc.store.audit.query(gate.id)
         if e.action == "gateway.model_rules"
     ]
-    assert row.after["items"][0]["to"] == ["ollama:qwen3:8b"]
+    assert some(row.after)["items"][0]["to"] == ["ollama:qwen3:8b"]
 
 
 async def test_a_rule_is_checked_before_it_is_saved(gate: Gate) -> None:
@@ -292,7 +293,7 @@ async def test_a_computer_gets_the_rules_that_concern_it_without_the_people(gate
     svc = gate.env.svc
     who = GatewayPerson(gate.id, gate.key_id, "Ada")
     gw = await svc.store.applications.get(gate.id)
-    assert "model_rules" not in desktops.rules_for(svc, gw, who)
+    assert "model_rules" not in desktops.rules_for(svc, some(gw), who)
     await rules(
         gate,
         {"name": "Others", "when": {"people": ["somebody-else"]}, "then": "refuse"},
@@ -301,7 +302,7 @@ async def test_a_computer_gets_the_rules_that_concern_it_without_the_people(gate
         {**local(), "name": "Free", "subscriptions": "pass"},
     )
     gw = await svc.store.applications.get(gate.id)
-    assert desktops.rules_for(svc, gw, who)["model_rules"] == [
+    assert desktops.rules_for(svc, some(gw), who)["model_rules"] == [
         {"name": "Hers", "then": "refuse"},
         {"name": "Kept here", "when": {"data": ["personal"]}, "then": "refuse"},
         {"name": "Free", "then": "pass"},

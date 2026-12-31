@@ -1,7 +1,7 @@
 """directory groups: what the company's directory says of a gateway person
 
-Revision ID: gw03
-Revises: gw02
+Revision ID: 0064
+Revises: 0063
 Create Date: 2026-12-31 03:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "gw03"
-down_revision = "gw02"
+revision = "0064"
+down_revision = "0063"
 branch_labels = None
 depends_on = None
 

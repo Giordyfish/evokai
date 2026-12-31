@@ -27,6 +27,7 @@ from evokai.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from evokai.core.security import hash_code
 from evokai.core.util import new_id, utcnow
 from evokai.db.repositories import DEFAULT_TITLE, Who
+from evokai.environments import PRODUCTION, Environment, enter, named
 from evokai.grants import Grants, NotGranted, grants_of
 from evokai.i18n import is_language_tag
 from evokai.identity import provisioning
@@ -148,6 +149,11 @@ class TokenRequest(BaseModel):
     engines use it; speech rules and messages use the shipped pack of its language, else the
     application's. Omitted = the application's locale, or the conversation's earlier choice;
     ``""`` = back to the application's locale."""
+    environment: Environment | None = None
+    """``test``: the session answers with the version the agent has in test (production's when it
+    has none), and what it does is left out of production figures (``docs/environments.md``).
+    Omitted = ``production``, or the conversation's own. Fixed for the conversation (409
+    ``environment``) and signed into the token: a browser cannot choose or change it."""
     clientTools: list[ClientToolDef] | None = Field(default=None, max_length=MAX_CLIENT_TOOLS + 1)
     """Custom client tools of this session (``docs/client-tools.md``), beside the agent's own:
     each ``{name, description, parameters, wait}``. They need the grant ``client:session`` (403
@@ -164,7 +170,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
 
     Raises:
         NotFound: Unknown agent, conversation or application.
-        Conflict: The conversation is closed, or kept in another storage mode.
+        Conflict: The conversation is closed, or kept in another storage mode or environment.
         Forbidden: The agent runs on the server only, or the model or the voice asked for is not
             the locked one (403 ``model_locked``, ``voice_locked``).
         NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,
@@ -172,10 +178,22 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         BadRequest: A malformed locale, or a prompt module choice that is refused
             (``unknown_module``, ``module_locked``, ``module_params``, ``module_param_rejected``).
     """
+    who = Who(app.application_id, body.subject)
+    existing = None
+    if body.conversationId:
+        existing = await svc.store.sessions.get(who, body.conversationId)
+        if not existing:
+            raise NotFound("Unknown conversation.", code="unknown_conversation")
+        if body.environment and body.environment != existing.environment:
+            raise Conflict(
+                f"This conversation is in {existing.environment}: open a new one.",
+                code="environment",
+            )
+    environment = named(existing.environment if existing else body.environment)
+    enter(environment)
     agent = await svc.agents.active(app.application_id, body.agent)
     if "browser" not in agent.channels:
         raise Forbidden("This agent runs on the server only.", code="channel")
-    who = Who(app.application_id, body.subject)
     application = await svc.store.applications.get(app.application_id)
     if application is None:
         raise NotFound()
@@ -213,11 +231,6 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
     mode = _storage_mode(body.storageMode, application.storage_mode, grants)
     if body.locale and not is_language_tag(body.locale):
         raise BadRequest(f"Not a language tag: {body.locale}.", code="unknown_locale")
-    existing = None
-    if body.conversationId:
-        existing = await svc.store.sessions.get(who, body.conversationId)
-        if not existing:
-            raise NotFound("Unknown conversation.", code="unknown_conversation")
     session_tools = _session_tools(body, agent, grants)
     if existing:
         # Refused before the module values are scanned: a mint that cannot open the conversation
@@ -259,6 +272,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
                 storage_mode=mode,
                 prompt_options=options,
                 client_tools=session_tools or None,
+                environment=environment,
             )
         )
     claims: dict[str, Any] = {
@@ -270,6 +284,8 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         "ven": engine,
         "stm": mode,
     }
+    if environment != PRODUCTION:
+        claims["env"] = environment
     if body.limits:
         claims["lim"] = body.limits.model_dump(exclude_none=True)
     if body.model:
@@ -323,6 +339,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         "voiceEngine": engine,
         "speech": speech_view(body.speech.tts, body.speech.stt) if body.speech else None,
         "storageMode": mode,
+        "environment": environment,
         "usage": caps.view(),
         "suggestions": agent.suggestions,
     }
@@ -575,8 +592,12 @@ async def usage(
     subject: str | None = None,
     tag: str | None = None,
     agent: str | None = None,
+    environment: Annotated[str, Query(pattern="^(production|test|all)$")] = "production",
 ) -> dict[str, Any]:
     """Usage of the application, grouped by subject, agent, kind, model, day and/or tags.
+
+    Production only, unless ``environment`` is ``test`` or ``all``; the caps and what was
+    spent of them count every environment.
 
     ``tags`` groups by the set of tags a session carried (a list per row). With the server or admin
     key the rows carry amounts (server to server); a console login gets shares of the caps instead.
@@ -599,6 +620,7 @@ async def usage(
     known = {"subject", "agent", "kind", "model", "day", "tags"}
     if any(g not in known for g in groups) or start >= end:
         raise BadRequest("groupBy: subject, agent, kind, model, day, tags; from < to.")
+    wanted = None if environment == "all" else environment
     rows = await svc.store.usage.report(
         app.application_id,
         start=start,
@@ -607,6 +629,7 @@ async def usage(
         subject=subject,
         tag=tag,
         agent=agent,
+        environment=wanted,
     )
     application = await svc.store.applications.get(app.application_id)
     if application is None:
@@ -622,6 +645,7 @@ async def usage(
                 group_by=["subject"],
                 tag=tag,
                 agent=agent,
+                environment=wanted,
             )
             today = {str(r["subject"]): float(r["costUsd"]) for r in day}
         return {

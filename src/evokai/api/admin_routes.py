@@ -52,6 +52,7 @@ from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFou
 from evokai.core.security import generate_key
 from evokai.core.util import utcnow
 from evokai.db import models as m
+from evokai.environments import TEST, Environment
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import known_locales, locale_of, pack
@@ -148,6 +149,15 @@ class AppPatch(BaseModel):
     """The least security score a version needs (80 by default)."""
     redteam_on_save: bool | None = None
     """Run the red team suite when a new version is saved (default true)."""
+    promote_min_pass_rate: float | None = Field(default=None, ge=0, le=100)
+    """The lowest pass rate of an agent's test cases on a version to promote it from test to
+    production (null: no condition). Saving straight to production does not check it."""
+    unanswered_questions: bool | None = None
+    """Collect the questions the knowledge bases could not answer (default false;
+    ``evokai.quality.questions``)."""
+    improvements: bool | None = None
+    """Let a person ask for changes to an agent proposed from what went wrong (default false;
+    ``evokai.quality.improvements``)."""
     cost_alert_thresholds: list[Annotated[int, Field(ge=1, le=200)]] | None = Field(
         default=None, max_length=6
     )
@@ -190,11 +200,15 @@ QUALITY_KEYS = (
     "redteam_gate",
     "redteam_min_score",
     "redteam_on_save",
+    "unanswered_questions",
+    "improvements",
+    "promote_min_pass_rate",
     "cost_alert_thresholds",
     "cost_alert_webhook",
     "cost_alert_secret",
 )
-"""Memory, red team and cost alert settings, kept in the application's defaults."""
+"""Memory, red team, unanswered questions and cost alert settings, kept in the application's
+defaults."""
 
 DEFAULT_KEYS = frozenset({
     *EVAL_KEYS,
@@ -307,6 +321,9 @@ async def get_application(svc: Svc, a: Admin) -> dict[str, Any]:
         "waitPhrasesDefault": _wait_phrases_default(svc.settings),
         "memory_mode": (app.defaults or {}).get("memory_mode", "on"),
         "memory_ttl_days": (app.defaults or {}).get("memory_ttl_days"),
+        "unanswered_questions": (app.defaults or {}).get("unanswered_questions", False),
+        "improvements": (app.defaults or {}).get("improvements", False),
+        "promote_min_pass_rate": (app.defaults or {}).get("promote_min_pass_rate"),
         "redteam_gate": (app.defaults or {}).get("redteam_gate", "off"),
         "redteam_min_score": (app.defaults or {}).get("redteam_min_score", 80),
         "redteam_on_save": (app.defaults or {}).get("redteam_on_save", True),
@@ -721,15 +738,75 @@ def _check_builtin_tools(app: Any, body: AgentDef) -> None:
 
 @router.put("/agents/{name}")
 async def put_agent(
-    name: str, body: AgentDef, svc: Svc, a: Admin, request: Request
+    name: str,
+    body: AgentDef,
+    svc: Svc,
+    a: Admin,
+    request: Request,
+    environment: Environment = "production",
 ) -> dict[str, Any]:
     """Create or update an agent; a changed definition becomes a new active version.
+
+    With ``environment=test`` the version goes to test only (``docs/environments.md``): what
+    people get stays as it is, the description included.
 
     Returns:
         version and whether it is new.
 
     Raises:
-        BadRequest: Name mismatch, or a model outside the deployment's allow-list.
+        BadRequest: Name mismatch; what else a save refuses is on ``save_agent``.
+        Conflict: To test, an agent that is not in production yet (409 ``unknown_agent``).
+    """
+    name = await _agent(svc, a.application_id, name)
+    if body.name != name:
+        raise BadRequest(
+            "The name in the path and in the body must be the same (PATCH renames an agent)."
+        )
+    if environment == TEST:
+        if await svc.store.agents.active(a.application_id, name) is None:
+            raise Conflict("Save the agent once before trying a change.", code="unknown_agent")
+        out = await save_agent(name, body, svc, a, request, aside=True)
+        await svc.store.agents.set_test(a.application_id, name, out["version"], a.actor or a.key_id)
+        svc.agents.invalidate(a.application_id, name)
+        return {**out, "environment": TEST}
+    return await save_agent(name, body, svc, a, request, await _sent_description(request))
+
+
+async def save_agent(
+    name: str,
+    body: AgentDef,
+    svc: Services,
+    a: AppPrincipal,
+    request: Request,
+    description: str | None = None,
+    *,
+    aside: bool = False,
+    compared: bool = False,
+    audited: bool = True,
+) -> dict[str, Any]:
+    """Save an agent's definition as its active version: every check, the gate, evals and audit.
+
+    The one way a definition gets into use, whoever wrote it (the editor, a proposal applied, a
+    version promoted from test).
+
+    Args:
+        name: The agent's name.
+        body: The definition.
+        svc: Services.
+        a: Who saves it.
+        request: For the audit log.
+        description: The agent's new description, if any.
+        aside: Keep the version aside to be tried, after the same checks: nobody gets it by
+            default, and it still has to pass the gate to be published.
+        compared: The agent's test cases already ran on it against the version in use.
+        audited: Write it down in the audit log (False: the caller does, as its own action).
+
+    Returns:
+        version, created, published, and publishState, evalRunId, redteamRunId when there are.
+
+    Raises:
+        BadRequest: A model outside the deployment's allow-list, or a prompt module that does not
+            exist or whose parameters do not fit (``unknown_module``, ``module_params``).
         NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or
             channel the application is not granted (400 ``not_granted``, with ``problems``).
         InheritedNotAllowed: It would follow a model the application may not use (400
@@ -738,15 +815,7 @@ async def put_agent(
         AppError: A model outside the application's data residency (400 ``residency``).
         Forbidden: A console operator changing the agent's security policy (owner only).
         Conflict: The red team gate blocked this version (409 ``redteam_blocked``).
-        BadRequest: A prompt module that does not exist or whose parameters do not fit
-            (``unknown_module``, ``module_params``).
     """
-    name = await _agent(svc, a.application_id, name)
-    if body.name != name:
-        raise BadRequest(
-            "The name in the path and in the body must be the same (PATCH renames an agent)."
-        )
-    description = await _sent_description(request)
     # What is saved now is Handlebars; a body that is exactly a stored legacy version is a restore.
     body = await syntax_to_save(svc.store, a.application_id, body)
     app = await svc.store.applications.get(a.application_id)
@@ -795,9 +864,26 @@ async def put_agent(
     await _check_ask_rules(svc, a, body)
     await check_agent_modules(svc.store, a.application_id, body)
     agent = body.with_version()
+    if aside:
+        created = await svc.store.agents.put(
+            a.application_id,
+            name,
+            agent.version,
+            agent.content(),
+            created_by=a.key_id,
+            activate=False,
+            state="draft",
+        )
+        if created:
+            await audit.record(
+                request, a, "agent.draft", target=name, before=before, after=agent.content()
+            )
+        return {"version": agent.version, "created": created, "published": False}
     gate, _minimum = gate_of(app)
     existing = await svc.store.agents.version(a.application_id, name, agent.version)
-    if gate == "enforce" and existing is not None and existing.publish_state:
+    # Kept aside to be tried: it was never in use, and never passed the gate.
+    tried = existing is not None and existing.publish_state == "draft"
+    if gate == "enforce" and existing is not None and existing.publish_state and not tried:
         if existing.publish_state == "pending":
             return {
                 "version": agent.version,
@@ -811,7 +897,7 @@ async def put_agent(
             code="redteam_blocked",
         )
     # With the gate enforced a new version waits for its red team run before it is published.
-    hold = gate == "enforce" and existing is None
+    hold = gate == "enforce" and (existing is None or tried)
     created = await svc.store.agents.put(
         a.application_id,
         name,
@@ -820,16 +906,19 @@ async def put_agent(
         created_by=a.key_id,
         activate=not hold,
     )
+    created = created or tried
     svc.agents.invalidate(a.application_id, name)
     if description is not None:
         await _describe_agent(svc, a, request, name, description)
     run = redteam = None
     if created:
-        await audit.record(
-            request, a, "agent.put", target=name, before=before, after=agent.content()
-        )
+        if audited:
+            await audit.record(
+                request, a, "agent.put", target=name, before=before, after=agent.content()
+            )
         previous = current.version if current else None
-        run = await svc.evals.on_save(app, name, agent.version, previous, a.key_id)
+        if not compared:
+            run = await svc.evals.on_save(app, name, agent.version, previous, a.key_id)
         redteam = await svc.redteam.on_save(
             app, name, agent.version, previous, a.key_id, gated=hold
         )

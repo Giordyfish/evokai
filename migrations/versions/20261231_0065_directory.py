@@ -1,7 +1,7 @@
 """directory: the people and groups the company's directory provisions (SCIM 2.0)
 
-Revision ID: gw04
-Revises: gw03
+Revision ID: 0065
+Revises: 0064
 Create Date: 2026-12-31 04:00:00
 """
 
@@ -10,8 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "gw04"
-down_revision = "gw03"
+revision = "0065"
+down_revision = "0064"
 branch_labels = None
 depends_on = None
 

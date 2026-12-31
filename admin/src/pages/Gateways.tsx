@@ -57,7 +57,7 @@ import { GatewaySkills } from './GatewaySkills'
 import { ModelRules } from './ModelRules'
 import { GatewayProfiles } from './GatewayProfiles'
 import { PersonApplies } from './PersonApplies'
-import { Computers, ComputersLine, Deciders, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
+import { Computers, ComputersLine, Deciders, DesktopAis, DesktopSettings, ownRules, PersonRulesDialog, ToolRules } from './GatewayRules'
 import { ProfileFields } from './Protection'
 import type { DataProtection } from '@client/core/types'
 import { Desc, RenameButton, useNaming } from './Naming'
@@ -622,6 +622,7 @@ function GatewayPolicy({ g, owner, reload }: { g: Gateway; owner: PolicyOwner; r
       <ToolRules key={JSON.stringify([g.toolRules, g.blockedTools, g.providers])} g={g} reload={reload} />
       <ModelRules g={g} />
       <DesktopSettings key={JSON.stringify(g.desktop)} g={g} reload={reload} />
+      <DesktopAis key={JSON.stringify([g.blockAis, g.providers])} g={g} reload={reload} />
       <Deciders key={g.peopleDecide?.join()} g={g} reload={reload} />
       <Loads load={load} what={t('what.securityPolicy')}>
         {(view) => <Policy key={JSON.stringify(view.policy)} gateway app={owner} view={view} onSaved={(v) => load.set(v)} />}

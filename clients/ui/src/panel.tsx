@@ -20,6 +20,7 @@ import { reducedMotion } from './orb'
 import { lineCut, stagePhase, Subtitles, VoiceControls, voiceStatus } from './stage'
 import { spotOf, TravelOrb, type TravelHandle } from './travel'
 import { Icon, type IconName } from './icons'
+import { Doubt, NotChecked, withDoubts } from './doubts'
 import { ConnectCard, ConnectionsView } from './connections'
 import { MemoryAsk, MemoryView } from './memory'
 import { fill, type Strings } from './strings'
@@ -333,10 +334,12 @@ function Parts({
       data: { 'data-tool': part.name, 'data-count': times > 1 ? times : undefined },
     }
   }
+  const doubts = m.sourceCheck?.sentences
+  const doubt = (n: number, k: string) => (doubts?.[n] ? <Doubt key={k} d={doubts[n]} /> : null)
   const view = (part: Part, i: number): VNode | null => {
     switch (part.kind) {
       case 'text':
-        return <Markdown key={i} text={stripMarkup(part.text, p.st.markup)} cites={cites} cite={(c, k) => <Cite key={k} c={c} />} />
+        return <Markdown key={i} text={withDoubts(stripMarkup(part.text, p.st.markup), doubts)} cites={cites} cite={(c, k) => <Cite key={k} c={c} />} doubt={doubt} />
       case 'reasoning':
         // The model's reasoning (show_reasoning): collapsed, the answer stays in front.
         return (
@@ -639,6 +642,7 @@ function SmallBubble(p: { m: ChatMessage | undefined; view: Parameters<typeof Pa
           ) : null}
           {p.m ? <Parts m={p.m} p={p.view} /> : null}
           {p.m && !busy ? <Sources cites={usedCitations(p.m)} /> : null}
+          {p.m && !busy ? <NotChecked check={p.m.sourceCheck} /> : null}
           {p.waiting ? <Thinking /> : null}
         </div>
       ) : null}
@@ -1261,6 +1265,7 @@ export function Panel(props: PanelProps): VNode {
                             <>
                               <Parts m={m} p={{ ...view, steps: props.steps }} />
                               {busy && m === last ? null : <Sources cites={usedCitations(m)} />}
+                              <NotChecked check={m.sourceCheck} />
                               <div class="fbrow">
                               {!(busy && m === last) && m.parts.some((p) => p.kind === 'text') ? <CopyButton m={m} /> : null}
                               {m.regenerable && !busy && props.regenerate !== false ? (

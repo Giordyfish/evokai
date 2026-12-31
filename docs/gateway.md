@@ -290,14 +290,19 @@ gets the real value. The provider never sees it.
   The final events (`output_text.done`, `output_item.done`, `response.completed`) and non-streamed JSON answers are
   restored too. The request asks the provider for an uncompressed answer (`accept-encoding: identity`); a gzip or
   deflate answer is decompressed, and an answer in another encoding passes as it came (with placeholders).
-- **The person is told.** The answer to a message with values that were touched begins with a short block, in the
-  gateway's language: `🪄 Evokai · 1 value hidden, 1 value reported`, then a line for each (three at most, the others are
-  counted): 🔒 the value and the placeholder the model read, 👀 a value only reported (`monitor`), ⚠️ one the person chose
-  to send. A secret shows its ends only. It comes once for each message of the person, however many steps the tool takes;
-  when that answer has no text, the next one that has carries it. The block is taken out of the history on the next
-  request, so the model never reads it and the cached prefix is not disturbed. A security event per control records it in
+- **The person is told.** The answer to a message with values that were touched begins with one line, in the
+  gateway's language: `🪄 Evokai · 1 value hidden: 🔒 ... · 1 value reported: 👀 ...` (three values of each at most, the others
+  are counted): 🔒 a value the model did not read, with its placeholder when it is the only one, 👀 a value only reported
+  (`monitor`), ⚠️ one the person chose to send. A secret shows its ends only. It comes once for each message of the person, however many steps the tool takes;
+  when that answer has no text, the next one that has carries it. The line is taken out of the history on the next
+  request, so the model never reads it and the cached prefix is not disturbed; also out of the answer of a
+  subagent. A summary the tool writes of the conversation may still quote it. A security event per control records it in
   the console (action `tokenized`, mode `enforce`, the kinds and counts, no values). `gateway.notice` in the policy is
   `on` (the default) or `off`; `full` and `mark`, the levels before 0.23, are read as `on`.
+- **The model is told.** A request that holds placeholders carries a short instruction beside the tool's own: Evokai put them
+  there, the person did not write them, and a placeholder is written as it is where its value is needed. The words are always
+  the same, so the cached prefix changes once, on the message that brings the first placeholder. The chats, the requests
+  that ask for JSON and Gemini's token counts and cached contents do not get it.
 - **What it costs.** Measured on a workstation with Claude Code-like bodies: the whole-body masking adds about 2 ms
   on 127 KB, 8 ms on 528 KB without values, 13 ms on 532 KB holding 666 values and 24 ms on 1 MB holding 1,160 (the
   same RE2 detectors as the checks, linear in the text, one scan of every string of the request at once).

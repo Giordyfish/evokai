@@ -49,6 +49,7 @@ from pydantic_ai.tools import DeferredToolResults, ToolDenied
 from pydantic_ai.usage import UsageLimits
 
 from evokai import attachments as files_
+from evokai import environments
 from evokai.agents.definitions import AgentDef
 from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import (
@@ -133,6 +134,8 @@ from evokai.observability.logging import error_class
 from evokai.observability.tracing import Span, Trace, content_mode
 from evokai.privacy import residency_allows, subject_key
 from evokai.protection import protection
+from evokai.quality.questions import Questions
+from evokai.quality.sources import PENDING, Search, SourceChecks, search_of
 from evokai.sandbox.skill_scripts import TOOL_NAME as SKILL_RUN
 from evokai.sandbox.skill_scripts import run_script as sandbox_skill_script
 from evokai.sandbox.skill_scripts import tool_def as skill_run_tool
@@ -279,6 +282,8 @@ class TurnRun:
     timings: dict[str, Any] = field(default_factory=dict)
     citations: dict[str, int] = field(default_factory=dict)
     """Knowledge passages cited in this turn (chunk id to its number)."""
+    searches: list[Search] = field(default_factory=list)
+    """What the turn's knowledge searches read (``evokai.quality.sources``)."""
     trace: Trace | None = None
     """The turn's trace (spans of model calls, tools, guard decisions, speech)."""
     answer: str = ""
@@ -392,6 +397,10 @@ class TurnEngine:
         """What the model calls running now may still spend, on every instance."""
         self.compactor = Compactor(self)
         """Context compaction of conversations stored by Evokai (``evokai.engine.compaction``)."""
+        self.source_checks = SourceChecks(self)
+        """Whether answers are supported by what was read (``evokai.quality.sources``)."""
+        self.questions = Questions(self)
+        """The questions the knowledge bases could not answer (``evokai.quality.questions``)."""
         self.client_calls = ClientCalls()
         """Custom client tool calls waiting for the client (``evokai.engine.client_calls``)."""
         if bus is not None:
@@ -465,6 +474,8 @@ class TurnEngine:
         if session is None and await self.store.sessions.exists(c.conversation_id):
             raise NotFound("This conversation has expired.", code="expired_conversation")
         created = session is None
+        # The conversation's environment, else the token's: every call of this turn follows it.
+        environments.enter(session.environment if session else c.environment)
         storage = (
             (session.storage_mode if session else c.storage_mode) or app.storage_mode or "evokai"
         )
@@ -482,10 +493,16 @@ class TurnEngine:
             # release gets the new instructions, skills and settings (prompt cache included) at
             # its next turn instead of staying on the version it started with. Each trace records
             # the version it ran on. An agent no longer active keeps its last version.
+            # A test (evals, red team) is the exception: it answers for the version it names.
+            pinned = (app.id, session.agent_name, session.agent_version)
             try:
-                agent = await self.agents.active(app.id, session.agent_name)
+                agent = await (
+                    self.agents.pinned(*pinned)
+                    if inp.evaluation
+                    else self.agents.active(app.id, session.agent_name)
+                )
             except NotFound:
-                agent = await self.agents.pinned(app.id, session.agent_name, session.agent_version)
+                agent = await self.agents.pinned(*pinned)
             if agent.version != session.agent_version:
                 await self.store.sessions.set_agent(session.id, agent.name, agent.version)
                 session.agent_version = agent.version
@@ -942,6 +959,7 @@ class TurnEngine:
             run: The opened run.
             inp: The input.
         """
+        environments.enter(run.session.environment)  # perhaps in another task than ``open``
         t0 = time.perf_counter()
         run.timings["startedAt"] = self.now().isoformat()
         if inp.end_of_speech_at:
@@ -1102,6 +1120,9 @@ class TurnEngine:
                 voice_span["span"].set(segments=said["n"])
                 if said["dropped"]:
                     voice_span["span"].set(markupDropped=said["dropped"])
+            checking = self.source_checks.due(run, inp)
+            if checking and await self.source_checks.expected(run):
+                done["sourceCheck"] = PENDING
             guard.settle()  # its personal data events belong in the trace
             trace_row = self._finish_trace(run, inp)
             # From here the turn has answered: its messages are stored, what is left is persisting
@@ -1124,6 +1145,9 @@ class TurnEngine:
                     if run.channel.log is not None:
                         turn_log, run.channel.log = run.channel.log, None
                         await turn_log.close()
+                    self.questions.turn(run, inp)
+                    if checking:
+                        self.source_checks.turn(run, inp)
                     await self.guard.finished(guard)
                     await self.turns.leave(run.handle)
                 finally:
@@ -3752,6 +3776,7 @@ class TurnEngine:
                 n = run.citations[f.chunk.id] = len(run.citations) + 1
                 show(self.knowledge.citation(f, n))
             items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
+        run.searches.append(search_of(query, items))
         emit({"type": "tool", "name": KNOWLEDGE_TOOL, "status": "done", **_call(call_id)})
         return ToolResult(True, format_results(query, items))
 
