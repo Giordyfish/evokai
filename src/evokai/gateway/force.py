@@ -98,6 +98,10 @@ class Question:
     """When the message stops waiting (``time.monotonic``), however many questions it needs."""
     otherwise: Do = "stop"
     """What happens when nobody answers."""
+    file: str = ""
+    """The name of the file it is about; empty for a message."""
+    unread: tuple[tuple[str, int], ...] = ()
+    """What of the file nobody could read, and how many: it goes as it is."""
 
     @property
     def lasting(self) -> bool:

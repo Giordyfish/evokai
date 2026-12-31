@@ -264,7 +264,18 @@ def _chosen(kind: str, piece: Any, read: set[int], let: Collection[str]) -> bool
     return checks.name_of_piece(piece) in let
 
 
-def _finder(guard: Any, policy: Any, own: tuple[str, ...]) -> pictures.Find:
+def finder(guard: Any, policy: Any, own: tuple[str, ...]) -> pictures.Find:
+    """What looks for the values to cover in the text of a picture.
+
+    Args:
+        guard: The process's guard.
+        policy: The request's policy.
+        own: The person's own identifiers, left as they are.
+
+    Returns:
+        The function the picture reader asks.
+    """
+
     async def look(text: str) -> pictures.Found:
         out = pictures.Found()
         settings = policy.settings.pii
@@ -340,7 +351,7 @@ async def look(
     if not attached.on(policy) or not (found := list(blocks(body))):
         return out
     scope = attached.scope_of(policy, who, own, policy.words, guard.detector.status().available)
-    finder = _finder(guard, policy, own)
+    find_ = finder(guard, policy, own)
     until = time.monotonic() + SECONDS
     read: set[int] = set()
     unread: dict[int, tuple[Picture, str]] = {}
@@ -355,7 +366,7 @@ async def look(
         shown = await guard.pictures.show(
             data,
             p.kind,
-            finder,
+            find_,
             scope=scope,
             who=who,
             wait=max(left, 0.0),

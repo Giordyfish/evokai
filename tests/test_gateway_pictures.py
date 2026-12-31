@@ -414,7 +414,7 @@ async def test_a_phrase_never_to_hide_does_not_free_its_words(env: Env) -> None:
         })
     )
     policy = replace(policy, words=Words(never=("Studio Marta Bellini",)))
-    find = in_requests._finder(env.svc.guard, policy, ())
+    find = in_requests.finder(env.svc.guard, policy, ())
     text = "Studio Marta Bellini\nMi chiamo Marta Bellini"
     found = await find(text)
     assert [text[a:b] for a, b, _ in found.cover] == ["Marta Bellini"]

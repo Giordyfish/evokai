@@ -6,6 +6,7 @@ import io
 from collections.abc import Callable
 
 import pypdf
+import pypdf.generic
 import pytest
 from PIL import Image
 from reportlab.lib.utils import ImageReader

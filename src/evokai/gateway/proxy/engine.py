@@ -283,6 +283,7 @@ class EvokaiAddon:
         if self.proxy.rereads(r.method, host, path):
             flow.metadata["evokai_reread"] = True
             r.headers["accept-encoding"] = "gzip"
+            r.headers.pop("range", None)  # a piece of a file cannot be changed
         if host == openai_adapters.CHATGPT:
             r.headers.pop(openai_adapters.CHATGPT_ENCODING, None)
         adapter = self.proxy.adapter(r.method, host, path)

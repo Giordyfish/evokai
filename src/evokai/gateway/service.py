@@ -1338,7 +1338,7 @@ class GatewayService:
         names = [it.token for it in hidden]
         if self.asker is not None and force.when(gw.gateway) == force.HIDING:
             may = force.allowed(gw.gateway, policy.floors)
-            if self._undecided(held, names, may) and self.typed.waits(
+            if self.undecided(held, names, may) and self.typed.waits(
                 person.key_id, text, now=shown
             ):
                 if shown:
@@ -1534,7 +1534,12 @@ class GatewayService:
         return held
 
     @staticmethod
-    def _undecided(known: Mapping[str, Any], names: list[str], may: tuple[str, ...]) -> set[str]:
+    def undecided(known: Mapping[str, Any], names: list[str], may: tuple[str, ...]) -> set[str]:
+        """The values the person has not chosen about yet, and may.
+
+        Returns:
+            Their placeholders.
+        """
         return {
             n
             for n in names
@@ -1580,9 +1585,7 @@ class GatewayService:
             )
             if it.value in wrote or (it.value in beside and it.token not in here)
         ]
-        new = self._undecided(
-            await self._held(person, talk, where), [it.token for it in found], may
-        )
+        new = self.undecided(await self._held(person, talk, where), [it.token for it in found], may)
         items = tuple(it for it in found if it.token in new)
         items = tuple(sorted(items, key=lambda it: it.value not in wrote))
         if not items:

@@ -34,6 +34,11 @@ from evokai.gateway.proxy import ca
 from tests import proxy_fixtures as fx
 
 UPSTREAM_HOSTS = (
+    "files.oaiusercontent.com",
+    "contribution.usercontent.google.com",
+    "assets.grok.com",
+    "push.clients6.google.com",
+    "copilot.microsoft.com",
     "api.anthropic.com",
     "claude.ai",
     "bridge.claudeusercontent.com",
