@@ -210,9 +210,12 @@ class _Reader:
             return said("off", _why("policy", by))
         if writes:
             return said("asks", _why("writes", "default"))
+        asking = rules.asking(name)
+        if asking and not grants.client("confirm"):  # nobody could be asked: a turn leaves it out
+            return said("off", _why("confirm", _set_by(grants, g.CLIENT, "confirm")))
         if settings is not None and tp.needs_confirmation(name, settings):
             return said("asks", _why("policy", by))
-        if asking := rules.asking(name):
+        if asking:
             return said("asks", _why("ask", asking[0].level, asking[0].id))
         return said("on", _why("grant", _set_by(grants, g.TOOL, item), item))
 

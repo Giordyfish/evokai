@@ -186,6 +186,24 @@ async def test_the_persons_own_is_never_touched(shop: Shop) -> None:
     assert changed.read_text() == "changed" and (mine / "SKILL.md").read_text() == "mine"
 
 
+async def test_a_tool_that_went_away_and_came_back(shop: Shop) -> None:
+    both = shop.skills.where()
+    one = {k: v for k, v in both.items() if k != str(shop.agents)}
+    await shop.skills.follow(shop.said("release", install="auto"), shop.fetch)
+    shop.skills.where = lambda: one
+    await shop.skills.follow(shop.said("release", version=2, install="auto"), shop.fetch)
+    assert (shop.agents / "release/scripts/go").exists()  # the first version, out of reach
+    shop.skills.where = lambda: both
+    assert shop.state("release") == "update"
+    await shop.skills.follow(shop.said("release", version=2, install="auto"), shop.fetch)
+    assert not (shop.agents / "release/scripts").exists() and shop.state("release") == "installed"
+    # Gone again when the company takes the skill back: its folder is not left behind.
+    shop.skills.where = lambda: one
+    await shop.skills.follow(shop.said("release", version=1, install="auto"), shop.fetch)
+    await shop.skills.follow(None, shop.fetch)
+    assert not (shop.agents / "release").exists() and not (shop.claude / "release").exists()
+
+
 async def test_a_link_is_not_followed(shop: Shop, tmp_path: Path) -> None:
     away = tmp_path / "away"
     away.mkdir()

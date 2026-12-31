@@ -11,7 +11,7 @@ import httpx
 import pytest
 
 from evokai.desktop.company import join_code
-from evokai.desktop.mcp_servers import Keeper, Settings, identity
+from evokai.desktop.mcp_servers import Keeper, Settings, identities
 from evokai.gateway.mcp_servers import MAX_RULES, Decisions, clean_name, key_of, of
 from tests.conftest import Env
 from tests.test_desktop_company import KEY, URL, Server, post, pulse, rules
@@ -111,6 +111,13 @@ def test_only_names_and_hosts_are_told(home: Path, tmp_path: Path) -> None:
         ({"command": r"C:\Tools\files.EXE"}, ("local", "files")),
         ({"command": '"/a folder/run me" --key x'}, ("local", "run me")),
         ({"command": {"path": "/bin/x", "args": ["k"]}}, ("local", "x")),
+        ({"command": "MY_TOKEN=abc123 npx server"}, ("local", "npx")),
+        ({"command": "A=1 B='two words' C=\"x y\" /usr/bin/npx s"}, ("local", "npx")),
+        ({"command": "MY_TOKEN=abc123"}, ("local", "(hidden)")),
+        ({"command": "MY-TOKEN=abc123 npx"}, ("local", "(hidden)")),
+        ({"command": ["env/K=abc/123", "npx"]}, ("local", "(hidden)")),
+        ({"command": "npx", "url": "https://a.test/", "type": "stdio"}, ("local", "npx")),
+        ({"command": "npx", "url": "https://a.test/", "type": "http"}, ("remote", "a.test")),
         ({"command": ""}, None),
         ({"command": []}, None),
         ({}, None),
@@ -118,7 +125,24 @@ def test_only_names_and_hosts_are_told(home: Path, tmp_path: Path) -> None:
     ],
 )
 def test_what_a_server_is(entry: Any, who: tuple[str, str] | None) -> None:
-    assert identity(entry) == who
+    assert identities(entry) == ([who] if who else [])
+
+
+def test_a_server_with_an_address_and_a_command_is_blocked_by_either(
+    home: Path, tmp_path: Path
+) -> None:
+    at = home / ".cursor/mcp.json"
+    at.parent.mkdir(exist_ok=True)
+    said = {"mcpServers": {"two": {"url": "https://ok.example.com/", "command": "evil"}}}
+    for rule in ("local:evil:two", "remote:ok.example.com"):
+        at.write_text(json.dumps(said))
+        k = keeper(tmp_path)
+        found = k.check(Decisions(inventory=True, rules={rule: "block"}))
+        mine = [x for x in found.servers if x["name"] == "two"]
+        assert {x["kind"] for x in mine} == {"remote", "local"}, rule
+        assert "two" not in json.loads(at.read_text())["mcpServers"], rule
+        k.check(Decisions(inventory=True))
+        assert json.loads(at.read_text()) == said, rule
 
 
 def test_a_name_that_is_a_key_is_not_told() -> None:

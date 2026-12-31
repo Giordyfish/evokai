@@ -325,7 +325,21 @@ async def test_a_computer_gets_the_rules_that_concern_it_without_the_people(gate
     ],
 )
 def test_what_is_a_subscription(kind: str, said: str, kept: bool) -> None:
-    assert targets.of_subscription(kind, {"authorization": said} if said else {}) is kept
+    assert targets.of_subscription(kind, {"authorization": said} if said else {}, {}) is kept
+
+
+def test_an_api_key_is_one_whatever_stands_beside_it() -> None:
+    extra = {"authorization": "Bearer something"}
+    for kind, header in (("anthropic", "x-api-key"), ("gemini", "x-goog-api-key")):
+        assert targets.of_subscription(kind, extra, {}) is True
+        assert targets.of_subscription(kind, {**extra, header: "k"}, {}) is False
+    assert targets.of_subscription("gemini", extra, {"key": "k"}) is False
+
+
+@pytest.mark.parametrize("kind", ["any", ""])  # the second: signed, it cannot be changed
+def test_a_format_read_without_knowing_it_gives_all_its_texts(kind: str) -> None:
+    texts, *_ = model_rules.texts_of(kind, {"texts": ["old", "new"]}, ["new"])
+    assert texts == ["old", "new"]
 
 
 async def test_each_provider_is_reached_its_own_way(

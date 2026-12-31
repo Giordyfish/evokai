@@ -248,7 +248,8 @@ An owner of the gateway can ask the computers which MCP servers their AI tools h
 program then reads the settings of Claude Code, the Claude app, Codex, Gemini CLI, OpenCode, Mistral Vibe, Cursor,
 Windsurf, Kiro, Amp and Visual Studio Code, and tells the company's server only, for each server: the tool, the server's name, whether it
 is a program or an address, the program's name or the host, and whether it is blocked. Never a key, an argument, an
-environment value or a path; a name that reads as a key is sent as `(hidden)`. The person reads exactly what is sent in
+environment value or a path; a name that reads as a key is sent as `(hidden)`, and so is a program written after a `NAME=value` that cannot be told apart.
+A server with both an address and a program is what its `type` says; without one it is listed as both, and blocking either blocks it. The person reads exactly what is sent in
 **Program, Your company**, and the program says so before joining.
 
 A server the company blocks is taken out of the tool's settings and kept, whole, in Evokai's folder

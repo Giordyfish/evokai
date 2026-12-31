@@ -405,7 +405,7 @@ A rule fits when every condition it sets holds:
 
 | Condition | Holds when |
 | --- | --- |
-| `data` | the request holds one of these: `personal` (any personal data), `secrets` (passwords and access keys), `unread` (images or files nobody can read), or one type (`iban`, `health_card`...) |
+| `data` | the request holds one of these: `personal` (any personal data), `secrets` (passwords and access keys), `unread` (images, files or a shape Evokai does not know), or one type (`iban`, `health_card`...) |
 | `people` | it comes from one of these people |
 | `tools` | it comes from one of these tools |
 | `models` | the tool asks for one of these models (`claude-opus-*`) |

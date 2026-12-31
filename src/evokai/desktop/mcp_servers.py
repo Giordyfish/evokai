@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 from evokai.desktop.tools import ToolError, dump_like, read_text, write_text
 from evokai.gateway.mcp_servers import (
+    HIDDEN,
     MAX_SERVERS,
     Decisions,
     clean_name,
@@ -61,17 +62,17 @@ class Server:
     tool: str
     name: str
     """As the settings call it."""
-    kind: str
-    target: str
+    who: list[tuple[str, str]]
+    """Its kind and program or host; two when nobody can say which one the tool uses."""
     file: Path
     where: tuple[str, ...] = ()
     how: str = "json"
     """``json``, ``codex``, or ``fixed``: Evokai does not change it there."""
 
     @property
-    def key(self) -> str:
-        """What a decision is about."""
-        return key_of(self.kind, clean_name(self.name), self.target)
+    def keys(self) -> list[str]:
+        """What a decision is about: one that blocks is enough."""
+        return [key_of(kind, clean_name(self.name), target) for kind, target in self.who]
 
 
 @dataclass
@@ -131,14 +132,29 @@ def _at(data: Any, where: tuple[str, ...]) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def identity(entry: Any) -> tuple[str, str] | None:
+_REMOTE = frozenset({"http", "sse", "remote", "ws", "websocket", "streamablehttp"})
+_LOCAL = frozenset({"stdio", "local"})
+
+
+def identities(entry: Any) -> list[tuple[str, str]]:
     """Whether a server runs here or at an address, and its program or host.
 
+    An entry may have both a command and an address: its ``type`` says which one the tool uses,
+    and without one nobody knows, so that both count.
+
     Returns:
-        (kind, target); None when the entry names neither.
+        (kind, target) of each; empty when the entry names neither.
     """
     if not isinstance(entry, dict):
-        return None
+        return []
+    kind = re.sub(r"[^a-z]", "", str(entry.get("type") or "").lower())
+    remote, local = _host_of(entry), _program_of(entry)
+    if remote and local and (kind in _REMOTE or kind in _LOCAL):
+        return [remote if kind in _REMOTE else local]
+    return [x for x in (remote, local) if x]
+
+
+def _host_of(entry: dict[str, Any]) -> tuple[str, str] | None:
     for k in ("url", "serverUrl", "httpUrl"):
         if isinstance(entry.get(k), str) and entry[k]:
             try:
@@ -149,6 +165,10 @@ def identity(entry: Any) -> tuple[str, str] | None:
                 return None
             target = clean_target("remote", f"[{host}]{port}" if ":" in host else f"{host}{port}")
             return ("remote", target) if target else None
+    return None
+
+
+def _program_of(entry: dict[str, Any]) -> tuple[str, str] | None:
     said = entry.get("command")
     if isinstance(said, dict):  # {"path": ..., "args": [...]}
         said = said.get("path")
@@ -160,18 +180,26 @@ def identity(entry: Any) -> tuple[str, str] | None:
     return ("local", target) if target else None
 
 
+_ASSIGNED = re.compile(r"""(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])*\s+)*""")
+"""``NAME=value`` words before a command: a value may be a key."""
+
+
 def _program(command: str) -> str:
-    """The program of a command line: what follows it may hold a key.
+    """The program of a command line: what stands before or after it may hold a key.
 
     Returns:
-        Its path or name.
+        Its path or name; ``HIDDEN`` when what is left still reads as an assignment.
     """
     command = command.strip()
+    if not Path(command).exists():
+        command = command[found.end() :] if (found := _ASSIGNED.match(command)) else command
+    if not command:
+        return ""
     if command[0] in "\"'":
-        return command[1:].split(command[0], 1)[0]
-    if " " in command and not Path(command).exists():
-        return command.split()[0]
-    return command
+        command = command[1:].split(command[0], 1)[0]
+    elif " " in command and not Path(command).exists():
+        command = command.split()[0]
+    return HIDDEN if "=" in command else command
 
 
 class Settings:
@@ -240,8 +268,8 @@ class Settings:
 
         def add(p: Place, entries: Mapping[str, Any], how: str) -> None:
             for name, entry in entries.items():
-                if (who := identity(entry)) is not None:
-                    out.append(Server(p.tool, str(name), *who, p.file, p.where, how))
+                if who := identities(entry):
+                    out.append(Server(p.tool, str(name), who, p.file, p.where, how))
 
         for p, shared in self._places():
             if p.file not in read:
@@ -328,15 +356,16 @@ class Keeper:
                 names.setdefault(tool, set()).add(called(name))
 
         for r in self.kept():
-            if (who := identity(r.get("entry"))) is not None:
+            for who in identities(r.get("entry")):
                 note(str(r["tool"]), str(r["name"]), *who, "blocked")
         for x in settings.servers():
             state = "on"
-            if decided.of(x.key) == "block":
+            if any(decided.of(k) == "block" for k in x.keys):
                 state = "cannot"
                 with contextlib.suppress(ToolError, OSError):
                     state = "blocked" if self._take_out(x) else "cannot"
-            note(x.tool, x.name, x.kind, x.target, state)
+            for who in x.who:
+                note(x.tool, x.name, *who, state)
         self._found = Found(
             sorted(rows.values(), key=lambda x: (x["tool"], x["name"], x["target"]))[:MAX_SERVERS],
             {t: frozenset(n) for t, n in names.items()},
@@ -391,9 +420,9 @@ class Keeper:
         self._codex_back(may)
         left = []
         for r in self.kept():
-            who = identity(r.get("entry"))
             name = str(r.get("name") or "")
-            if who is not None and not may(key_of(who[0], clean_name(name), who[1])):
+            keys = [key_of(k, clean_name(name), t) for k, t in identities(r.get("entry"))]
+            if not all(map(may, keys)):
                 left.append(r)
                 continue
             try:
@@ -424,7 +453,7 @@ class Keeper:
             return
         after = before
         for x in settings.servers():
-            if x.tool == "codex" and may(x.key):
+            if x.tool == "codex" and all(map(may, x.keys)):
                 after = _codex_on(after, x.name)
         if after != before:
             with contextlib.suppress(ToolError, OSError):

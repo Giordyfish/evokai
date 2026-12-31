@@ -316,19 +316,30 @@ def states(svc: Any, gw: Any, model: str) -> dict[str, Reason | None]:
     return out
 
 
-def of_subscription(kind: str, headers: Mapping[str, str]) -> bool:
+KEY_HEADERS = {"anthropic": "x-api-key", gemini.GEMINI: "x-goog-api-key"}
+"""Where an API key goes when it does not go in ``Authorization``."""
+
+
+def of_subscription(kind: str, headers: Mapping[str, str], query: Mapping[str, str]) -> bool:
     """Whether a request carries a sign-in that belongs to its provider: it is never taken away.
 
     Whatever is not surely a key is taken for a sign-in. A request with no credential at all has
-    none to respect: the person's gateway key says who they are.
+    none to respect: the person's gateway key says who they are. With an API key in its own place
+    it is an API-key request, whatever else it carries: the rules are not looser for a second,
+    made-up credential.
 
     Args:
         kind: The request's format.
         headers: The request's.
+        query: The parameters of its address (Gemini takes a key there too).
 
     Returns:
         True for a sign-in.
     """
+    if (at := KEY_HEADERS.get(kind)) and headers.get(at, "").strip():
+        return False
+    if kind == gemini.GEMINI and query.get("key", "").strip():
+        return False
     said = headers.get("authorization", "")
     token = said[7:].strip() if said.lower().startswith("bearer ") else said.strip()
     if not token:

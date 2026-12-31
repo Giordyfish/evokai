@@ -115,6 +115,8 @@ class Inspection:
     """The request's bytes once ``data`` changed (a generic format, ``{"texts": [...]}``)."""
     unread: dict[str, int] = field(default_factory=dict)
     """Pictures and files the reader met and could not read, by kind."""
+    blind: bool = False
+    """Nothing of it was read: it goes on because the policy lets it."""
 
 
 @dataclass

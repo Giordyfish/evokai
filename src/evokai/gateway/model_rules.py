@@ -192,13 +192,16 @@ def texts_of(kind: str | None, body: Any, parts: Sequence[str]) -> tuple[list[st
     Args:
         kind: Its format.
         body: The request, parsed; the gateway's marks are taken out of its history.
-        parts: Its new texts, for a format that is not known.
+        parts: Its new texts, for a format that is not known. A format read without knowing it
+            keeps all of its texts in ``texts``.
 
     Returns:
         The texts, whether something in it cannot be read, and whether its history was cleaned.
     """
     if kind not in masking.FORMATS or not isinstance(body, dict) or not body:
-        return list(parts), False, False
+        every = body.get("texts") if isinstance(body, dict) else None
+        whole = [t for t in every if isinstance(t, str)] if isinstance(every, list) else []
+        return list(dict.fromkeys([*whole, *parts])), False, False
     found, cleaned = masking.FORMATS[kind].texts(body)
     # Each text once: the reader of a format finds the new ones too, but for a few shapes.
     texts = dict.fromkeys([*found.texts(), *_thoughts(body), *parts])
@@ -262,16 +265,27 @@ async def look(
     Returns:
         Each kind found, with how many; ``personal`` and ``secrets`` count all of theirs.
     """
+    secrets = await asyncio.to_thread(_secrets, asked.texts, known) if SECRETS in kinds else 0
+    reader = _reader(kinds, policy, own)
+    if reader is not None:
+        await reader.learn(list(asked.texts), detector)
+    return _counted(asked, kinds, secrets, reader)
+
+
+def _reader(kinds: frozenset[str], policy: Effective, own: tuple[str, ...]) -> Any:
+    wanted = kinds - {SECRETS, UNREAD, PERSONAL}
+    wanted |= ANY_PERSONAL if PERSONAL in kinds else frozenset()
+    return levels.looking_for(wanted, policy, own) if wanted else None
+
+
+def _counted(asked: Asked, kinds: frozenset[str], secrets: int, reader: Any) -> dict[str, int]:
     out: dict[str, int] = {}
     if UNREAD in kinds and asked.unread:
         out[UNREAD] = 1
-    if SECRETS in kinds and (n := await asyncio.to_thread(_secrets, asked.texts, known)):
-        out[SECRETS] = n
+    if secrets:
+        out[SECRETS] = secrets
     named = kinds - {SECRETS, UNREAD, PERSONAL}
-    wanted = named | (ANY_PERSONAL if PERSONAL in kinds else frozenset())
-    if wanted:
-        reader = levels.looking_for(wanted, policy, own)
-        await reader.learn(list(asked.texts), detector)
+    if reader is not None:
         counts = reader.counts(asked.texts)
         if PERSONAL in kinds and (n := sum(counts.get(k, 0) for k in ANY_PERSONAL)):
             out[PERSONAL] = n
@@ -330,6 +344,58 @@ async def decide(rules: Sequence[ModelRule], asked: Asked, look: Look) -> Decisi
             out.rule = r
             return out
     return out
+
+
+def of_message(
+    settings: dict[str, Any] | None,
+    person: Any,
+    tool: str,
+    texts: list[str],
+    unread: bool,
+    *,
+    policy: Effective,
+    known: tuple[str, ...] = (),
+    own: tuple[str, ...] = (),
+) -> str:
+    """Read the rules on one message of a stream, where nothing can wait or go elsewhere.
+
+    The local model is not asked, only its rules; the model a message is for is not known.
+
+    Args:
+        settings: The gateway's.
+        person: Who sends it.
+        tool: With what.
+        texts: What the message says.
+        unread: Something in it cannot be read.
+        policy: The request's policy.
+        known: The deployment's own secrets.
+        own: The person's own name and address.
+
+    Returns:
+        Why it must not go; empty when it may.
+    """
+    if not (settings or {}).get(SETTING):
+        return ""
+    try:
+        every = of(settings)
+    except Unreadable:
+        return "rule_not_readable"
+    said, _, _ = texts_of("", {"texts": list(texts)}, [])
+    theirs = frozenset(p.id for p in profiles.mine(settings or {}, person))
+    asked = Asked("", tool, person.key_id, said, unread, theirs)
+
+    kinds = frozenset(k for r in every for k in r.when.data)
+    reader = _reader(kinds, policy, own)
+    if reader is not None:
+        reader.note(said)
+    found = _counted(asked, kinds, _secrets(said, known) if SECRETS in kinds else 0, reader)
+    fits = (r for r in every if not _missed(r, asked))
+    rule = next((r for r in fits if not r.when.data or found.keys() & set(r.when.data)), None)
+    if rule is None or rule.then == "pass":
+        return ""
+    if rule.then == "refuse":
+        return "refused"
+    return "" if rule.subscriptions == "pass" else "not_movable"
 
 
 def _missed(r: ModelRule, asked: Asked) -> str:

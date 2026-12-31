@@ -32,6 +32,7 @@ log = logging.getLogger("evokai.desktop")
 KEPT = "company-skills.json"
 AGENTS = ("codex", "gemini_cli", "opencode", "vibe")
 """The tools that read ``~/.agents/skills``."""
+OURS = ("ours", "old")
 Fetch = Callable[[str, int], Awaitable[list[dict[str, str]]]]
 
 
@@ -95,7 +96,8 @@ class Skills:
         """What is in a tool's folder under a skill's name.
 
         Returns:
-            ``free``, ``ours`` (as Evokai wrote it) or ``theirs``.
+            ``free``, ``ours`` (as Evokai wrote it), ``old`` (ours, of another version) or
+            ``theirs``.
         """
         at = Path(folder) / name
         if not os.path.lexists(at):
@@ -111,7 +113,10 @@ class Skills:
                 if "__pycache__" in p.relative_to(at).parts:
                     continue  # left by a script that ran
                 there[p.relative_to(at).as_posix()] = _hash(p.read_bytes())
-        return "ours" if there == ours else "theirs"
+        if there != ours:
+            return "theirs"
+        now = kept["installed"][name].get("files")
+        return "ours" if now is None or ours == now else "old"
 
     def view(self) -> dict[str, Any]:
         """The skills as the person sees them.
@@ -127,8 +132,9 @@ class Skills:
         for name, s in self.offered.items():
             mine = kept["installed"].get(name)
             states = {f: self._state(name, f, kept) for f in where}
-            if mine and any(v == "ours" for v in states.values()):
-                state = "installed" if mine["sha256"] == s["sha256"] else "update"
+            if mine and any(v in OURS for v in states.values()):
+                current = mine["sha256"] == s["sha256"] and "old" not in states.values()
+                state = "installed" if current else "update"
             elif states and all(v == "theirs" for v in states.values()):
                 state = "theirs"
             elif kept["declined"].get(name) == s["sha256"]:
@@ -173,7 +179,9 @@ class Skills:
             kept = self._read()
             mine = kept["installed"].get(name)
             states = [self._state(name, f, kept) for f in self.where()]
-            if not states or (mine and mine["sha256"] == s["sha256"] and "free" not in states):
+            if not states or (
+                mine and mine["sha256"] == s["sha256"] and not {"free", "old"} & set(states)
+            ):
                 continue
             if all(x == "theirs" for x in states):
                 continue
@@ -225,14 +233,18 @@ class Skills:
             raise Conflict("There is a skill of yours with this name.", code="skill_theirs")
         hashes = {f.path: _hash(f.content.encode()) for f in files}
         before = kept["installed"].get(name) or {}
-        places = {f: h for f, h in (before.get("places") or {}).items() if f not in free}
+        # A tool that went away may come back with the skill in its folder, and a folder may not
+        # be written now: what is there is still ours to update or to take away.
+        mine = (before.get("places") or {}).items()
+        places = {f: h for f, h in mine if f in free or f not in where}
         for folder in free:
             _put(Path(folder), name, files)
             places[folder] = hashes
             kept["installed"][name] = {
                 "version": s["version"],
                 "sha256": s["sha256"],
-                "places": {f: h for f, h in places.items() if f in free},
+                "files": hashes,
+                "places": dict(places),
             }
             self._write(kept)
         kept["declined"].pop(name, None)
@@ -269,7 +281,7 @@ class Skills:
             return
         left = {}
         for folder, files in (mine.get("places") or {}).items():
-            if self._state(name, folder, kept) == "ours":
+            if self._state(name, folder, kept) in OURS:
                 try:
                     shutil.rmtree(Path(folder) / name)
                 except OSError:

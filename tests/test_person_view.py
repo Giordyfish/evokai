@@ -131,6 +131,16 @@ async def test_a_rule_for_some_people_follows_their_tags(env: Env) -> None:
     assert (await _tools(env, tags=[]))["stock_report"][0] == "on"
 
 
+async def test_a_tool_nobody_could_be_asked_about_is_off(env: Env) -> None:
+    await _listed(env)
+    rule = {"id": "all", "action": "stock_*", "effect": "ask"}
+    await _ok(env, "PUT", "ask-rules", {"rules": [rule]})
+    assert (await _tools(env))["stock_report"] == ("asks", "ask", "application")
+    change = {"kind": "client", "name": "confirm", "value": False}
+    await _ok(env, "PATCH", "grants", {"changes": [change]})
+    assert (await _tools(env))["stock_report"] == ("off", "confirm", "application")
+
+
 async def test_limits_are_shares_and_never_amounts(env: Env) -> None:
     await _ok(
         env, "PATCH", "application", {"caps": {"subject": [{"period": "month", "amount": 7}]}}

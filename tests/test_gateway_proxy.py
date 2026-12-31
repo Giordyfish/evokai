@@ -736,6 +736,20 @@ async def test_what_cannot_be_read_follows_its_control(gate: Gate, mode: str) ->
         assert found == ([] if mode == "off" else [("input.unread", "claude.chat", "logged")])
 
 
+async def test_a_rule_on_what_is_not_read_holds_for_every_format(gate: Gate) -> None:
+    await gate.learn_desktop()
+    await gate.policy({"modes": {"input.unread": "off"}})
+    broken = req("POST", "claude.ai", chat_path(), b"\x00\xff\x13", cookie=cookie())
+    assert (await gate.send(broken)).verdict is None
+    rule = {"name": "Read or nothing", "when": {"data": ["unread"]}, "then": "refuse"}
+    r = await gate.env.client.put(f"{GW}/{gate.id}/model-rules", json={"items": [rule]}, headers=OP)
+    assert r.status_code == 200, r.text
+    assert (await gate.send(broken)).verdict is not None
+    known = {"prompt": "hello", "attachments": [], "files": []}
+    said = req("POST", "claude.ai", chat_path(), known, cookie=cookie())
+    assert (await gate.send(said)).verdict is None
+
+
 async def test_an_unread_request_still_needs_a_person_and_an_allowed_tool(gate: Gate) -> None:
     broken = req("POST", "claude.ai", chat_path(), b"\x00\xff\x13", cookie=cookie())
     d = await gate.send(broken)

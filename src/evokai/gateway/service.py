@@ -345,7 +345,7 @@ class GatewayService:
             count=count,
             kind=kind,
             surface=surface,
-            movable=not targets.of_subscription(kind, request.headers),
+            movable=not targets.of_subscription(kind, request.headers, request.query_params),
         )
         if events := await self._first_seen(person, found):
             self._later(self.svc.guard.store_events(events))
@@ -693,6 +693,7 @@ class GatewayService:
         kind: str | None = None,
         surface: str | None = None,
         movable: bool = False,
+        blind: bool = False,
     ) -> checks.Checked:
         """Every control of a request, in order; the first that refuses ends them.
 
@@ -716,6 +717,8 @@ class GatewayService:
             surface: Where the request comes from through the proxy.
             movable: Whether a rule may send it to another model: it came to this server's own
                 address, with no sign-in that belongs to its provider.
+            blind: The caller met something in it that nobody can read (a format it does not
+                know, a picture).
 
         Returns:
             The events, the block, if any, and the masking plan when the request is masked.
@@ -782,7 +785,9 @@ class GatewayService:
             )
         if settings.get(model_rules.SETTING):
             form = format_of(provider) if kind is None else kind
-            stop = await self._by_rule(out, gw, person, tool, model, body, text, form, movable)
+            stop = await self._by_rule(
+                out, gw, person, tool, model, body, text, form, movable, blind
+            )
             if stop is not None:
                 return refuse(model_rules.CONTROL, *stop)
         verdict = self._verdict(gw, provider, model) if out.route is None else None
@@ -933,6 +938,7 @@ class GatewayService:
         text: str | None,
         kind: str,
         movable: bool,
+        unread: bool,
     ) -> tuple[str, Block] | None:
         """Read the gateway's rules on models (``evokai.gateway.model_rules``).
 
@@ -947,7 +953,8 @@ class GatewayService:
             return "rule_not_readable", _stopped_by_rule("", "rule_not_readable")
         view = gemini.as_messages(body) if kind == gemini.GEMINI else body
         parts = [text] if text is not None else checks.new_parts(view, kind)
-        texts, unread, cleaned = model_rules.texts_of(kind, body, parts)
+        texts, met, cleaned = model_rules.texts_of(kind, body, parts)
+        unread = unread or met or bool(checks.unread_content(view))
         out.changed = cleaned or out.changed
         theirs = frozenset(p.id for p in profiles.mine(gw.gateway, person))
         asked = model_rules.Asked(model, tool, person.key_id, texts, unread, theirs)
