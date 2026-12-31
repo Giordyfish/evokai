@@ -489,10 +489,16 @@ class TurnEngine:
             # release gets the new instructions, skills and settings (prompt cache included) at
             # its next turn instead of staying on the version it started with. Each trace records
             # the version it ran on. An agent no longer active keeps its last version.
+            # A test (evals, red team) is the exception: it answers for the version it names.
+            pinned = (app.id, session.agent_name, session.agent_version)
             try:
-                agent = await self.agents.active(app.id, session.agent_name)
+                agent = await (
+                    self.agents.pinned(*pinned)
+                    if inp.evaluation
+                    else self.agents.active(app.id, session.agent_name)
+                )
             except NotFound:
-                agent = await self.agents.pinned(app.id, session.agent_name, session.agent_version)
+                agent = await self.agents.pinned(*pinned)
             if agent.version != session.agent_version:
                 await self.store.sessions.set_agent(session.id, agent.name, agent.version)
                 session.agent_version = agent.version

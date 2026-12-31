@@ -28,6 +28,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   [Proposed improvements](docs/quality.md#proposed-improvements).
 - The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
 
+### Fixed
+
+- **Evals and red team runs tested the version in use, not the one they named.** A comparison ran both sides on the version
+  people get, and the red team gate scored that one instead of the version waiting to be published. Each now answers with its
+  own instructions, skills and model. Run again the comparisons you rely on, and the red team of versions the gate let
+  through.
+
 ## [0.23.0] - 2026-12-30
 
 ### Added
