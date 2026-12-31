@@ -414,7 +414,7 @@ class CallApprovals:
             The requests.
         """
         a = m.WorkflowApproval
-        async with self.db.session() as s:
+        async with self.db.read() as s:
             q = (
                 sa
                 .select(a)
