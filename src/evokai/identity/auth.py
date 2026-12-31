@@ -18,6 +18,7 @@ from evokai.core.security import (
 from evokai.core.shared import MemoryState, SharedState
 from evokai.core.util import TtlCache
 from evokai.db.repositories import APPLICATION, GATEWAY, Store
+from evokai.environments import enter
 from evokai.identity.models import AppPrincipal, GatewayPerson, SessionPrincipal
 from evokai.privacy import revoked_at, subject_key
 
@@ -264,6 +265,7 @@ class Authenticator:
             raise Unauthorized("Application not active.", code="application")
         if claims.issued_at <= await self._revoked_at(claims.application_id, claims.subject):
             raise Unauthorized("Session revoked.", code="token")
+        enter(claims.environment)
         return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []), app=app)
 
 

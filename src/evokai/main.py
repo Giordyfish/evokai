@@ -34,6 +34,7 @@ from evokai.api import (
     console_routes,
     cost_routes,
     data_door_routes,
+    environment_routes,
     eval_routes,
     file_routes,
     gateway_admin_routes,
@@ -48,6 +49,7 @@ from evokai.api import (
     provider_routes,
     proxy_admin_routes,
     proxy_routes,
+    quality_routes,
     redteam_routes,
     run_routes,
     search_routes,
@@ -124,6 +126,9 @@ async def _housekeeping(svc: Services) -> None:
                 if n := await svc.store.traces.purge():
                     state["tracesDeleted"] = n
                     logger.info("traces_purged", extra={"count": n})
+                if n := await svc.store.quality.purge():
+                    state["qualityDeleted"] = n
+                    logger.info("quality_purged", extra={"count": n})
                 ttl = svc.settings.security_event_ttl_days
                 if n := await svc.store.security_events.purge(ttl):
                     state["securityEventsDeleted"] = n
@@ -393,6 +398,8 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         redteam_routes.router,
         cost_routes.router,
         trace_routes.router,
+        quality_routes.router,
+        environment_routes.router,
         knowledge_routes.router,
         knowledge_routes.files,
         file_routes.router,

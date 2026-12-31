@@ -308,7 +308,9 @@ The guides are also published as a website: [giordyfish.github.io/evokai](https:
 | [Company data in people's AI apps](docs/data-door.md) | Tools and knowledge bases shared with Claude, ChatGPT, Claude Code and Codex, with confirmations |
 | [Workflows](docs/workflows.md) | Steps that last days, with approvals, started by a schedule, a webhook or a new e-mail |
 | [Knowledge bases](docs/knowledge.md) | Documents agents search (PDF, Office, HTML, Markdown, CSV), hybrid search with pgvector, access groups, citations |
+| [Quality of the answers](docs/quality.md) | Whether the sources support an answer, sentence by sentence |
 | [Evals](docs/evals.md) | Test cases per agent, runs on save and on demand, the comparison, the eval budget |
+| [Test and production](docs/environments.md) | A version of an agent in test, promote and roll back, what is shared |
 | [Connectors](docs/connectors/README.md) | Ready MCP servers: SQL, REST/OpenAPI, Google Drive, SharePoint and OneDrive, IMAP and Microsoft 365 mailboxes |
 | [Architecture](docs/architecture.md) | Concepts, the protocol, voice, limits, storage and the hard rules |
 | [Configuration](docs/configuration.md) | Environment variables, application YAML, bootstrap, keys, time to live |

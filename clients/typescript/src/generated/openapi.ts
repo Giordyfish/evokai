@@ -166,6 +166,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/agents/{agent}/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Environments
+         * @description What answers in production and in test.
+         *
+         *     Returns:
+         *         production (version, previousVersion: where a rollback goes, updatedAt, updatedBy), test
+         *         (None when it answers with production's version; else version, updatedAt, updatedBy,
+         *         publishState, tests: how its test cases went, shared: what it shares with production),
+         *         and minPassRate (the lowest pass rate to promote, None for no condition).
+         */
+        get: operations["get_environments_agent_v1_admin_agents__agent__environments_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/agents/{agent}/environments/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Test
+         * @description Put a stored version in test. Conversations in test follow from their next message.
+         *
+         *     Returns:
+         *         version.
+         *
+         *     Raises:
+         *         BadRequest: Not a version of this agent (``unknown_version``).
+         */
+        put: operations["set_test_agent_v1_admin_agents__agent__environments_test_put"];
+        post?: never;
+        /**
+         * Clear Test
+         * @description Empty test: it answers with production's version again.
+         *
+         *     Returns:
+         *         ok.
+         */
+        delete: operations["clear_test_agent_v1_admin_agents__agent__environments_test_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/agents/{agent}/evals/cases": {
         parameters: {
             query?: never;
@@ -287,6 +346,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/agents/{agent}/improvements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Improvements
+         * @description The changes proposed for an agent, newest first.
+         *
+         *     Returns:
+         *         enabled, version (the active one), testCases (how many run), and items: id, status,
+         *         reason, changes (id, field, name, before, after, why, cases, removes), dropped (what was
+         *         left out, by reason), cases (key, kind, ref, question), chosen, version, evalRunId, model,
+         *         baseVersion, createdAt, createdBy, decidedAt, decidedBy.
+         */
+        get: operations["list_improvements_agent_v1_admin_agents__agent__improvements_get"];
+        put?: never;
+        /**
+         * Start Improvement
+         * @description Draft changes to an agent from what went wrong, in the background (poll it; audited).
+         *
+         *     Returns:
+         *         id.
+         *
+         *     Raises:
+         *         Conflict: Turned off (``improvements_off``), or one is being drafted
+         *             (``improvement_drafting``).
+         */
+        post: operations["start_improvement_agent_v1_admin_agents__agent__improvements_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/agents/{agent}/model-recommendations": {
         parameters: {
             query?: never;
@@ -323,6 +419,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/agents/{agent}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Promote
+         * @description Put the version in test in production, for everybody.
+         *
+         *     ``version`` is the one the caller saw in test. With ``promote_min_pass_rate`` set, the agent's
+         *     test cases must have run on it and passed that often. The red team gate holds as for any save.
+         *
+         *     Returns:
+         *         As saving an agent: version, created, published, publishState (``pending``: it waits for
+         *         its red team run).
+         *
+         *     Raises:
+         *         Conflict: Nothing in test (``environment_empty``), test changed meanwhile
+         *             (``environment_changed``), it is in production already (``same_version``), or its
+         *             test cases did not pass (``evals_not_passed``).
+         */
+        post: operations["promote_agent_v1_admin_agents__agent__promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/agents/{agent}/redteam/runs": {
         parameters: {
             query?: never;
@@ -353,6 +481,34 @@ export interface paths {
          *         Conflict: A red team run of this agent is going.
          */
         post: operations["start_agent_v1_admin_agents__agent__redteam_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/agents/{agent}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rollback
+         * @description Go back to a version that was in production, at once.
+         *
+         *     Returns:
+         *         As saving an agent: version, created, published.
+         *
+         *     Raises:
+         *         BadRequest: Not a version of this agent (``unknown_version``).
+         *         Conflict: No earlier version is known (``no_previous_version``), or the one asked for
+         *             was never published (``never_published``).
+         */
+        post: operations["rollback_agent_v1_admin_agents__agent__rollback_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -488,21 +644,15 @@ export interface paths {
          * Put Agent
          * @description Create or update an agent; a changed definition becomes a new active version.
          *
+         *     With ``environment=test`` the version goes to test only (``docs/environments.md``): what
+         *     people get stays as it is, the description included.
+         *
          *     Returns:
          *         version and whether it is new.
          *
          *     Raises:
-         *         BadRequest: Name mismatch, or a model outside the deployment's allow-list.
-         *         NotGrantedInAgent: The definition references a model, MCP server, skill, client tool or
-         *             channel the application is not granted (400 ``not_granted``, with ``problems``).
-         *         InheritedNotAllowed: It would follow a model the application may not use (400
-         *             ``inherited_not_allowed``, with ``problems``).
-         *         NotFound: The application is gone.
-         *         AppError: A model outside the application's data residency (400 ``residency``).
-         *         Forbidden: A console operator changing the agent's security policy (owner only).
-         *         Conflict: The red team gate blocked this version (409 ``redteam_blocked``).
-         *         BadRequest: A prompt module that does not exist or whose parameters do not fit
-         *             (``unknown_module``, ``module_params``).
+         *         BadRequest: Name mismatch; what else a save refuses is on ``save_agent``.
+         *         Conflict: To test, an agent that is not in production yet (409 ``unknown_agent``).
          */
         put: operations["put_agent_agent_v1_admin_agents__name__put"];
         post?: never;
@@ -565,14 +715,16 @@ export interface paths {
          * Version Stats
          * @description Each version of an agent side by side, over a period (default: the last 30 days).
          *
+         *     Production only, unless ``environment`` is ``test`` or ``all``.
          *     Eval cases are left out (they are not people's turns). Shares only: ``usageShare`` is the
          *     version's part of the agent's usage in the period, in percent.
          *
          *     Returns:
          *         items per version (newest first): version, active, createdAt, turns, medianMs, p95Ms,
          *         medianFirstTokenMs, errorRate, toolCalls, toolErrorRate, guardTurns, guardRate,
-         *         thumbsUp, thumbsDown, feedbackRatio, usageShare, avgInputTokens, avgOutputTokens,
-         *         outcomes; and from, to.
+         *         thumbsUp, thumbsDown, feedbackRatio, sourceChecks (answers whose sources were checked),
+         *         unsupportedRate (sentences no source supports, in percent), usageShare, avgInputTokens,
+         *         avgOutputTokens, outcomes; and from, to.
          *
          *     Raises:
          *         NotFound: No such agent.
@@ -598,8 +750,8 @@ export interface paths {
          * @description Every version of an agent, newest first (for history and diffs); its name or its id.
          *
          *     Returns:
-         *         items: version, active, createdAt, createdBy (``config``, ``operator`` or an admin key's
-         *         id), definition.
+         *         items: version, active, test (it is the one in test), publishState, createdAt, createdBy
+         *         (``config``, ``operator`` or an admin key's id), definition.
          *
          *     Raises:
          *         NotFound: No such agent.
@@ -2232,6 +2384,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/improvements/{improvement_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Improvement
+         * @description One proposal.
+         *
+         *     Returns:
+         *         It, as in the list.
+         */
+        get: operations["get_improvement_agent_v1_admin_improvements__improvement_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/improvements/{improvement_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Apply Improvement
+         * @description Save the agent with the chosen changes, as any other save (audited).
+         *
+         *     Returns:
+         *         As saving an agent: version, created, published, publishState.
+         *
+         *     Raises:
+         *         Conflict: Off, closed, the agent changed since, or its test cases did not finish on
+         *             exactly these changes, or one had no check that could be made, and ``untested`` is
+         *             not given (``improvement_untested``).
+         */
+        post: operations["apply_improvement_agent_v1_admin_improvements__improvement_id__apply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/improvements/{improvement_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dismiss Improvement
+         * @description Close a proposal without applying it (audited).
+         *
+         *     Returns:
+         *         ok.
+         *
+         *     Raises:
+         *         Conflict: It was applied or closed already.
+         */
+        post: operations["dismiss_improvement_agent_v1_admin_improvements__improvement_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/improvements/{improvement_id}/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try Improvement
+         * @description Make a version of the chosen changes that nobody gets, and run the test cases on it.
+         *
+         *     They run against the version in use, in the background (poll the run).
+         *
+         *     Returns:
+         *         version, evalRunId (None when the agent has no test case).
+         *
+         *     Raises:
+         *         Conflict: Off, closed, the agent changed since, or a run of the agent is going.
+         */
+        post: operations["try_improvement_agent_v1_admin_improvements__improvement_id__try_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/keys": {
         parameters: {
             query?: never;
@@ -3175,6 +3432,117 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/admin/questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Questions
+         * @description The questions the knowledge bases could not answer, by subject, the most asked first.
+         *
+         *     Returns:
+         *         enabled (whether they are collected now), and items: id, status, question (the latest of
+         *         the group, masked), questions, people, agents, signals, firstAt, lastAt, askedAgain,
+         *         decidedAt, decidedBy, draft.
+         */
+        get: operations["list_questions_agent_v1_admin_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/v1/admin/questions/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Question
+         * @description One subject with its questions.
+         *
+         *     Returns:
+         *         The group, and items: id (the turn), question (masked), agent, signals, at,
+         *         conversationId.
+         *
+         *     Raises:
+         *         NotFound: No such group in this application.
+         */
+        get: operations["get_question_agent_v1_admin_questions__group_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Question
+         * @description Delete a subject with its questions; the conversations stay (audited).
+         *
+         *     Returns:
+         *         ok.
+         *
+         *     Raises:
+         *         NotFound: No such group in this application.
+         */
+        delete: operations["delete_question_agent_v1_admin_questions__group_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Patch Question
+         * @description Mark a subject solved (a new question opens it again) or ignored, or open it (audited).
+         *
+         *     Returns:
+         *         ok.
+         *
+         *     Raises:
+         *         NotFound: No such group in this application.
+         */
+        patch: operations["patch_question_agent_v1_admin_questions__group_id__patch"];
+        trace?: never;
+    };
+    "/agent/v1/admin/questions/{group_id}/draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Draft
+         * @description Keep the document somebody is writing for a subject (audited, without its text).
+         *
+         *     A draft is never searched: it becomes knowledge when a person uploads it to a base
+         *     (``POST /v1/admin/knowledge/{name}/documents``).
+         *
+         *     Returns:
+         *         ok.
+         *
+         *     Raises:
+         *         NotFound: No such group in this application.
+         */
+        put: operations["put_draft_agent_v1_admin_questions__group_id__draft_put"];
+        post?: never;
+        /**
+         * Delete Draft
+         * @description Drop a subject's draft (audited).
+         *
+         *     Returns:
+         *         ok.
+         *
+         *     Raises:
+         *         NotFound: No such group in this application.
+         */
+        delete: operations["delete_draft_agent_v1_admin_questions__group_id__draft_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/admin/redteam/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -3587,7 +3955,8 @@ export interface paths {
          *
          *     Returns:
          *         The summary, ``spans`` (id, parent, kind, name, start and ms from the trace's start,
-         *         status, attrs, content), ``conversation`` (whether it can be opened) and its notes.
+         *         status, attrs, content), ``conversation`` (whether it can be opened), its notes, and
+         *         ``sourceCheck`` (whether what was read supports the answer).
          *
          *     Raises:
          *         NotFound: Not a trace of this application.
@@ -3611,6 +3980,8 @@ export interface paths {
         /**
          * Usage Summary
          * @description Turns and subjects of a period (default: this month), for the console's usage page.
+         *
+         *     Production only, unless ``environment`` is ``test`` or ``all``.
          *
          *     Returns:
          *         turns, fallbackTurns, medianFirstTokenMs, subjects, tags (every tag seen), from, to.
@@ -5491,7 +5862,7 @@ export interface paths {
          *
          *     Raises:
          *         NotFound: Unknown agent, conversation or application.
-         *         Conflict: The conversation is closed, or kept in another storage mode.
+         *         Conflict: The conversation is closed, or kept in another storage mode or environment.
          *         Forbidden: The agent runs on the server only, or the model or the voice asked for is not
          *             the locked one (403 ``model_locked``, ``voice_locked``).
          *         NotGranted: A requested model, voice engine, voice, storage mode or prompt module choice,
@@ -6085,6 +6456,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agent/v1/session/turns/{turn_id}/source-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Source Check
+         * @description Whether what was read supports a turn's answer, when ``done`` said ``sourceCheck: pending``.
+         *
+         *     Waits a while for the outcome; ``pending`` means «ask again». Kept ten minutes.
+         *
+         *     Returns:
+         *         status (``pending``, ``checked``, ``not_checked``), and the ``sentences`` no source
+         *         supports: ``text`` as in the answer, ``why`` (none, contradicted, number, date,
+         *         negation), ``source`` (the citation that says otherwise).
+         *
+         *     Raises:
+         *         NotFound: Not a turn of this conversation, or its agent shows no outcome.
+         */
+        get: operations["source_check_agent_v1_session_turns__turn_id__source_check_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agent/v1/session/voice/offer": {
         parameters: {
             query?: never;
@@ -6122,6 +6523,9 @@ export interface paths {
         /**
          * Usage
          * @description Usage of the application, grouped by subject, agent, kind, model, day and/or tags.
+         *
+         *     Production only, unless ``environment`` is ``test`` or ``all``; the caps and what was
+         *     spent of them count every environment.
          *
          *     ``tags`` groups by the set of tags a session carried (a list per row). With the server or admin
          *     key the rows carry amounts (server to server); a console login gets shares of the caps instead.
@@ -6545,6 +6949,7 @@ export interface components {
             show_tool_args?: boolean;
             /** Skills */
             skills?: string[] | null;
+            source_check?: components["schemas"]["SourceCheckDef"] | null;
             /** Subagents */
             subagents?: string[];
             /** Suggestions */
@@ -6720,6 +7125,8 @@ export interface components {
             eval_on_save?: boolean | null;
             /** Exchange Rate */
             exchange_rate?: number | null;
+            /** Improvements */
+            improvements?: boolean | null;
             /** Locale */
             locale?: string | null;
             markup?: components["schemas"]["MarkupDef"] | null;
@@ -6737,6 +7144,8 @@ export interface components {
             monthly_cap_usd?: number | null;
             /** Name */
             name?: string | null;
+            /** Promote Min Pass Rate */
+            promote_min_pass_rate?: number | null;
             /** Redteam Gate */
             redteam_gate?: ("off" | "monitor" | "enforce") | null;
             /** Redteam Min Score */
@@ -6760,9 +7169,24 @@ export interface components {
             timezone?: string | null;
             /** Tracing Content */
             tracing_content?: ("none" | "masked" | "full") | null;
+            /** Unanswered Questions */
+            unanswered_questions?: boolean | null;
             /** Voice Engine */
             voice_engine?: ("browser" | "server") | null;
             wait_phrases?: components["schemas"]["WaitPhrasesDef"] | null;
+        };
+        /**
+         * ApplyBody
+         * @description Apply changes.
+         */
+        ApplyBody: {
+            /** Changes */
+            changes: number[];
+            /**
+             * Untested
+             * @default false
+             */
+            untested?: boolean;
         };
         /**
          * AskRule
@@ -7118,6 +7542,14 @@ export interface components {
             text: string;
             /** Turnid */
             turnId: string;
+        };
+        /**
+         * ChosenBody
+         * @description The changes of a proposal to try or to apply.
+         */
+        ChosenBody: {
+            /** Changes */
+            changes: number[];
         };
         /**
          * ChunkSettings
@@ -7546,6 +7978,21 @@ export interface components {
             title?: string | null;
         };
         /**
+         * DraftBody
+         * @description A document being written to answer a subject.
+         */
+        DraftBody: {
+            /** Base */
+            base?: string | null;
+            /** Text */
+            text: string;
+            /**
+             * Title
+             * @default
+             */
+            title?: string;
+        };
+        /**
          * EffortBody
          * @description The efforts to compare (default: every one the model takes) and the tolerance.
          */
@@ -7570,10 +8017,16 @@ export interface components {
         };
         /**
          * EvokaiOptions
-         * @description Evokai's extension of the request (``tags`` and ``groups``: server key only).
+         * @description Evokai's extension of the request (all but ``confirm``: server key only).
          */
         EvokaiOptions: {
             confirm?: components["schemas"]["ConfirmAnswer"] | null;
+            /**
+             * Environment
+             * @default production
+             * @enum {string}
+             */
+            environment?: "production" | "test";
             /** Groups */
             groups?: string[];
             /** Tags */
@@ -8674,6 +9127,17 @@ export interface components {
             force?: boolean;
         };
         /**
+         * QuestionPatch
+         * @description A decision on a subject.
+         */
+        QuestionPatch: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "solved" | "ignored";
+        };
+        /**
          * RedTeamBody
          * @description What to attack.
          */
@@ -8833,6 +9297,14 @@ export interface components {
             role: "owner" | "operator" | "viewer";
         };
         /**
+         * RollbackBody
+         * @description Which version to go back to.
+         */
+        RollbackBody: {
+            /** Version */
+            version?: string | null;
+        };
+        /**
          * Rules
          * @description What a tool or a person changes; what is left out stays as the gateway says.
          */
@@ -8933,6 +9405,12 @@ export interface components {
             attachments?: components["schemas"]["RunAttachment"][];
             /** Clienttools */
             clientTools?: components["schemas"]["ClientToolDef"][];
+            /**
+             * Environment
+             * @default production
+             * @enum {string}
+             */
+            environment?: "production" | "test";
             /** Groups */
             groups?: string[];
             /** Input */
@@ -9223,6 +9701,23 @@ export interface components {
             };
         };
         /**
+         * SourceCheckDef
+         * @description Whether answers are compared with the sources they were made from (``evokai.quality``).
+         */
+        SourceCheckDef: {
+            /**
+             * Mode
+             * @default off
+             * @enum {string}
+             */
+            mode?: "off" | "monitor" | "show";
+            /**
+             * Model
+             * @default
+             */
+            model?: string;
+        };
+        /**
          * SourceDef
          * @description Where a base's documents come from besides uploads, synced on demand.
          */
@@ -9473,6 +9968,8 @@ export interface components {
             consent?: components["schemas"]["Consent"] | null;
             /** Conversationid */
             conversationId?: string | null;
+            /** Environment */
+            environment?: ("production" | "test") | null;
             /** Exitcode */
             exitCode?: string | null;
             /** Forwardcredential */
@@ -9726,6 +10223,14 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VersionBody
+         * @description A stored version of the agent.
+         */
+        VersionBody: {
+            /** Version */
+            version: string;
         };
         /**
          * VoiceBody
@@ -10037,6 +10542,109 @@ export interface operations {
             };
         };
     };
+    get_environments_agent_v1_admin_agents__agent__environments_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_test_agent_v1_admin_agents__agent__environments_test_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_test_agent_v1_admin_agents__agent__environments_test_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_cases_agent_v1_admin_agents__agent__evals_cases_get: {
         parameters: {
             query?: never;
@@ -10252,6 +10860,72 @@ export interface operations {
             };
         };
     };
+    list_improvements_agent_v1_admin_agents__agent__improvements_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_improvement_agent_v1_admin_agents__agent__improvements_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     comparisons_agent_v1_admin_agents__agent__model_recommendations_get: {
         parameters: {
             query?: never;
@@ -10302,6 +10976,43 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_agent_v1_admin_agents__agent__promote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10374,6 +11085,43 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rollback_agent_v1_admin_agents__agent__rollback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollbackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -10550,7 +11298,9 @@ export interface operations {
     };
     put_agent_agent_v1_admin_agents__name__put: {
         parameters: {
-            query?: never;
+            query?: {
+                environment?: "production" | "test";
+            };
             header?: never;
             path: {
                 name: string;
@@ -10656,6 +11406,7 @@ export interface operations {
             query?: {
                 from?: string | null;
                 to?: string | null;
+                environment?: string;
             };
             header?: never;
             path: {
@@ -11872,6 +12623,7 @@ export interface operations {
                 feedback?: string | null;
                 noted?: boolean;
                 before?: string | null;
+                environment?: string | null;
                 limit?: number;
             };
             header?: never;
@@ -12883,6 +13635,146 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_improvement_agent_v1_admin_improvements__improvement_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                improvement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_improvement_agent_v1_admin_improvements__improvement_id__apply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                improvement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_improvement_agent_v1_admin_improvements__improvement_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                improvement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_improvement_agent_v1_admin_improvements__improvement_id__try_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                improvement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChosenBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -14287,6 +15179,212 @@ export interface operations {
             };
         };
     };
+    list_questions_agent_v1_admin_questions_get: {
+        parameters: {
+            query?: {
+                status?: ("open" | "solved" | "ignored") | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_question_agent_v1_admin_questions__group_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_question_agent_v1_admin_questions__group_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_question_agent_v1_admin_questions__group_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_draft_agent_v1_admin_questions__group_id__draft_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DraftBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_draft_agent_v1_admin_questions__group_id__draft_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_run_agent_v1_admin_redteam_runs__run_id__get: {
         parameters: {
             query?: never;
@@ -14888,6 +15986,7 @@ export interface operations {
                 feedback?: string | null;
                 minMs?: number | null;
                 errors?: boolean;
+                environment?: string | null;
                 before?: string | null;
                 limit?: number;
             };
@@ -14959,6 +16058,7 @@ export interface operations {
                 to?: string | null;
                 tag?: string | null;
                 agent?: string | null;
+                environment?: string;
             };
             header?: never;
             path?: never;
@@ -18361,6 +19461,46 @@ export interface operations {
             };
         };
     };
+    source_check_agent_v1_session_turns__turn_id__source_check_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     offer_agent_v1_session_voice_offer_post: {
         parameters: {
             query?: never;
@@ -18434,6 +19574,7 @@ export interface operations {
                 subject?: string | null;
                 tag?: string | null;
                 agent?: string | null;
+                environment?: string;
             };
             header?: never;
             path?: never;

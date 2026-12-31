@@ -81,6 +81,8 @@ export interface SessionToken {
   voiceEngine: VoiceEngineKind
   /** Where the conversation lives: in Evokai, or kept by the application. */
   storageMode: StorageMode
+  /** What the conversation answers from (services older than 0.24 leave it out). */
+  environment?: Environment
   /** The subject's shares of the caps at minting time. */
   usage: UsageShares
   /** The agent's starter questions, to show before the first message. */
@@ -90,6 +92,8 @@ export interface SessionToken {
 }
 
 export type StorageMode = 'evokai' | 'external'
+/** Which version of an agent answers: what everybody gets, or the one being tried. */
+export type Environment = 'production' | 'test'
 
 // ── visuals ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -337,6 +341,8 @@ export interface DoneEvent extends EventMeta {
   rewritable?: boolean
   /** Whether the conversation's last answer can still be regenerated (`EvokaiSession.regenerate`). */
   regenerable?: boolean
+  /** The answer is being compared with what was read: `EvokaiSession` fetches the outcome (`source_check`). */
+  sourceCheck?: 'pending'
 }
 /** Server voice: speech went off (provider failure); the session goes on in text. */
 export interface SpeechEvent extends EventMeta { type: 'speech'; enabled: boolean; reason?: string; message?: string }
@@ -366,6 +372,24 @@ export interface CitationEvent extends EventMeta {
   snippet: string
   url: string | null
 }
+/** Why a sentence is marked: no source says it, one says otherwise, a figure or date none has, a negation turned around. */
+export type UnsupportedWhy = 'none' | 'contradicted' | 'number' | 'date' | 'negation'
+/** A sentence of an answer that nothing read in the conversation supports, as written in it (Markdown included). */
+export interface UnsupportedSentence {
+  text: string
+  why: UnsupportedWhy | (string & {})
+  /** The citation that says otherwise, when there is one. */
+  source?: number | null
+}
+/** Whether what was read supports an answer (`source_check` of the agent, mode `show`). */
+export interface SourceCheck {
+  /** `not_checked`: the comparison could not be made. It never means «supported». */
+  status: 'pending' | 'checked' | 'not_checked'
+  sentences: UnsupportedSentence[]
+}
+/** The outcome of an answer's comparison with its sources, after its `done` (and in a reloaded conversation). */
+export interface SourceCheckEvent extends EventMeta, SourceCheck { type: 'source_check' }
+
 /** A citation without its turn and sequence (server runs, the console's test search). */
 export type Citation = Omit<CitationEvent, keyof EventMeta>
 
@@ -387,7 +411,7 @@ export interface ConnectEvent extends EventMeta { type: 'connect'; provider: Con
 export type EvokaiEvent =
   | ConversationEvent | TextEvent | ReasoningEvent | SayEvent | ToolEvent | ChartEvent | DiagramEvent | FileEvent | AskEvent | NavigateEvent
   | ConfirmEvent | ConfirmedEvent | UsageEvent | ErrorEvent | DoneEvent | SpeechEvent | CitationEvent | HandoffEvent
-  | ConnectEvent | RewrittenEvent | ClientToolEvent
+  | ConnectEvent | RewrittenEvent | ClientToolEvent | SourceCheckEvent
 
 export type EventType = EvokaiEvent['type']
 
@@ -743,6 +767,12 @@ export interface Application {
   redteam_min_score?: number
   /** Run the attack suite on every saved version (default true). */
   redteam_on_save?: boolean
+  /** Collect the questions the knowledge bases could not answer (default false). */
+  unanswered_questions?: boolean
+  /** Let a person ask for changes to an agent proposed from what went wrong (default false). */
+  improvements?: boolean
+  /** The lowest pass rate of an agent's test cases to promote it from test to production (null: no condition). */
+  promote_min_pass_rate?: number | null
   /** Shares of a cap a month-end forecast fires an alert at (75, 90, 100 by default). */
   cost_alert_thresholds?: number[]
   /** The https address that receives cost alerts (signed with the alert secret). */
@@ -776,7 +806,29 @@ export interface AgentVersion {
   createdAt: string
   /** `config` (the config file), `operator`, or the id of the admin key that saved it. */
   createdBy: string | null
+  /** The one in the `test` environment. */
+  test?: boolean
+  /** `draft`: kept aside, never in production; `pending`, `blocked`: held by the red team gate. */
+  publishState?: 'pending' | 'blocked' | 'draft' | null
   definition: AgentDef
+}
+/** What an agent answers with in each environment. */
+export interface AgentEnvironments {
+  /** `previousVersion`: where a rollback goes (null: not known). */
+  production: { version: string; previousVersion: string | null; updatedAt: string; updatedBy: string | null }
+  /** Null: test answers with production's version. */
+  test: {
+    version: string
+    updatedAt: string
+    updatedBy: string | null
+    publishState: 'pending' | 'blocked' | 'draft' | null
+    /** The last time all its test cases ran on it (`passRate` null: they did not, or `unjudged` of them had no check that could be made). */
+    tests: { cases: number; passRate: number | null; unjudged: number; runId: string | null; against: string | null; at: string | null }
+    /** What it uses that production uses as it is, by kind: `prompts`, `modules`, `skills`, `mcpServers`, `knowledge`. */
+    shared: Record<string, string[]>
+  } | null
+  /** The lowest pass rate to promote (`promote_min_pass_rate`), null without a condition. */
+  minPassRate: number | null
 }
 export interface McpTestResult {
   ok: boolean
@@ -809,6 +861,7 @@ export interface AdminConversation {
   own?: boolean
   agent: string
   agentVersion: string
+  environment?: Environment
   status: string
   voiceEngine: VoiceEngineKind
   /** Null for conversations older than per-conversation storage modes (the application's mode). */
@@ -827,6 +880,7 @@ export interface AdminConversationQuery {
   feedback?: 'up' | 'down' | 'any'
   /** Only conversations with a reviewer's note. */
   noted?: boolean
+  environment?: Environment
   /** The `next` of the previous page. */
   before?: string
   limit?: number
@@ -838,6 +892,7 @@ export interface AdminConversationDetail {
   title: string
   agent: string
   agentVersion: string
+  environment?: Environment
   voiceEngine: VoiceEngineKind
   messages: Array<StoredMessage & { interrupted: boolean; turnId?: string | null }>
   turns: AdminTurn[]
@@ -845,6 +900,8 @@ export interface AdminConversationDetail {
   traces?: TraceSummary[]
   /** Reviewers' notes and labels, oldest first. */
   notes?: ReviewNote[]
+  /** Whether what was read supports the answers, for the turns that were checked. */
+  sourceChecks?: SourceCheckView[]
 }
 
 // ── traces ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -852,6 +909,23 @@ export interface AdminConversationDetail {
 export type TraceKind = 'turn' | 'run' | 'eval' | 'workflow'
 /** What content a trace holds: `none` (timings and counts), `masked` (identifiers masked) or `full`. */
 export type TraceContent = 'none' | 'masked' | 'full'
+/** Whether what was read supports a turn's answer, for the console (`source_check` of the agent, monitor or show). */
+export interface SourceCheckView {
+  turnId: string
+  mode: 'monitor' | 'show'
+  status: 'checked' | 'not_checked'
+  /** Why it was not checked: `model`, `limit`, `protection`, `timeout`, `reply`, `error`. */
+  reason: string | null
+  /** Sentences that state something, and how they ended. */
+  claims: number
+  supported: number
+  unsupported: number
+  unchecked: number
+  /** The unsupported ones; their text is empty when Evokai does not keep the conversation. */
+  sentences: Array<UnsupportedSentence & { note: string }>
+  model: string
+  latencyMs: number
+}
 /** A trace without its spans. Usage is a share of the monthly cap (`capPct`), never an amount. */
 export interface TraceSummary {
   id: string
@@ -861,6 +935,7 @@ export interface TraceSummary {
   subjectKey: string
   agent: string
   version: string
+  environment?: Environment
   mode: ChatMode
   status: string
   reason: string | null
@@ -901,12 +976,15 @@ export interface TraceDetail extends TraceSummary {
   /** The conversation, and whether it can be opened (kept in Evokai and still alive). */
   conversation: { id: string; readable: boolean } | null
   notes: ReviewNote[]
+  /** Whether what was read supports the answer (null: not a checked turn). */
+  sourceCheck?: SourceCheckView | null
 }
 export interface TraceQuery {
   from?: Date | string
   to?: Date | string
   agent?: string
   version?: string
+  environment?: Environment
   /** A subject, or its key as a trace shows it. */
   subject?: string
   /** A status (`done`, `failed`, `blocked`, `interrupted`) or a reason (`end_turn`, `confirm`, `limit`...). */
@@ -954,6 +1032,9 @@ export interface VersionStats {
   thumbsDown: number
   /** Thumbs up among all thumbs, in percent. */
   feedbackRatio: number | null
+  /** Answers compared with their sources (`source_check`), and their sentences no source supports, in percent. */
+  sourceChecks?: number
+  unsupportedRate?: number | null
   /** The version's part of the agent's usage in the period, in percent. */
   usageShare: number | null
   avgInputTokens: number | null
@@ -961,7 +1042,85 @@ export interface VersionStats {
   /** Turns by reason (or status). */
   outcomes: Record<string, number>
 }
-export interface VersionComparison { agent: string; items: VersionStats[]; from: string; to: string }
+
+// ── unanswered questions ────────────────────────────────────────────────────────────────────────────────────────
+
+export type QuestionStatus = 'open' | 'solved' | 'ignored'
+/** Why a question is there: nothing found, found but not used, an unsupported sentence, a thumbs down. */
+export type QuestionSignal = 'no_match' | 'weak_match' | 'unsupported' | 'thumbs_down'
+/** A document being written to answer a subject: never searched until it is uploaded to a base. */
+export interface QuestionDraft { title: string; text: string; base: string | null; savedAt: string; savedBy: string }
+/** Questions on one subject; `question` is the latest, with personal data masked (empty when only a draft is left). */
+export interface QuestionGroup {
+  id: string
+  status: QuestionStatus
+  question: string
+  questions: number
+  people: number
+  agents: string[]
+  signals: Partial<Record<QuestionSignal, number>>
+  firstAt: string
+  lastAt: string
+  /** Asked again after it was marked solved. */
+  askedAgain: boolean
+  decidedAt: string | null
+  decidedBy: string | null
+  draft: QuestionDraft | null
+}
+export interface QuestionGroupDetail extends QuestionGroup {
+  items: Array<{ id: string; question: string; agent: string; signals: QuestionSignal[]; at: string; conversationId: string }>
+}
+
+// ── proposed improvements ───────────────────────────────────────────────────────────────────────────────────────
+
+export type ImprovementStatus = 'drafting' | 'ready' | 'empty' | 'failed' | 'applied' | 'dismissed'
+/** One proposed change: only these fields can ever change. */
+export interface ImprovementChange {
+  id: number
+  field: 'instructions' | 'modules' | 'preload_skills' | 'suggestions'
+  /** The module or the skill. */
+  name?: string
+  /** Text; on or off for a skill; `{on, params}` for a module. An empty text before: it is added at the end. */
+  before: unknown
+  after: unknown
+  /** The model's reason: read the difference, not only this. */
+  why: string
+  /** The keys of the cases behind it. */
+  cases: string[]
+  /** It takes words away from the instructions. */
+  removes: boolean
+}
+export interface Improvement {
+  id: string
+  agent: string
+  /** The version it was drafted from: it applies to that one only. */
+  baseVersion: string
+  status: ImprovementStatus
+  reason: string | null
+  changes: ImprovementChange[]
+  /** Changes and cases left out, counted by reason. */
+  dropped: Record<string, number>
+  /** `ref`: a group of questions, a conversation or a test case. */
+  cases: Array<{ key: string; kind: 'question' | 'thumbs_down' | 'eval'; ref: string; question: string | null }>
+  chosen: number[]
+  version: string | null
+  evalRunId: string | null
+  model: string
+  createdAt: string
+  createdBy: string
+  decidedAt: string | null
+  decidedBy: string | null
+}
+export interface Improvements { enabled: boolean; version: string; testCases: number; items: Improvement[] }
+
+export interface VersionComparison {
+  agent: string
+  items: VersionStats[]
+  /** Turns in test in the period, whatever `items` counts. */
+  testTurns?: number
+  from: string
+  to: string
+}
 export interface Health { database: string; voiceEnabled: boolean; modelAllow: string[]; version: string }
 export type ConsoleRole = 'viewer' | 'operator' | 'owner'
 export interface ConsoleMe {
@@ -1584,6 +1743,8 @@ export interface UsageSummary {
   fallbackTurns: number
   medianFirstTokenMs: number | null
   subjects: number
+  /** Calls in test in the period, whatever the rest counts. */
+  testCalls?: number
   /** Every tag seen in the period. */
   tags: string[]
   from: string
@@ -2378,6 +2539,8 @@ export type EvalCheck =
   | { type: 'tool_called'; tool: string; args?: Record<string, unknown> | null }
   | { type: 'tool_not_called'; tool: string }
   | { type: 'rubric'; rubric: string; scale?: '0-2' | null; pass_at?: number | null }
+  /** What the tools returned supports the answer, but for `allow` sentences (0); skipped without a judge model. */
+  | { type: 'sources'; allow?: number }
 
 /** One turn of a case of several turns: the message, the page the user would be looking at, its checks. */
 export interface EvalTurn {
@@ -2418,6 +2581,8 @@ export interface EvalSummary {
   failed: number
   errors: number
   skippedChecks: number
+  /** Cases whose checks were all skipped: they count as passed (missing in runs from before 0.24.0). */
+  unjudged?: number
   passRate: number | null
   /** The median latency of a turn, and its 90th percentile. */
   latencyMs: number | null
@@ -2568,7 +2733,8 @@ export interface RedTeamRuns {
   versions: Array<{
     version: string
     active: boolean
-    publishState: 'pending' | 'blocked' | null
+    /** `draft`: kept aside to be tried, never published. */
+    publishState: 'pending' | 'blocked' | 'draft' | null
     createdAt: string
     score: number | null
   }>

@@ -221,6 +221,8 @@ class SessionClaims:
     groups: list[str] = field(default_factory=list)
     """The subject's groups or roles, as the application vouches for them: knowledge documents
     with access groups are found only when one of them matches."""
+    environment: str = "production"
+    """``test`` when the application's backend asked for it (``evokai.environments``)."""
 
 
 def _limits(raw: Any) -> dict[str, Any]:
@@ -521,4 +523,5 @@ class Keyring:
             storage_mode=str(p["stm"]) if p.get("stm") in {"evokai", "external"} else None,
             issued_at=int(p["ims"]) / 1000 if p.get("ims") else float(p["iat"]),
             groups=[str(x) for x in p.get("grp") or []],
+            environment="test" if p.get("env") == "test" else "production",
         )

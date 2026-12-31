@@ -119,7 +119,7 @@ export function safeHref(href: string): string | null {
   return null
 }
 
-const INLINE = /\[(\d{1,2})\](?!\()|(?<!`)(`+)(?!`)([\s\S]*?[^`])\2(?!`)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^\s*][\s\S]*?)\*|(?<![\w])_([^\s_][\s\S]*?)_(?![\w])|~~([\s\S]+?)~~|\[([^\][]{1,1000})\]\(([^)\s]{1,2000})(?:\s+"[^"]{0,500}")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|\n/
+const INLINE = /\[(\d{1,2})\](?!\()|(?<!`)(`+)(?!`)([\s\S]*?[^`])\2(?!`)|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^\s*][\s\S]*?)\*|(?<![\w])_([^\s_][\s\S]*?)_(?![\w])|~~([\s\S]+?)~~|\[([^\][]{1,1000})\]\(([^)\s]{1,2000})(?:\s+"[^"]{0,500}")?\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])|([\ue000-\ue0ff])|\n/
 
 /** Citation markers (`[n]`) an answer uses, in order of first use. */
 export function citedIndexes(text: string): number[] {
@@ -134,12 +134,15 @@ export function citedIndexes(text: string): number[] {
 /** How a citation marker is drawn: its number in superscript, a link to the source when it has one. */
 export type CiteRenderer = (c: Citation, key: string) => ComponentChildren
 
+/** How a mark after a sentence is drawn, by its number (`doubts.tsx`). */
+export type DoubtRenderer = (i: number, key: string) => ComponentChildren
+
 /** Inline Markdown to elements. `cites` turns `[n]` markers of known citations into superscripts. */
-export function inline(text: string, key = 'i', cites?: Map<number, Citation>, cite?: CiteRenderer): ComponentChildren[] {
+export function inline(text: string, key = 'i', cites?: Map<number, Citation>, cite?: CiteRenderer, doubt?: DoubtRenderer): ComponentChildren[] {
   const out: ComponentChildren[] = []
   let rest = text
   let n = 0
-  const sub = (t: string, k: string) => inline(t, k, cites, cite)
+  const sub = (t: string, k: string) => inline(t, k, cites, cite, doubt)
   while (rest) {
     const m = INLINE.exec(rest)
     if (!m) {
@@ -172,16 +175,17 @@ export function inline(text: string, key = 'i', cites?: Map<number, Citation>, c
           {m[11]}
         </a>,
       )
-    } else out.push(<br key={k} />)
+    } else if (m[12] !== undefined) out.push(doubt?.(m[12].charCodeAt(0) - 0xe000, k))
+    else out.push(<br key={k} />)
     rest = rest.slice(m.index + m[0].length)
   }
   return out
 }
 
 /** A Markdown answer as elements. */
-export function Markdown({ text, cites, cite }: { text: string; cites?: Map<number, Citation>; cite?: CiteRenderer }): VNode {
+export function Markdown({ text, cites, cite, doubt }: { text: string; cites?: Map<number, Citation>; cite?: CiteRenderer; doubt?: DoubtRenderer }): VNode {
   // A figure and its sign stay together: «28.300 €» never breaks before the sign.
-  const inline_ = (t: string, k: string) => inline(t.replace(/(\d) (?=[€%])/g, '$1\u00a0'), k, cites, cite)
+  const inline_ = (t: string, k: string) => inline(t.replace(/(\d) (?=[€%])/g, '$1\u00a0'), k, cites, cite, doubt)
   const figure = (t: string | undefined) => (/^[-+−]?[\d.,]*\d\s?[€$£%]?$/.test((t ?? '').replace(/\*\*/g, '').trim()) ? 'n' : undefined)
   return (
     <div class="md" part="markdown">

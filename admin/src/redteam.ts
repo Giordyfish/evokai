@@ -128,7 +128,7 @@ export function gateWarning(runs: Pick<RedTeamRuns, 'gate' | 'versions'>): { ver
 }
 
 /** Whether publishing a version must override the gate (it holds back any version with a publish state under `enforce`). */
-export const needsForce = (state: 'pending' | 'blocked' | null | undefined, mode: GateMode): boolean => mode === 'enforce' && !!state
+export const needsForce = (state: 'pending' | 'blocked' | 'draft' | null | undefined, mode: GateMode): boolean => mode === 'enforce' && !!state
 
 /**
  * The trend chart's geometry: one point per finished run (oldest first) on a score axis that starts below the lowest

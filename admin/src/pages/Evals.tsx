@@ -21,12 +21,13 @@ import { StepMark } from '../panes'
 import { Loads } from './common'
 import { Shelf } from './shelf'
 import { EffortChoice } from './EffortChoice'
+import { Improvements } from './Improvements'
 import { ModelChoice } from './ModelChoice'
 import { RedTeamSection } from './RedTeam'
 import { statusTag } from './run-status'
-import { num, t, type TextKey } from '../i18n'
+import { num, t, tn, type TextKey } from '../i18n'
 
-const CHECK_TYPES: Array<EvalCheck['type']> = ['contains', 'not_contains', 'regex', 'json_schema', 'tool_called', 'tool_not_called', 'rubric']
+const CHECK_TYPES: Array<EvalCheck['type']> = ['contains', 'not_contains', 'regex', 'json_schema', 'tool_called', 'tool_not_called', 'rubric', 'sources']
 
 const blank = (type: EvalCheck['type']): EvalCheck => {
   switch (type) {
@@ -39,6 +40,8 @@ const blank = (type: EvalCheck['type']): EvalCheck => {
       return { type, tool: '' }
     case 'rubric':
       return { type, rubric: '' }
+    case 'sources':
+      return { type }
     default:
       return { type, value: '' }
   }
@@ -60,6 +63,8 @@ export function checkText(c: EvalCheck): string {
       return t('evals.chk.notCalled', { tool: c.tool })
     case 'rubric':
       return c.scale ? t('evals.chk.rubricGraded', { rubric: c.rubric, at: num(c.pass_at ?? 2) }) : t('evals.chk.rubric', { rubric: c.rubric })
+    case 'sources':
+      return c.allow ? tn('evals.chk.sourcesBut', c.allow) : t('evals.chk.sources')
   }
 }
 
@@ -319,6 +324,14 @@ function AgentEvals({ app, agent, q, onRun }: { app: ConsoleApplication; agent: 
               )}
             </Panel>
             {runId ? <RunDetail app={app} runId={runId} key={runId} /> : null}
+            <Improvements
+              app={app}
+              agent={agent}
+              onApplied={() => {
+                setBump((b) => b + 1)
+                void load.reload()
+              }}
+            />
             <EffortChoice app={app} agent={agent} hasCases={cases.some((c) => c.enabled)} />
             <ModelChoice
               app={app}
@@ -344,21 +357,24 @@ function AgentEvals({ app, agent, q, onRun }: { app: ConsoleApplication; agent: 
   )
 }
 
-function CaseEditor({
+/** A test case being written; `start` fills a new one (a question somebody asked). */
+export function CaseEditor({
   app,
   agent,
   initial,
+  start,
   names,
   onClose,
 }: {
   app: ConsoleApplication
   agent: string
   initial: EvalCase | null
+  start?: { name: string; input: string; checks: EvalCheck[] }
   names: string[]
   onClose: (changed: boolean) => Promise<void>
 }) {
   const api = forApp(app.id)
-  const [name, setName] = useState(initial?.name ?? '')
+  const [name, setName] = useState(initial?.name ?? start?.name ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
   const naming = useNaming()
   const rename = () =>
@@ -369,7 +385,7 @@ function CaseEditor({
       save: (patch) => api.admin.evals.patchCase(agent, initial.id ?? initial.name, patch),
       onDone: () => void onClose(true),
     })
-  const [turns, setTurns] = useState<TurnDraft[]>(() => draftTurns(initial))
+  const [turns, setTurns] = useState<TurnDraft[]>(() => (start ? [{ ...newTurn(), input: start.input, checks: start.checks }] : draftTurns(initial)))
   const [enabled, setEnabled] = useState(initial?.enabled ?? true)
   /** A schema check's text while it is typed, by `turn:check`. */
   const [schemaText, setSchemaText] = useState<Record<string, string>>({})
@@ -573,6 +589,11 @@ function TurnEditor(p: {
                   ) : null}
                 </span>
               </span>
+            ) : c.type === 'sources' ? (
+              <label class="evrubric">
+                {t('evals.allow')}
+                <input class="in" type="number" min={0} max={20} style="width:90px" value={c.allow ?? 0} onInput={(e) => set(i, { type: 'sources', allow: Math.min(20, Math.max(0, Math.trunc(Number(e.currentTarget.value) || 0))) })} />
+              </label>
             ) : (
               <textarea
                 class="in mono"

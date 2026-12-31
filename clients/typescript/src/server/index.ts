@@ -43,6 +43,13 @@ import type {
   ChatMode,
   EvalCase,
   EvalCaseBody,
+  AgentEnvironments,
+  Environment,
+  Improvement,
+  Improvements,
+  QuestionGroup,
+  QuestionGroupDetail,
+  QuestionStatus,
   RedTeamAttack,
   RedTeamRunDetail,
   RedTeamRuns,
@@ -198,6 +205,8 @@ export interface UsageQuery {
   subject?: string
   tag?: string
   agent?: string
+  /** Default `production`; the caps count every environment. */
+  environment?: Environment | 'all'
 }
 
 const iso = (d: Date | string | undefined) => (d instanceof Date ? d.toISOString() : d)
@@ -216,6 +225,7 @@ function traceQuery(q: TraceQuery): Query {
     to: iso(q.to),
     agent: q.agent,
     version: q.version,
+    environment: q.environment,
     subject: q.subject,
     outcome: q.outcome,
     kind: q.kind,
@@ -236,6 +246,7 @@ function usageQuery(q: UsageQuery): Query {
     subject: q.subject,
     tag: q.tag,
     agent: q.agent,
+    environment: q.environment,
   }
 }
 
@@ -425,6 +436,13 @@ export class EvokaiServer {
       /** Create or update; a changed definition becomes a new active version. */
       put: (agent: AgentDef & { description?: string }): Promise<{ version: string; created: boolean }> =>
         this.adminCall<{ version: string; created: boolean }>(`/agents/${enc(agent.name)}`, { method: 'PUT', body: agent }),
+      /** Save a change to `test` only: what people get stays as it is. */
+      putInTest: (agent: AgentDef): Promise<{ version: string; created: boolean }> =>
+        this.adminCall<{ version: string; created: boolean }>(`/agents/${enc(agent.name)}`, {
+          method: 'PUT',
+          body: agent,
+          query: { environment: 'test' },
+        }),
       delete: (name: string): Promise<void> =>
         this.adminCall<unknown>(`/agents/${enc(name)}`, { method: 'DELETE' }).then(() => undefined),
       /**
@@ -507,7 +525,7 @@ export class EvokaiServer {
       /** Newest first, with their turns, thumbs and notes; pass `next` back as `before` for the following page. */
       list: (q: AdminConversationQuery = {}): Promise<{ storage: 'evokai' | 'external'; items: AdminConversation[]; next?: string | null }> =>
         this.adminCall('/conversations', {
-          query: { subject: q.subject, agent: q.agent, feedback: q.feedback, noted: q.noted ? 'true' : undefined, before: q.before, limit: q.limit },
+          query: { subject: q.subject, agent: q.agent, feedback: q.feedback, noted: q.noted ? 'true' : undefined, environment: q.environment, before: q.before, limit: q.limit },
         }),
       /** Messages, events, turns, their traces and the reviewers' notes. Turn timings may carry server-side cost fields. */
       get: (conversationId: string): Promise<AdminConversationDetail> => this.adminCall(`/conversations/${enc(conversationId)}`),
@@ -525,8 +543,61 @@ export class EvokaiServer {
       /** One trace with its spans (the waterfall) and the conversation it belongs to. */
       get: (traceId: string): Promise<TraceDetail> => this.adminCall<TraceDetail>(`/traces/${enc(traceId)}`),
       /** Each version of an agent over a period (default the last 30 days): latency, errors, guard, thumbs, usage share. */
-      versions: (agent: string, q: { from?: Date | string; to?: Date | string } = {}): Promise<VersionComparison> =>
-        this.adminCall<VersionComparison>(`/agents/${enc(agent)}/version-stats`, { query: { from: iso(q.from), to: iso(q.to) } }),
+      versions: (
+        agent: string,
+        q: { from?: Date | string; to?: Date | string; environment?: Environment | 'all' } = {},
+      ): Promise<VersionComparison> =>
+        this.adminCall<VersionComparison>(`/agents/${enc(agent)}/version-stats`, {
+          query: { from: iso(q.from), to: iso(q.to), environment: q.environment },
+        }),
+    },
+    /** The questions the knowledge bases could not answer, by subject (`unanswered_questions` of the application). */
+    questions: {
+      list: (q: { status?: QuestionStatus } = {}): Promise<{ enabled: boolean; items: QuestionGroup[] }> =>
+        this.adminCall('/questions', { query: { status: q.status } }),
+      get: (id: string): Promise<QuestionGroupDetail> => this.adminCall<QuestionGroupDetail>(`/questions/${enc(id)}`),
+      setStatus: (id: string, status: QuestionStatus): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}`, { method: 'PATCH', body: { status } }).then(() => undefined),
+      delete: (id: string): Promise<void> => this.adminCall<unknown>(`/questions/${enc(id)}`, { method: 'DELETE' }).then(() => undefined),
+      /** Keep a document being written; upload it with `knowledge.upload` when it is ready. */
+      putDraft: (id: string, body: { title: string; text: string; base?: string | null }): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'PUT', body }).then(() => undefined),
+      deleteDraft: (id: string): Promise<void> =>
+        this.adminCall<unknown>(`/questions/${enc(id)}/draft`, { method: 'DELETE' }).then(() => undefined),
+    },
+    /** What an agent answers with in production and in test. */
+    environments: {
+      get: (agent: string): Promise<AgentEnvironments> => this.adminCall<AgentEnvironments>(`/agents/${enc(agent)}/environments`),
+      /** Put a stored version in test. */
+      setTest: (agent: string, version: string): Promise<void> =>
+        this.adminCall<unknown>(`/agents/${enc(agent)}/environments/test`, { method: 'PUT', body: { version } }).then(() => undefined),
+      clearTest: (agent: string): Promise<void> =>
+        this.adminCall<unknown>(`/agents/${enc(agent)}/environments/test`, { method: 'DELETE' }).then(() => undefined),
+      /** Put the version in test in production; `version` is the one you saw there. */
+      promote: (agent: string, version: string): Promise<{ version: string; published: boolean; publishState?: 'pending' }> =>
+        this.adminCall(`/agents/${enc(agent)}/promote`, { method: 'POST', body: { version } }),
+      /** Go back to the version in use before (or to one that was in production). */
+      rollback: (agent: string, version?: string): Promise<{ version: string; published: boolean }> =>
+        this.adminCall(`/agents/${enc(agent)}/rollback`, { method: 'POST', body: { version } }),
+    },
+    /** Changes to an agent proposed from what went wrong; nothing changes until `apply` (`improvements` of the application). */
+    improvements: {
+      list: (agent: string): Promise<Improvements> => this.adminCall<Improvements>(`/agents/${enc(agent)}/improvements`),
+      /** Draft one in the background (409 `improvement_drafting` while one is going); poll `get(id)`. */
+      start: (agent: string): Promise<string> =>
+        this.adminCall<{ id: string }>(`/agents/${enc(agent)}/improvements`, { method: 'POST' }).then((r) => r.id),
+      get: (id: string): Promise<Improvement> => this.adminCall<Improvement>(`/improvements/${enc(id)}`),
+      /** Run the test cases on a version with these changes, that nobody gets, against the one in use. */
+      try: (id: string, changes: number[]): Promise<{ version: string; evalRunId: string | null }> =>
+        this.adminCall(`/improvements/${enc(id)}/try`, { method: 'POST', body: { changes } }),
+      /** Save the agent with these changes (409 `improvement_untested` before the test cases ran on them). */
+      apply: (
+        id: string,
+        body: { changes: number[]; untested?: boolean },
+      ): Promise<{ version: string; created: boolean; published: boolean; publishState?: 'pending' }> =>
+        this.adminCall(`/improvements/${enc(id)}/apply`, { method: 'POST', body }),
+      dismiss: (id: string): Promise<void> =>
+        this.adminCall<unknown>(`/improvements/${enc(id)}/dismiss`, { method: 'POST' }).then(() => undefined),
     },
     /** Test cases per agent, runs that compare two versions, their history (shares and counts only). */
     evals: {
@@ -725,7 +796,7 @@ export class EvokaiServer {
       this.adminCall<{ items: ActivityItem[] }>('/activity', { query: q }).then((r) => r.items),
     /** Turns, fallback answers, time to the first word, subjects and tags of a period (default: this month). */
     usageSummary: (q: Omit<UsageQuery, 'groupBy' | 'subject'> = {}): Promise<UsageSummary> =>
-      this.adminCall<UsageSummary>('/usage/summary', { query: { from: iso(q.from), to: iso(q.to), tag: q.tag, agent: q.agent } }),
+      this.adminCall<UsageSummary>('/usage/summary', { query: { from: iso(q.from), to: iso(q.to), tag: q.tag, agent: q.agent, environment: q.environment } }),
     /** The application as a config file (secrets left out). */
     export: (): Promise<ExportedConfig> => this.adminCall<ExportedConfig>('/export'),
     /** The application's audit log, newest first; pass `next` back as `before` for the following page. */

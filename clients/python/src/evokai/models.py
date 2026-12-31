@@ -123,6 +123,7 @@ __all__ = [
 
 VoiceEngine = Literal["browser", "server"]
 StorageMode = Literal["evokai", "external"]
+Environment = Literal["production", "test"]
 
 
 class WireModel(BaseModel):
@@ -536,6 +537,8 @@ class TokenRequest(WireModel):
     """The session's language (a BCP 47 tag with a shipped pack: ``en``, ``it``)."""
     client_tools: list[ClientToolDef] | None = None
     """Custom client tools of this session (granted by ``client:session``)."""
+    environment: Environment | None = None
+    """``test``: answer with the version the agent has in test (default ``production``)."""
 
 
 class SessionToken(WireModel):
@@ -547,6 +550,7 @@ class SessionToken(WireModel):
     conversation_id: str
     voice_engine: VoiceEngine = "browser"
     storage_mode: StorageMode = "evokai"
+    environment: Environment = "production"
     usage: UsageShares = Field(default_factory=UsageShares)
     suggestions: list[str] = Field(default_factory=list)
     """The agent's starter questions, to show before the first message."""
@@ -609,6 +613,8 @@ class RunRequest(WireModel):
     groups: list[str] = Field(default_factory=list)
     client_tools: list[ClientToolDef] = Field(default_factory=list)
     """Custom client tools of this run; none may wait (their calls come back in the result)."""
+    environment: Environment = "production"
+    """``test``: run the version the agent has in test."""
 
 
 class RunUsage(WireModel):

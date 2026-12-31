@@ -38,6 +38,7 @@ __all__ = [
     "RewrittenEvent",
     "SayEvent",
     "SessionConversation",
+    "SourceCheckEvent",
     "SpeechEvent",
     "StoredMessage",
     "TextEvent",
@@ -174,6 +175,20 @@ class ConnectEvent(BaseEvent):
     server: str = ""
 
 
+class SourceCheckEvent(BaseEvent):
+    """Whether what was read supports an answer, in a stored conversation.
+
+    Sent for an agent whose ``source_check`` is ``show``; ``not_checked`` never means supported.
+    """
+
+    type: Literal["source_check"] = "source_check"
+    status: str
+    """``checked`` or ``not_checked``."""
+    sentences: list[dict[str, Any]] = Field(default_factory=list)
+    """The sentences no source supports: ``text``, ``why`` (``none``, ``contradicted``, ``number``,
+    ``date``, ``negation``) and ``source`` (the citation that says otherwise)."""
+
+
 class ConfirmEvent(BaseEvent):
     """A call waits for the user's decision; the turn ends with ``done`` reason ``confirm``.
 
@@ -264,6 +279,9 @@ class DoneEvent(BaseEvent):
     rewritable: bool | None = None
     regenerable: bool | None = None
     """Whether the conversation's last question can still be rewritten."""
+    source_check: str | None = None
+    """``pending``: the answer is being compared with what was read
+    (``GET /v1/session/turns/{turn_id}/source-check``)."""
 
 
 class SpeechEvent(BaseEvent):
@@ -300,6 +318,7 @@ KnownEvent = Annotated[
     | AskEvent
     | NavigateEvent
     | ConnectEvent
+    | SourceCheckEvent
     | ConfirmEvent
     | ConfirmedEvent
     | UsageEvent
@@ -323,6 +342,7 @@ Event = (
     | AskEvent
     | NavigateEvent
     | ConnectEvent
+    | SourceCheckEvent
     | ConfirmEvent
     | ConfirmedEvent
     | UsageEvent

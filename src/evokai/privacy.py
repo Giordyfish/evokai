@@ -244,6 +244,36 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             .scalars()
             .all()
         )
+        answer_checks = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.AnswerCheck)
+                    .where(
+                        m.AnswerCheck.application_id == who.application_id,
+                        m.AnswerCheck.subject == who.subject,
+                    )
+                    .order_by(m.AnswerCheck.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        unanswered = list(
+            (
+                await s.execute(
+                    sa
+                    .select(m.UnansweredQuestion)
+                    .where(
+                        m.UnansweredQuestion.application_id == who.application_id,
+                        m.UnansweredQuestion.subject == who.subject,
+                    )
+                    .order_by(m.UnansweredQuestion.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
         # Kept about the person by reviewers, channels and confirmations: erased with them, so
         # exported too (the reviewer's own name is a third party's data and stays out).
         review_notes = list(
@@ -471,6 +501,29 @@ async def export_subject(store: Store, who: Who, *, amounts: bool) -> dict[str, 
             }
             for x in review_notes
         ],
+        "answerChecks": [
+            {
+                "conversationId": x.session_id,
+                "turnId": x.id,
+                "status": x.status,
+                "claims": x.claims,
+                "supported": x.supported,
+                "unsupported": x.unsupported,
+                "sentences": x.items or [],
+                "createdAt": _iso(x.created_at),
+            }
+            for x in answer_checks
+        ],
+        "unansweredQuestions": [
+            {
+                "conversationId": x.session_id,
+                "turnId": x.id,
+                "question": x.question,
+                "signals": x.signals or [],
+                "createdAt": _iso(x.created_at),
+            }
+            for x in unanswered
+        ],
         "channelThreads": [
             {
                 "channel": x.channel_id,
@@ -639,6 +692,20 @@ async def erase_subject(
             )
         )
         out["reviewNotes"] = int(getattr(r, "rowcount", 0) or 0)
+        r = await s.execute(
+            sa.delete(m.AnswerCheck).where(
+                m.AnswerCheck.application_id == who.application_id,
+                m.AnswerCheck.subject == who.subject,
+            )
+        )
+        out["answerChecks"] = int(getattr(r, "rowcount", 0) or 0)
+        r = await s.execute(
+            sa.delete(m.UnansweredQuestion).where(
+                m.UnansweredQuestion.application_id == who.application_id,
+                m.UnansweredQuestion.subject == who.subject,
+            )
+        )
+        out["unansweredQuestions"] = int(getattr(r, "rowcount", 0) or 0)
         out["workflowRuns"] = await store.workflows.forget_subject(
             s, who.application_id, who.subject
         )

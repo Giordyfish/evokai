@@ -26,6 +26,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   company proxy (`EVOKAI_PROXY_BLOCK_AIS`, or the Proxy page) and in Evokai Desktop, where it needs no
   certificate and a company can choose for its people's computers. See
   [AI services](docs/gateway-proxy.md#ai-services-block-them-by-group) and [Other AI sites](docs/desktop.md#other-ai-sites).
+- **Is the answer supported by its sources?** After an answer made from the knowledge bases, a model compares each sentence
+  with what was really read and finds the ones nothing supports; figures, dates and negations are compared without a model.
+  `monitor` records it for the console, `show` also marks the sentences in the chat, and says so when an answer could not be
+  checked. The answer is never changed or delayed. Off by default (`source_check`). The evals have it too (`sources`). See
+  [Quality of the answers](docs/quality.md).
+- **Unanswered questions.** The questions the knowledge bases could not answer, grouped by subject: nothing found, found but
+  not used, a sentence no source supports, a thumbs down. The console shows how many people asked and when, and lets you mark
+  a subject solved or ignored, open the conversations, make a test case, or write the missing document. Personal data is
+  masked before anything is kept. Off by default (`unanswered_questions`). See
+  [Unanswered questions](docs/quality.md#unanswered-questions).
+- **Proposed improvements.** On an agent's Evals page a person can ask Evokai for changes to its instructions, prompt modules,
+  preloaded skills and starter questions, drafted from unanswered questions, thumbs down and failed test cases. Each is shown
+  as a difference with its reason and cases; the test cases run on it before anything changes, and a person applies it or
+  not. It never touches tools, permissions, security or caps, and what people wrote in a conversation cannot be copied into an
+  agent. Off by default (`improvements`), and only on request. See
+  [Proposed improvements](docs/quality.md#proposed-improvements).
+- **Test and production per agent.** Save a change to test and people keep the version they have. Your backend asks for
+  `environment: "test"` when it mints a session token or starts a run; a browser cannot. Promote and roll back are one action
+  each, in the audit log, and `promote_min_pass_rate` can require the test cases to pass first (no condition by default; a
+  run from before this release, or with a case whose checks were all skipped, does not count).
+  Conversations, usage and traces say where they come from, and production figures leave test out. Skills, prompt modules, MCP
+  servers, knowledge and memories are shared, and tools act for real in test too. Everything stays on production unless told
+  otherwise. See [Test and production](docs/environments.md).
+- The comparison of an agent's versions has the share of sentences no source supports, when `source_check` is on.
 
 ### Changed
 
@@ -62,6 +86,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - A site blocked on the Proxy page now stays blocked when it belongs to a provider Evokai knows but no gateway enables
   (`gemini.google.com`, `grok.com`): 0.23.0 dropped such a block without saying so, and the site was reachable. Blocks
   saved before 0.23.0 hold again after the update, unless the list was saved again meanwhile.
+- **Evals and red team runs tested the version in use, not the one they named.** A comparison ran both sides on the version
+  people get, and the red team gate scored that one instead of the version waiting to be published. Each now answers with its
+  own instructions, skills and model. Run again the comparisons you rely on, and the red team of versions the gate let
+  through.
 
 ## [0.23.0] - 2026-12-30
 
