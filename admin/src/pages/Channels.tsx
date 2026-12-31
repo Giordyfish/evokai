@@ -16,6 +16,7 @@ import { Btn, Field, Hero, Panel, Seg, Switch, Tag } from '../ui'
 import { Desc, RenameButton, useNaming } from './Naming'
 import { descriptionProblem } from '../naming'
 import { Loads } from './common'
+import { SharedPages } from './SharedPages'
 import { t, type TextKey } from '../i18n'
 
 const KINDS = ['email', 'slack', 'teams'] as const satisfies readonly ChannelKind[]
@@ -348,6 +349,7 @@ export function Channels({ app }: { app: ConsoleApplication }) {
                 taken={view.channels.filter((x) => x.kind === ch.kind).map((x) => x.name)}
               />
             ))}
+            <SharedPages app={app} agents={agents} />
           </div>
         )}
       </Loads>

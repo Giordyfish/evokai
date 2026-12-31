@@ -543,6 +543,8 @@ async def _ws_principal(svc: Services, ws: WebSocket) -> SessionPrincipal:
         principal = await svc.auth.session(token)
     except AppError as e:
         raise _Refused(4401, "unauthorized") from e
+    if principal.claims.page:
+        raise _Refused(4403, "page")  # a shared page has no server speech
     if not await svc.auth.count(
         f"token:{principal.claims.token_id}", SESSION_REQUESTS_PER_MINUTE, 60
     ):

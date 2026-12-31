@@ -46,6 +46,7 @@ const CHANNEL_LABEL: Record<string, TextKey> = {
   email: 'perms.channelEmail',
   teams: 'perms.channelTeams',
   slack: 'perms.channelSlack',
+  page: 'perms.channelPage',
 }
 const FAMILY_LABEL: Record<string, TextKey> = {
   mail: 'perms.familyMail',
@@ -126,6 +127,8 @@ function sub(x: GrantItem, appName: string): string {
           ? t('perms.channelA2a')
           : x.name === 'email' || x.name === 'teams' || x.name === 'slack'
             ? t('perms.channelMessagingSub')
+            : x.name === 'page'
+              ? t('perms.channelPageSub')
             : t('perms.channelServer', { app: appName })
     case 'connection':
       return x.name.includes('/') ? t('perms.connectionFamilySub') : t('perms.connectionProviderSub')

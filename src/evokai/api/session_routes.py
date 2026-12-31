@@ -23,7 +23,7 @@ from evokai.api.deps import services, session
 from evokai.audio.choice import speech_view
 from evokai.audio.speech.markup import markup_of
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound
-from evokai.core.security import code_matches
+from evokai.core.security import SessionClaims, code_matches
 from evokai.core.util import utcnow
 from evokai.grants import grants_of
 from evokai.guard.ask import REASON_WRITES
@@ -38,6 +38,7 @@ from evokai.sessions.limits import cap_state
 from evokai.sessions.rewrite import regenerable_index, rewritable_index
 from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
 from evokai.sessions.turns import TurnInput
+from evokai.shared_pages import policy as shared_pages
 from evokai.tools.custom import MAX_RESULT_CHARS
 from evokai.tools.labels import waiting_details
 from evokai.tools.page_form import PageForm
@@ -67,11 +68,11 @@ async def info(svc: Svc, s: Sess) -> dict[str, Any]:
         if app
         else None,
         "memories": await svc.store.memories.facts(s.who),
-        "memory": (await svc.memory.state(app, s.who)).view() if app else None,
+        "memory": (await svc.memory.state(app, s.who)).view() if app and not c.guest else None,
         "suggestions": await _suggestions(svc, c.application_id, agent, _language(app, conv)),
         "markup": await _markup(svc, app, agent, conv),
         "speech": speech_view(c.speech_tts, c.speech_stt),
-        "attachments": await _attachments_offer(svc, app, agent, c.model),
+        "attachments": await _attachments_offer(svc, app, agent, c),
         "developer": c.developer,
     }
 
@@ -93,7 +94,7 @@ async def _markup(svc: Services, app: Any, agent: str, conv: Any) -> dict[str, A
 
 
 async def _attachments_offer(
-    svc: Services, app: Any, agent: str, requested: str | None
+    svc: Services, app: Any, agent: str, claims: SessionClaims
 ) -> dict[str, Any] | None:
     """What the person may attach to a message (``evokai.attachments.offer``), or None.
 
@@ -106,12 +107,12 @@ async def _attachments_offer(
         definition = await svc.agents.active(app.id, agent)
     except AppError:
         return None
-    grants = await grants_of(svc.store, app)
+    grants = shared_pages.limited(await grants_of(svc.store, app), claims)
     if not grants.attachments():
         return None
     restricted = grants.restrict(definition)
     return files_.offer(
-        restricted.attachments, svc.engine.models_for(definition, app, requested, grants)
+        restricted.attachments, svc.engine.models_for(definition, app, claims.model, grants)
     )
 
 
@@ -134,7 +135,7 @@ async def takes_attachments(svc: Services, authorization: str | None) -> bool:
         app = s.app or await svc.store.applications.get(s.claims.application_id)
         if app is None:
             return False
-        grants = await grants_of(svc.store, app)
+        grants = shared_pages.limited(await grants_of(svc.store, app), s.claims)
         if not grants.attachments():
             return False
         # After a handoff the conversation goes on with another agent than the token's.

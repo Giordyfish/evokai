@@ -63,8 +63,11 @@ export interface EvokaiChatProps extends EvokaiCommonProps {
   /** `compact`: only the step in progress shows, the earlier ones in a collapsed list (`steps`). */
   steps?: 'all' | 'compact'
   position?: 'bottom-right' | 'bottom-left'
-  /** The panel's first shape: over the page, beside it or wide (`layout`); the person may change it from the menu. */
-  layout?: 'float' | 'side' | 'wide'
+  /**
+   * The panel's first shape: over the page, beside it or wide (`layout`); the person may change it from the menu.
+   * `page` fills the element's own box and stays.
+   */
+  layout?: 'float' | 'side' | 'wide' | 'page'
   /** `false`: the menu does not offer other shapes (`layout-switch="off"`). */
   layoutSwitch?: boolean
   /** A line above the suggestions of a new conversation. */

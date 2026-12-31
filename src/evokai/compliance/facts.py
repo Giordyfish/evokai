@@ -521,6 +521,7 @@ async def collect(svc: Services, app: m.Application, profile: dict[str, Any]) ->
             "email": grants.channel("email"),
             "teams": grants.channel("teams"),
             "slack": grants.channel("slack"),
+            "page": grants.channel("page"),
         },
         "connections": connections,
         "channels": channels,

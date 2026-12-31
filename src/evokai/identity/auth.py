@@ -11,6 +11,7 @@ from evokai.core.errors import Forbidden, Unauthorized
 from evokai.core.security import (
     GATEWAY_KIND,
     Keyring,
+    SessionClaims,
     parse_gateway_key,
     parse_key,
     secret_matches,
@@ -60,6 +61,7 @@ class Authenticator:
         self._keys: TtlCache[str, AppPrincipal] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._alive: TtlCache[str, bool] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._gateway_keys: TtlCache[str, GatewayPerson] = TtlCache(max_items=2_000, ttl_seconds=30)
+        self._pages: TtlCache[str, tuple[str, bool]] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._revoked: TtlCache[str, float] = TtlCache(max_items=10_000, ttl_seconds=5)
         self.announce: Callable[[], None] | None = None
         """Tells the other instances at once that a key or a user changed."""
@@ -80,6 +82,7 @@ class Authenticator:
             self._keys.clear()
             self._alive.clear()
             self._gateway_keys.clear()
+            self._pages.clear()
 
     async def _bump(self) -> None:
         """Tell every instance to re-read keys and users: at once, or at its next check."""
@@ -93,6 +96,7 @@ class Authenticator:
         self._keys.clear()
         self._alive.clear()
         self._gateway_keys.clear()
+        self._pages.clear()
 
     async def application(self, presented: str, *, admin: bool = False) -> AppPrincipal:
         """Authenticate an application key.
@@ -200,6 +204,27 @@ class Authenticator:
             self._alive.set(f"user:{user_id}", hit)
         return hit
 
+    async def _page_open(self, claims: SessionClaims) -> bool:
+        """Whether the shared page a session came from still lets it in (cached briefly).
+
+        Returns:
+            True while its link is valid, and for a visitor while it asks for no sign-in.
+        """
+        await self._sync()
+        page_id = claims.page or ""
+        hit = self._pages.get(page_id)
+        if hit is None:
+            page = await self.store.shared_pages.live(page_id)
+            hit = (page.application_id, page.sign_in) if page is not None else ("", True)
+            self._pages.set(page_id, hit)
+        application_id, sign_in = hit
+        return application_id == claims.application_id and not (sign_in and claims.guest)
+
+    async def forget_pages(self) -> None:
+        """A shared page changed: every instance reads it again before its next request."""
+        self._pages.clear()
+        await self._bump()
+
     async def forget_user(self, user_id: str) -> None:
         """Re-read a console user's state at once, on every instance (disabled or signed in)."""
         self._alive.pop(f"user:{user_id}")
@@ -264,6 +289,8 @@ class Authenticator:
             raise Unauthorized("Application not active.", code="application")
         if claims.issued_at <= await self._revoked_at(claims.application_id, claims.subject):
             raise Unauthorized("Session revoked.", code="token")
+        if claims.page and not await self._page_open(claims):
+            raise Unauthorized("This page is no longer shared.", code="page")
         return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []), app=app)
 
 

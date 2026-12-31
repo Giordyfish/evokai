@@ -1,4 +1,4 @@
-"""The admin console's static files at ``{base}/admin`` (a single-page app)."""
+"""Static files: the admin console at ``{base}/admin``, the shared pages' at ``{base}/p``."""
 
 from __future__ import annotations
 
@@ -18,6 +18,18 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
     "Permissions-Policy": "microphone=(self), camera=()",
+}
+
+PAGE_HEADERS = {
+    **HEADERS,
+    # No inline style or script, and nothing from another site: the chat needs neither.
+    "Content-Security-Policy": (
+        "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+        "img-src 'self' data: blob:; connect-src 'self'; media-src 'self' blob:; "
+        "worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    ),
+    "Referrer-Policy": "no-referrer",
+    "X-Robots-Tag": "noindex, nofollow, noarchive",
 }
 
 
@@ -60,4 +72,37 @@ def mount_console(app: FastAPI, settings: Settings) -> None:
         app.add_api_route(entry, slash, methods=["GET"], include_in_schema=False)
     app.add_api_route(
         f"{base}/admin/{{path:path}}", serve, methods=["GET", "HEAD"], include_in_schema=False
+    )
+
+
+def mount_shared_page(app: FastAPI, settings: Settings) -> None:
+    """Serve ``{base}/p/``, the one page every shared link opens, and the files it loads.
+
+    The link's secret is in the address's fragment, so this is the same file for everybody and
+    says nothing of any agent (``evokai.shared_pages``).
+    """
+    base = settings.base_path.rstrip("/")
+    root = console_dir(settings).resolve()
+
+    def page() -> Response:
+        index = root / "page.html"
+        if not index.is_file():
+            return PlainTextResponse("Not built.", status_code=404, headers=PAGE_HEADERS)
+        return FileResponse(index, headers={**PAGE_HEADERS, "Cache-Control": "no-cache"})
+
+    def asset(path: str) -> Response:
+        target = (root / "assets" / path).resolve()
+        if not target.is_file() or not target.is_relative_to(root / "assets"):
+            return PlainTextResponse("Not found.", status_code=404, headers=PAGE_HEADERS)
+        cache = "public, max-age=31536000, immutable"
+        return FileResponse(target, headers={**PAGE_HEADERS, "Cache-Control": cache})
+
+    def slash() -> Response:
+        # The page's files are relative to its folder. A browser keeps the fragment.
+        return RedirectResponse(f"{base}/p/", status_code=307, headers=PAGE_HEADERS)
+
+    app.add_api_route(f"{base}/p", slash, methods=["GET"], include_in_schema=False)
+    app.add_api_route(f"{base}/p/", page, methods=["GET", "HEAD"], include_in_schema=False)
+    app.add_api_route(
+        f"{base}/p/assets/{{path:path}}", asset, methods=["GET", "HEAD"], include_in_schema=False
     )

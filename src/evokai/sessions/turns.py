@@ -175,6 +175,7 @@ from evokai.sessions.threads import (
     ThreadMessage,
     ThreadStore,
 )
+from evokai.shared_pages import policy as shared_pages
 from evokai.tools import custom, visuals
 from evokai.tools.client_tools import HANDOFF, handoff_tool, local_tools
 from evokai.tools.components.turn import OPEN as OPEN_COMPONENTS
@@ -448,7 +449,8 @@ class TurnEngine:
                 its voice engine are no longer granted.
             Forbidden: A channel's turn for an agent that does not allow that channel.
 
-        An abuse limit of the security policy refuses the turn with 429 (``GuardRefused``).
+        An abuse limit of the security policy refuses the turn with 429 (``GuardRefused``), and so
+        do the limits of a shared page (``evokai.shared_pages``).
         """
         c = inp.principal.claims
         who = inp.principal.who
@@ -461,6 +463,7 @@ class TurnEngine:
         grants, (session, turns_so_far, thread_id) = await together(
             grants_of(self.store, app), self.store.sessions.opening(who, c.conversation_id)
         )
+        grants = await shared_pages.admit(self.store, self.shared, c, grants)
         if not grants.channel(inp.channel):
             what = (
                 "Browser sessions are"
@@ -1220,7 +1223,7 @@ class TurnEngine:
         prep["credential"] = after(None, lambda: self._credential(claims))
         prep["skills"] = after("credential", lambda: self._skills(run.app.id, agent, run.grants))
         prep["instructions"] = after("skills", lambda: self._instructions(run.app.id, agent))
-        if run.storage == "evokai" and self.memory is not None:
+        if run.storage == "evokai" and self.memory is not None and not claims.guest:
             prep["memory"] = after(None, lambda: self.memory.state(run.app, run.who))
 
     @staticmethod

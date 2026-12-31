@@ -759,6 +759,9 @@ textarea.in.corr-json{min-height:96px}
 .stats3>div{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--mu) 8%,transparent)}
 .stats3 b{font:600 20px var(--disp)}
 .hint.warn{color:color-mix(in srgb,var(--warn) 75%,var(--tx))}.hint.bad{color:var(--bad)}
+.sharedpages{list-style:none;margin:10px 0 0;padding:0}
+.sharedpages li{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:12px 0;border-top:1px solid var(--hair)}
+.sharedpages li>div{min-width:0;overflow-wrap:anywhere}
 .chmeta{display:flex;gap:16px;flex-wrap:wrap;align-items:baseline;font-size:13px;margin-bottom:8px}
 .sub4{margin:14px 0 6px;font:600 12px var(--disp);text-transform:uppercase;letter-spacing:.05em;color:var(--mu)}
 .checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}

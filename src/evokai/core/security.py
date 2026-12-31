@@ -220,6 +220,11 @@ class SessionClaims:
     """When the token was minted (a revocation of the subject refuses tokens issued before it)."""
     developer: bool = False
     """The chat may show its developer panel (``GET /v1/session``)."""
+    page: str | None = None
+    """The shared page the session was opened from (``evokai.shared_pages``): it reaches the few
+    routes that page needs, within the page's limits, while its link is valid."""
+    guest: bool = False
+    """A visitor of a shared page who did not sign in: nobody Evokai can act as."""
     groups: list[str] = field(default_factory=list)
     """The subject's groups or roles, as the application vouches for them: knowledge documents
     with access groups are found only when one of them matches."""
@@ -524,4 +529,6 @@ class Keyring:
             issued_at=int(p["ims"]) / 1000 if p.get("ims") else float(p["iat"]),
             groups=[str(x) for x in p.get("grp") or []],
             developer=p.get("dev") is True,
+            page=str(p["pge"]) if p.get("pge") else None,
+            guest=bool(p.get("pge")) and p.get("gst") is not False,
         )

@@ -94,6 +94,7 @@ nav:
       - Server speech: voice.md
       - Interface components: components.md
       - Client tools: client-tools.md
+      - Pages shared with a link: shared-pages.md
       - Reasoning, tool arguments and types: streaming.md
       - Attachments: attachments.md
       - Provider built-in tools: builtin-tools.md

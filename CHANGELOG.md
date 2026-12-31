@@ -27,6 +27,11 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   errors and times. It shows only when the page asks for it (`<evokai-chat developer>`) and the session token allows it
   (`developer: true`), holds nothing the browser does not already receive, and is downloaded only then. See the
   [chat's README](clients/ui/README.md#the-developer-panel).
+- **Pages shared with a link**: one agent on a page hosted by Evokai, with your logo and colours, for whoever has the link.
+  It can expire, be closed at once and ask people to sign in with single sign-on. Visitors are anonymous, never see each
+  other's conversations, are held to limits per visitor and per day, and use no tool that acts as a person. Off until you
+  grant it to the application and make a page. See [Pages shared with a link](docs/shared-pages.md).
+- `<evokai-chat layout="page">`: the chat fills the element's own box, for a page that is only the chat.
 - The chat works on a page whose `Content-Security-Policy` forbids inline styles.
 
 ## [0.23.0] - 2026-12-30

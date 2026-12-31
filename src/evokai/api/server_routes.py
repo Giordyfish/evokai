@@ -161,8 +161,27 @@ class TokenRequest(BaseModel):
 async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
     """Mint a short-lived session token for the browser.
 
+    What it refuses, and why: ``mint_session``.
+
     Returns:
         token, expiresAt, conversationId.
+    """
+    return await mint_session(body, svc, app)
+
+
+async def mint_session(
+    body: TokenRequest, svc: Services, app: AppPrincipal, extra: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Mint a session token (``mint``), with claims only Evokai itself may sign.
+
+    Args:
+        body: What the token grants.
+        svc: The services.
+        app: The application it belongs to.
+        extra: More claims: a shared page's (``evokai.shared_pages``).
+
+    Returns:
+        token, expiresAt, conversationId and what the session starts from.
 
     Raises:
         NotFound: Unknown agent, conversation or application.
@@ -271,6 +290,7 @@ async def mint(body: TokenRequest, svc: Svc, app: App) -> dict[str, Any]:
         "tags": body.tags,
         "ven": engine,
         "stm": mode,
+        **(extra or {}),
     }
     if body.limits:
         claims["lim"] = body.limits.model_dump(exclude_none=True)

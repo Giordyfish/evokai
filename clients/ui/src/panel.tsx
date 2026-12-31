@@ -16,6 +16,7 @@ import type { Controller, ControllerState } from './controller'
 import { Host, type ComponentHost } from './components/host'
 import { ComponentView } from './components/index'
 import { useUi } from './context'
+import type DeveloperView from './developer'
 import { OwnPart } from './own'
 import { citedIndexes, Markdown } from './markdown'
 import { Flow, settled, viewOf, type Look, type Rest, type View } from './flow'
@@ -38,11 +39,11 @@ export function useController(c: Controller): ControllerState {
 }
 
 /** The panel's shape: floating over the page (default), beside it, or wide. */
-export type Layout = 'float' | 'side' | 'wide'
+export type Layout = 'float' | 'side' | 'wide' | 'page'
 
 /** The developer panel, downloaded the first time it may show. */
 function DeveloperPanel({ c }: { c: Controller }) {
-  const [View, setView] = useState<typeof import('./developer').default | null>(null)
+  const [View, setView] = useState<typeof DeveloperView | null>(null)
   useEffect(() => {
     let here = true
     void import('./developer').then(
@@ -1179,8 +1180,7 @@ export function Panel(props: PanelProps): VNode {
           ref={panelRef}
           class="panel"
           part="panel"
-          role="dialog"
-          aria-modal="false"
+          {...(props.layout === 'page' ? { role: 'region' } : { role: 'dialog', 'aria-modal': 'false' })}
           aria-labelledby="ek-title"
           data-box={look.box}
           data-layer={look.layer}
@@ -1215,7 +1215,7 @@ export function Panel(props: PanelProps): VNode {
             </div>
             {ss.usage && !voiceLayer ? <UsageRing usage={ss.usage} /> : null}
             <div class="hb" part="header-buttons">
-              {voiceLayer ? (
+              {voiceLayer ? props.layout === 'page' ? null : (
                 <button type="button" class="ib min" part="header-button minimize-button" aria-label={s.minimize} title={s.minimizeHint} onClick={() => onOpen(false)}>
                   <Icon d="minimize" />
                 </button>
@@ -1238,9 +1238,11 @@ export function Panel(props: PanelProps): VNode {
                   </button>
                 </>
               )}
-              <button type="button" class="ib" part="header-button close-button" aria-label={s.close} onClick={closePanel}>
-                <Icon d="x" />
-              </button>
+              {props.layout === 'page' ? null : (
+                <button type="button" class="ib" part="header-button close-button" aria-label={s.close} onClick={closePanel}>
+                  <Icon d="x" />
+                </button>
+              )}
             </div>
           </header>
 

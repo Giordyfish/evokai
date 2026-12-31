@@ -3689,6 +3689,9 @@ class Store:
         from evokai.channels.store import ChannelRepository
 
         self.channels = ChannelRepository(db)
+        from evokai.shared_pages.store import SharedPageRepository
+
+        self.shared_pages = SharedPageRepository(db)
         from evokai.mailbox.store import MailRepository
 
         self.mail = MailRepository(db)

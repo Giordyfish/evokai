@@ -126,6 +126,9 @@ background:var(--ek-ground);border:1px solid var(--ek-border);border-radius:var(
 @keyframes ekboxin{from{opacity:0;transform:translateY(18px) scale(.985)}}
 @keyframes ekboxout{to{opacity:0;transform:translateY(18px) scale(.985)}}
 @media (max-width:640px){.panel,:host([data-layout]) .panel{inset:0;width:auto;border-radius:0;border:0}.edge{display:none}.composer{padding-bottom:max(12px,env(safe-area-inset-bottom))}}
+:host([data-layout=page]){display:block;position:relative}
+:host([data-layout=page]) .panel{position:absolute;inset:0;width:auto;border:0;border-radius:0;box-shadow:none}
+:host([data-layout=page]) :is(.list>*,.composer>*,.notice,.mask){width:100%;max-width:760px;margin-inline:auto}
 .aurora{position:absolute;inset:0 0 auto;height:160px;pointer-events:none;overflow:hidden;opacity:.38}
 .aurora i{position:absolute;width:220px;height:220px;border-radius:50%;filter:blur(60px);background:var(--ek-aurora-1);top:-140px;left:-40px;animation:ekdrift 18s ease-in-out infinite alternate}
 .aurora i:nth-child(2){background:var(--ek-aurora-2);left:auto;right:-60px;top:-160px;animation-duration:23s}

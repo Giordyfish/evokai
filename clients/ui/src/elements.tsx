@@ -402,8 +402,9 @@ export class EvokaiChatElement extends EvokaiBase {
     this.update()
   }
 
-  /** The panel's shape: `float` over the page (default), `side` beside it, `wide`. */
+  /** The panel's shape: `float` over the page (default), `side` beside it, `wide`, or `page` (it fills its own box). */
   get layout(): Layout {
+    if (this.getAttribute('layout') === 'page') return 'page'
     const off = this.getAttribute('layout-switch') === 'off'
     const v = (off ? undefined : this.chosen().layout) ?? this.getAttribute('layout')
     return v === 'side' || v === 'wide' ? v : 'float'
@@ -483,6 +484,7 @@ export class EvokaiChatElement extends EvokaiBase {
   }
 
   private setSmall(on: boolean): void {
+    if (on && this.layout === 'page') return
     if (on === this.isSmall) {
       if (on) this.close()
       return
@@ -507,7 +509,8 @@ export class EvokaiChatElement extends EvokaiBase {
   }
 
   close(): void {
-    if (!this.isOpen) return
+    // The panel that is the page has nowhere to go.
+    if (!this.isOpen || this.layout === 'page') return
     this.removeAttribute('open')
     this.dispatchEvent(new CustomEvent('evokai-close', { bubbles: true, composed: true }))
   }
@@ -526,6 +529,7 @@ export class EvokaiChatElement extends EvokaiBase {
 
   override connectedCallback(): void {
     super.connectedCallback()
+    if (this.layout === 'page') this.open()
     addEventListener('keydown', this.keys)
     addEventListener('resize', this.syncShape)
   }
@@ -560,9 +564,9 @@ export class EvokaiChatElement extends EvokaiBase {
         onOrb={this.onOrb}
         host={this}
         small={this.isSmall}
-        onSmall={(on) => this.setSmall(on)}
+        onSmall={this.layout === 'page' ? undefined : (on) => this.setSmall(on)}
         layout={this.layout}
-        onLayout={this.getAttribute('layout-switch') === 'off' ? undefined : (l) => (this.layout = l)}
+        onLayout={this.getAttribute('layout-switch') === 'off' || this.layout === 'page' ? undefined : (l) => (this.layout = l)}
         onWidth={(width) => this.choose({ width })}
         greeting={this.getAttribute('greeting') ?? undefined}
         askSelection={this.hasAttribute('ask-selection')}

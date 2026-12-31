@@ -1558,6 +1558,39 @@ class ChannelRecord(Base):
     )
 
 
+class SharedPage(Base):
+    """An agent's page that opens with a link (``evokai.shared_pages``).
+
+    The link's secret is shown once, when the page is made: only its hash is kept.
+    """
+
+    __tablename__ = "evokai_shared_pages"
+    id: Mapped[str] = mapped_column(ID, primary_key=True, default=new_id)
+    application_id: Mapped[str] = mapped_column(ID)
+    agent: Mapped[str] = mapped_column(sa.String(80))
+    token_hash: Mapped[str] = mapped_column(sa.String(64), unique=True)
+    title: Mapped[str] = mapped_column(sa.String(80), default="")
+    """What visitors read at the top of the page."""
+    welcome: Mapped[str] = mapped_column(sa.String(600), default="")
+    look: Mapped[dict[str, Any]] = mapped_column(sa.JSON, default=dict)
+    """``brand``, ``accent``, ``scheme`` and ``logo`` (an image as a ``data:`` address)."""
+    notice_url: Mapped[str | None] = mapped_column(sa.String(500))
+    """The application's privacy notice, linked under the chat."""
+    sign_in: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    """Only people who sign in with the console's single sign-on may write."""
+    changes: Mapped[bool] = mapped_column(sa.Boolean, default=False)
+    """Visitors may use tools that change data (each call waits for their confirmation)."""
+    visitor_hourly: Mapped[int] = mapped_column(sa.Integer, default=20)
+    """Messages one visitor may send in an hour."""
+    daily: Mapped[int] = mapped_column(sa.Integer, default=500)
+    """Messages all the visitors together may send in a day."""
+    expires_at: Mapped[datetime | None] = mapped_column(TS)
+    revoked_at: Mapped[datetime | None] = mapped_column(TS)
+    created_by: Mapped[str] = mapped_column(sa.String(200), default="")
+    created_at: Mapped[datetime] = mapped_column(TS, default=utcnow)
+    __table_args__ = (sa.Index("ix_evokai_shared_pages_app", "application_id"),)
+
+
 class ChannelThread(Base):
     """A conversation reached through a channel, bound to its subject and an Evokai conversation.
 

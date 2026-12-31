@@ -120,6 +120,13 @@ When the window scrolls, its scrollbar stays at the window's edge, past the chat
 The person changes it from the header menu, and this browser remembers the choice (with `storage-key`);
 `layout-switch="off"` takes it out of the menu and keeps yours.
 
+**The chat as a page.** `layout="page"` makes the panel fill the element's own box, always open, without the launcher, the
+close button and the menu of shapes: give the element a height.
+
+```html
+<evokai-chat layout="page" style="height: 100dvh" base-url="/agent" token-url="/api/agent/token" title="Ada"></evokai-chat>
+```
+
 ## The page under the chat
 
 **Point at a place.** `chat.highlight('#invoice-1042')` (a selector or an element, and an optional label) brings it into
