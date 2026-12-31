@@ -260,6 +260,10 @@ class Settings:
 class ProxyService:
     """The proxy's decisions, on the gateway's services."""
 
+    lets_go = False
+    """Whether the hosts it does not know go on unread (a person's own computer), or are refused
+    (a company's proxy, which must not become an open door)."""
+
     def __init__(
         self,
         svc: Any,
@@ -902,12 +906,24 @@ class ProxyService:
             ):
                 refusal += " " + texts.get("mask_unsupported")
             refusal = _with_link(refusal, block, texts)
-            verdict = (
-                adapter.failed(req, refusal)
+            verdict, restore = (
+                (adapter.failed(req, refusal), None)
                 if generic
-                else adapter.refuse(req, found, texts, refusal)
+                else await self.refuse(adapter, req, found, texts, refusal, checked)
             )
             decision.verdict = verdict
+            if restore is not None:
+                decision.pending = Pending(
+                    who.gw,
+                    who.person,
+                    provider,
+                    found.model,
+                    found.surface,
+                    size,
+                    t0,
+                    restore=restore,
+                    record=False,
+                )
             if found.record:
                 # Off the request's path, as every record: the database never delays a person.
                 self.gws._later(
@@ -1181,6 +1197,31 @@ class ProxyService:
             The transform, or None.
         """
         return None
+
+    async def refuse(
+        self,
+        adapter: Adapter,
+        req: Request,
+        found: Inspection,
+        said: Texts,
+        refusal: str,
+        checked: checks.Checked,
+    ) -> tuple[Verdict, tuple[str, masking.Restore] | None]:
+        """Refuse a request in its surface's own way.
+
+        Args:
+            adapter: Its adapter.
+            req: The request.
+            found: What the adapter read.
+            said: The gateway's wording.
+            refusal: What the person reads.
+            checked: What the controls did.
+
+        Returns:
+            What goes instead, and how its answer is changed, if it is.
+        """
+        del checked
+        return adapter.refuse(req, found, said, refusal), None
 
     async def _masked(
         self, kind: str, found: Any, checked: checks.Checked
@@ -1611,11 +1652,11 @@ class ProxyService:
             replace = restore = None
             if masked is not None:
                 replace = masked.body
-                notice = None
+                notice, watch, lock = None, None, None
                 if found.record:
                     r = await self.gws.restore_for(who.gw, who.person, checked, masked)
-                    notice = r.notice
-                restore = (masked.values, notice, checked.watch if found.record else None)
+                    notice, watch, lock = r.notice, checked.watch, r.lock
+                restore = (masked.values, notice, watch, lock)
             if not found.record:
                 return Frame(replace=replace, restore=restore)
             return Frame(

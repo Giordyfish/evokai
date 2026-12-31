@@ -8,6 +8,61 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-31
+
+### Added
+
+- **Evokai fixes an app that goes elsewhere.** When an old setting sends an AI past Evokai, *Protection* shows the file, the
+  setting and the address, and *Fix* takes out that setting alone, after a copy and with the computer's password when the file
+  is the administrator's. *Close and reopen* does the rest for Claude Desktop, on Linux.
+- **The usual kinds of data can be chosen one by one**: phone numbers, e-mail addresses, IBANs and the others can go as they
+  are, for every tool or for one.
+
+### Changed
+
+- **The Protection page is short.** One row for each AI, whatever the ways to use it, instead of three lists; Microsoft
+  Copilot has its own. All the other AIs are in one row, *Open*, *I choose* or *Blocked*, with a list to search.
+- **The window that asks has the wizard**, and shows what you wrote beside what the AI will read. It lists every value, in
+  a list that scrolls, and each one can be hidden or sent in clear on its own. The wizard makes a different gesture for
+  each answer; *Protection* can keep it still, or do without it.
+- **The time of that window stops as soon as you touch it**, and goes on after a minute without you doing anything. The timer
+  can be turned off: then the window stays until you answer.
+- **Evokai asks again at every message.** Without *Remember the choice for this data*, a choice made in the window is
+  about that message: until now it held for ten minutes, also for the next messages with the same value.
+- **The values put back in an answer have a lock**, in Claude Code, in Codex and in the chats, so that they do not look like
+  the AI's own words. Never in code blocks; a switch turns it off (`gateway.locks`).
+- **The mark says where the data was** when you did not write it: in the tool's notes, in a file, in a command's output.
+
+### Fixed
+
+- **The question window and the first page of Evokai Desktop follow the theme and the language chosen in the console.**
+  They took the computer's: on a dark desktop they stayed dark with a light Evokai.
+- **Closing Evokai Desktop no longer stops the sessions already open.** Claude Code, Codex and the others read their
+  settings when they start, so an open session went on calling an address where nobody answered. A small process now
+  takes Evokai's place and passes everything straight to the provider, without reading it, until Evokai is opened
+  again. A pause no longer cuts the Claude Code inside Claude Desktop either.
+- **A tool with a parameter called `type` no longer stops every message.** With the text in pictures read, Evokai failed on
+  it and Claude Code showed *500 Something went wrong*. A request Evokai cannot read is now refused once, with a sentence
+  that says so, instead of being repeated ten times.
+- **Numbers in a program's output are not taken for phone numbers**: sizes, times, identifiers.
+- **A message you cancel does not come back with the next one.** Claude Code, Codex, Gemini CLI, OpenCode and Vibe send
+  the whole conversation every time: the window asked again about everything you had cancelled, and it then went with the
+  new message. Evokai takes those messages out of what is sent, and so those a control stopped.
+- **A new conversation asks too.** Data in what the tool adds by itself to your first message (its memory of you, a file
+  you named) went hidden without a question. The window lists it apart from what you wrote, once in each conversation.
+- **Older chats show your data again after Evokai is closed.** What was hidden is kept on this computer, in an encrypted
+  file, never passwords, keys or payment cards. *Remember the hidden data of older chats*, on the *Protection* page, turns
+  it off and deletes the file.
+- **Your own messages in the chats show what the AI service has**: the placeholder, with a lock, while you write, when you
+  open the conversation again, and in a message you cancelled. The value stayed readable there, as if it had been sent.
+  Until now a cancelled message also showed the request Evokai had sent in its place, to have the notice repeated.
+- **The Code tab of Claude Desktop works with the chats protected**, on Linux too: it trusts Evokai's certificate, and what
+  it sends to other sites (packages, MCP servers, plain HTTP) goes on unread instead of being refused.
+- **Evokai says when a Claude Code session cannot ask**: one opened before Evokai added its mark hid the data without
+  opening the window, and nothing said why.
+- **Evokai says when the ChatGPT page has to be loaded again.** A page open since before Evokai read the site gets its
+  answers on a connection Evokai does not see: the data was hidden, but the answer showed placeholders and no mark.
+
 ## [0.24.0] - 2026-12-31
 
 ### Added

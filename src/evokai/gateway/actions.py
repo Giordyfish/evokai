@@ -140,7 +140,7 @@ def _results(
                 texts(b, "content")
     items = body.get("input")
     for it in items if isinstance(items, list) else []:
-        if isinstance(it, dict) and it.get("type") in _OUTPUTS:
+        if isinstance(it, dict) and str(it.get("type")) in _OUTPUTS:
             texts(it, "output")
     return out
 
@@ -294,7 +294,7 @@ def done_before(body: dict[str, Any]) -> list[str]:
             continue
         if it.get("role") == "user":
             out = []
-        elif it.get("type") in CALLS:
+        elif str(it.get("type")) in CALLS:
             out.append(action_of(it).key)
     return out
 

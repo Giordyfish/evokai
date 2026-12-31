@@ -18,11 +18,22 @@ pub struct Remembered {
     pub failed: Vec<String>,
     /// The first start already turned on starting with the computer.
     pub welcomed: bool,
+    /// The language and the theme chosen in the console, for the page shown before the service answers.
+    pub language: String,
+    pub theme: String,
 }
 
 impl Default for Remembered {
     fn default() -> Self {
-        Self { updates: "ask".into(), chose: false, works: None, failed: vec![], welcomed: false }
+        Self {
+            updates: "ask".into(),
+            chose: false,
+            works: None,
+            failed: vec![],
+            welcomed: false,
+            language: "auto".into(),
+            theme: "system".into(),
+        }
     }
 }
 

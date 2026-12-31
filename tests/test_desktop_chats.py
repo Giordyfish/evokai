@@ -6,6 +6,7 @@ never changes those of the computer it runs on.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import functools
 import json
@@ -23,10 +24,12 @@ from starlette.responses import JSONResponse, Response
 
 from evokai.desktop import chats, service, system
 from evokai.desktop.command import restore
+from evokai.desktop.kept import FILE
+from evokai.desktop.tools import ClaudeCode
 from evokai.gateway import chat_formats, marks, masking
 from evokai.gateway.proxy.adapters import Inspection
 from evokai.gateway.proxy.service import ProxyService
-from evokai.gateway.proxy.texts import Texts
+from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.identity.models import GatewayPerson
 from tests import proxy_fixtures as fx
 from tests.proxy_harness import UPSTREAM_HOSTS, FakeUpstream, client_ssl, serve_upstream
@@ -152,14 +155,16 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         r = await app.post(url + "/completion", json=fx.chat_body(f"Write to {MAIL}"))
         sent = json.loads(pc.up.seen[-1].body)["prompt"]
         assert MAIL not in sent and re.search(r"\[EMAIL_[0-9a-f]{8}\]", sent)
-        assert f"Write to {MAIL}" in _shown(r.text) and _shown(r.text).startswith("> 🪄 **Evokai**")
+        assert f"Write to {marks.LOCK}{MAIL}" in _shown(r.text) and _shown(r.text).startswith(
+            "> 🪄 **Evokai**"
+        )
         # The next message hides nothing, but its answer repeats what the first one hid.
         token = masking.TOKEN.findall(sent)[0]
         pc.up.answers[CHAT + "/completion"] = lambda _: _claude(
             json.dumps({"prompt": f"I wrote to {token}"}).encode()
         )
         r = await app.post(url + "/completion", json=fx.chat_body("Did you?"))
-        assert _shown(r.text) == f"I wrote to {MAIL}"
+        assert _shown(r.text) == f"I wrote to {marks.LOCK}{MAIL}"
         # The conversation opened again, and its title.
         saved = {"name": f"To {token}", "chat_messages": [{"text": sent}]}
         pc.up.answers[CHAT] = lambda _: JSONResponse(saved)
@@ -171,7 +176,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         said = {"sender": "human", "text": "", "content": [{"type": "text", "text": sent}]}
         pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": [said]})
         shown = (await app.get(url)).json()["chat_messages"][0]["content"][0]["text"]
-        assert shown.replace("\u2060", "") == f"Write to 🔒 {MAIL}\n\n🪄 Evokai · 1 value hidden"
+        assert shown.replace("\u2060", "") == f"Write to 🔒 {token}"
         pc.up.answers[CHAT + "/completion"] = _claude
         await app.post(url + "/completion", json=fx.chat_body(shown))
         assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
@@ -226,7 +231,8 @@ async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> No
     pc.up.answers[GPT] = answer
     async with pc.app() as app:
         r = await app.post(
-            "https://chatgpt.com" + GPT, json=fx.chatgpt_conversation(f"Write to {MAIL} now")
+            "https://chatgpt.com" + GPT,
+            json=fx.chatgpt_conversation(f"Write to {marks.LOCK}{MAIL} now"),
         )
     assert MAIL.encode() not in pc.up.seen[-1].body
     said = "".join(
@@ -234,7 +240,7 @@ async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> No
         for line in r.text.splitlines()
         if line.startswith("data: {") and isinstance((e := json.loads(line[6:]))["v"], str)
     )
-    assert said.endswith(f"Write to {MAIL} now") and r.text.rstrip().endswith("[DONE]")
+    assert said.endswith(f"Write to {marks.LOCK}{MAIL} now") and r.text.rstrip().endswith("[DONE]")
     assert said.startswith("> 🪄 **Evokai**") and said.count("🪄") == 1
 
 
@@ -252,6 +258,35 @@ async def test_a_blocked_chat_says_why_and_a_passed_one_is_not_opened(pc: Pc) ->
     assert 'host == "claude.ai"' not in pac and 'host == "chatgpt.com"' in pac
     assert pc.computer.url != first  # a new address: the apps read it again
     assert pc.desk.app.state.desktop.chats.proxy.connect("claude.ai", 443) == "tunnel"
+
+
+async def test_a_program_that_sends_everything_here_reaches_the_rest(pc: Pc) -> None:
+    """The Claude Code inside Claude Desktop takes the proxy of one host for all it does."""
+    await pc.desk.put("/ais", {"services": ["deepseek"]})
+    hits: list[bytes] = []
+
+    async def plain(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        hits.append(await reader.readuntil(b"\r\n\r\n"))
+        writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nhi")
+        await writer.drain()
+        writer.close()
+
+    server = await asyncio.start_server(plain, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    try:
+        async with pc.app() as app:
+            assert (await app.get(f"http://127.0.0.1:{port}/x")).text == "hi"
+            with pytest.raises(httpx.ProxyError):
+                await app.get("https://chat.deepseek.com/")
+            assert (await app.get("http://chat.deepseek.com/")).status_code == 403
+    finally:
+        server.close()
+    assert hits[0].startswith(b"GET /x")
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    for host, at in (("registry.npmjs.org", 443), ("mcp.example.com", 8443), ("10.0.0.7", 443)):
+        assert proxy.connect(host, at) == "tunnel", host
+    assert proxy.connect("claude.ai", 443) == "intercept"
+    assert proxy.connect("chat.deepseek.com", 443) is None
 
 
 async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -283,11 +318,185 @@ async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.Monk
     assert asked()[2:] == ["gateway.tool"]
 
 
+async def test_a_message_that_does_not_go_stays_as_it_was_written(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The site has the request that went instead: its page must not show it."""
+    _window(pc.desk, monkeypatch, {"answer": "stop"}, {"answer": "stop"})
+    await pc.desk.put("/decide", {"when": "hiding"})
+    wrote = f'Write "hi" to {MAIL}\nand è'
+    asked: list[str] = []
+
+    def chatgpt(_: Any) -> Response:
+        asked.append(json.loads(pc.up.seen[-1].body)["messages"][-1]["content"]["parts"][0])
+        parts = {"author": {"role": "user"}, "content": {"parts": [asked[-1]]}}
+        said = {"type": "input_message", "input_message": parts}
+        return Response(f"data: {json.dumps(said)}\n\n", media_type="text/event-stream")
+
+    def again(_: Any) -> JSONResponse:
+        parts = {"author": {"role": "user"}, "content": {"parts": [asked[-1]]}}
+        return JSONResponse({"mapping": {"a": {"message": parts}}})
+
+    pc.up.answers[GPT] = chatgpt
+    pc.up.answers[GPT + "/c1"] = again
+    body = {
+        "model": "gpt",
+        "messages": [
+            {"author": {"role": "user"}, "content": {"content_type": "text", "parts": [wrote]}}
+        ],
+    }
+    async with pc.app() as app:
+        r = await app.post("https://chatgpt.com" + GPT, json=body)
+        assert "(ref " in asked[0] and MAIL not in asked[0]
+        said = json.loads(r.text.split("data: ", 1)[1])
+        [shown] = said["input_message"]["content"]["parts"]
+        covered = re.sub(r"\[EMAIL_[0-9a-f]{8}\]", "@", shown.replace("\u2060", ""))
+        assert covered == wrote.replace(MAIL, "🔒 @")
+        r = await app.get("https://chatgpt.com" + GPT + "/c1")
+        assert r.json()["mapping"]["a"]["message"]["content"]["parts"] == [shown]
+        # Started again, Evokai no longer knows the words: it still hides what went instead.
+        pc.desk.app.state.desktop.chats.proxy.values.unsent.clear()
+        r = await app.get("https://chatgpt.com" + GPT + "/c1")
+        [left] = r.json()["mapping"]["a"]["message"]["content"]["parts"]
+        assert left == "✋ Message not sent"
+        # The same in Claude, whose page reads the conversation again.
+        pc.up.answers[CHAT + "/completion"] = _claude
+        await app.post(f"https://claude.ai{CHAT}/completion", json=fx.chat_body(wrote))
+        prompt = json.loads(pc.up.seen[-1].body)["prompt"]
+        messages = [{"sender": "human", "text": prompt}]
+        pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": messages})
+        r = await app.get(f"https://claude.ai{CHAT}")
+        assert MAIL not in prompt and r.json()["chat_messages"][0]["text"] == shown
+
+
+GENERIC = (
+    "https://gemini.google.com/_/BardChatUi/data/x",
+    "https://chat.mistral.ai/api/chat",
+    "https://grok.com/rest/app-chat/conversations/new",
+    "https://substrate.office.com/m365Copilot/Chathub",
+)
+
+
+async def _again(pc: Pc) -> None:
+    """Evokai is closed and opened again: what it had in memory is gone."""
+    mine = pc.desk.app.state.desktop
+    old = mine.chats
+    await old.stop()
+    mine.chats = None
+    await mine.apply()
+    new = pc.desk.app.state.desktop.chats
+    assert new.running and new.proxy.values is not old.proxy.values
+
+
+@pytest.mark.parametrize("url", GENERIC)
+@pytest.mark.parametrize("restarted", [False, True])
+async def test_in_every_chat_the_own_message_is_covered_and_the_answers_are_not(
+    pc: Pc, url: str, restarted: bool
+) -> None:
+    path = url.split("/", 3)[3]
+    wrote = f"Write to {MAIL} please"
+    async with pc.app() as app:
+        await app.post(url, json={"message": wrote})
+        sent = json.loads(pc.up.seen[-1].body)["message"]
+        assert MAIL not in sent
+    if restarted:
+        await _again(pc)
+    token = masking.TOKEN.findall(sent)[0]
+    pc.up.answers["/" + path] = lambda _: JSONResponse({"q": sent, "a": f"I wrote to {token}"})
+    async with pc.app() as app:
+        shown = (await app.get(url)).json()
+    assert shown["q"].replace("\u2060", "") == f"Write to 🔒 {token} please"
+    assert MAIL in shown["a"]
+
+
+@pytest.mark.parametrize("url", GENERIC)
+async def test_an_answer_with_the_same_words_shows_the_values(pc: Pc, url: str) -> None:
+    pc.up.answers["/" + url.split("/", 3)[3]] = lambda body: JSONResponse(json.loads(body))
+    async with pc.app() as app:
+        said = {"message": f"Write to {MAIL} please"}
+        for _ in range(2):
+            assert (await app.post(url, json=said)).json() == said
+
+
+async def test_an_editor_never_gets_a_placeholder_for_code(pc: Pc) -> None:
+    """It writes the answer in a file, also one it reads again."""
+    path, line = "/api/provider/anthropic/v1/messages", f'owner = "{MAIL}"'
+    pc.up.answers[path] = lambda body: JSONResponse(json.loads(body))
+    said = {"messages": [{"role": "user", "content": line}]}
+    async with pc.app() as app:
+        assert (await app.post("https://ampcode.com" + path, json=said)).json() == said
+        sent = json.loads(pc.up.seen[-1].body)
+        assert MAIL not in json.dumps(sent)
+        pc.up.answers["/api/threads/1"] = lambda _: JSONResponse(sent)
+        assert (await app.get("https://ampcode.com/api/threads/1")).json() == said
+
+
+async def test_the_answers_of_last_month_show_the_values(pc: Pc) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT
+    secret = "sk-ant-api03-" + "Ab3" * 31
+    kept = pc.desk.home / FILE
+    async with pc.app() as app:
+        await app.post(url + "/completion", json=fx.chat_body(f"{MAIL} and {secret}"))
+        sent = json.loads(pc.up.seen[-1].body)["prompt"]
+    assert MAIL not in sent and secret not in sent
+    assert kept.stat().st_mode & 0o777 == 0o600 and MAIL.encode() not in kept.read_bytes()
+
+    async def opened() -> tuple[str, str]:
+        rows = [{"sender": "human", "text": sent}, {"sender": "assistant", "text": sent}]
+        pc.up.answers[CHAT] = lambda _: JSONResponse({"chat_messages": rows})
+        async with pc.app() as app:
+            mine, answer = (await app.get(url)).json()["chat_messages"]
+        return mine["text"], answer["text"]
+
+    mine, answer = await opened()
+    assert MAIL not in mine and MAIL in answer and secret in answer
+    await _again(pc)
+    mine, answer = await opened()
+    # A key is never written on this computer: its placeholder stays.
+    assert MAIL not in mine and MAIL in answer and secret not in answer
+    # A line that cannot be read, or a file of another install, is nothing.
+    kept.write_bytes(b"damaged\n" + kept.read_bytes())
+    await _again(pc)
+    assert MAIL in (await opened())[1]
+    # Turned off, what was kept goes, and nothing is written any more.
+    view = await pc.desk.put("/chats/values", {"on": False})
+    assert view["chats"]["keeps"] is False and not kept.exists()
+    assert MAIL in (await opened())[1]  # until Evokai is closed
+    async with pc.app() as app:
+        await app.post(url + "/completion", json=fx.chat_body("and to bob" + "@" + "example.org"))
+    await _again(pc)
+    assert not kept.exists() and MAIL not in (await opened())[1]
+    # On again, what is known now is kept.
+    async with pc.app() as app:
+        await app.post(url + "/completion", json=fx.chat_body(f"Write to {MAIL}"))
+    assert (await pc.desk.put("/chats/values", {"on": True}))["chats"]["keeps"] is True
+    await _again(pc)
+    assert MAIL in (await opened())[1]
+
+
+@pytest.mark.parametrize("lang", ["en", "it"])
+def test_the_request_that_went_instead_is_told_from_its_words(lang: str) -> None:
+    said = Texts(locale=lang)
+    old = said.instruction(said.get("cancelled"))
+    said.ref = "0a1b2c3d"
+    new = said.instruction(said.get("cancelled"))
+    words = {"0a1b2c3d": 'a "b"\nc'}.get
+    assert unasked(old, words) == said.get("unsent")
+    assert unasked(new, words) == 'a "b"\nc'
+    for ascii_ in (True, False):
+        whole = json.dumps({"a": new, "b": [old], "c": "x"}, ensure_ascii=ascii_)
+        back = {"a": 'a "b"\nc', "b": [said.get("unsent")], "c": "x"}
+        assert json.loads(unasked(whole, words, escape=True)) == back
+    asks = old.partition(":")[0]
+    assert unasked(f'{asks}: "mine"', words) == f'{asks}: "mine"'
+
+
 async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -> None:
     root = pc.computer.trusted[0]
     await pc.desk.put("/pause", {"paused": True, "minutes": 5})
     assert (pc.computer.url, pc.computer.trusted) == (None, [root])
-    assert pc.desk.app.state.desktop.chats.running is False
+    assert pc.desk.app.state.desktop.chats.reading is False
     await pc.desk.put("/pause", {"paused": False})
     assert pc.computer.url and pc.computer.trusted == [root]
     await pc.desk.put("/chats", {"on": False})
@@ -317,8 +526,8 @@ async def test_the_root_key_is_never_kept_and_the_certificate_signs_only_ai_host
     assert found is not None and "example.com" not in found.permitted
     async with pc.app() as app:
         assert "is trusted" in (await app.get("https://evokai.check/")).text
-        with pytest.raises(httpx.ProxyError):
-            await app.get("https://example.com/")
+    # Any other site goes on unopened: its own certificate reaches the app.
+    assert pc.desk.app.state.desktop.chats.proxy.connect("example.com", 443) == "tunnel"
 
 
 def test_after_a_crash_the_network_is_put_back(computer: Computer, tmp_path: Path) -> None:
@@ -375,23 +584,22 @@ def test_chatgpts_older_stream_and_saved_conversation_carry_the_mark() -> None:
     assert texts == ["{}", "MARK He", "MARK Hello"]
     token = "[NAME_00000000]"
     node = {"message": {"author": {"role": "user"}, "content": {"parts": [f"Hi {token}"]}}}
-    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again = chat_formats.Reread({token: "Ada"}, "")
     again.feed(json.dumps({"mapping": {"a": node, "b": {"message": None}}}).encode())
     parts = json.loads(again.finish())["mapping"]["a"]["message"]["content"]["parts"]
-    assert parts[0].replace("\u2060", "") == "Hi 🔒 Ada\n\n🪄 Evokai · 1 value hidden"
-    assert marks.without_under(parts[0]) == "Hi Ada"
+    assert parts[0].replace("\u2060", "") == f"Hi 🔒 {token}"
+    assert marks.without_under(parts[0]) == f"Hi {token}"
     # Edited: what the person added stays, wherever it is, and so does their own padlock.
-    assert marks.without_under(parts[0] + " and more") == "Hi Ada and more"
-    assert marks.without_under(parts[0] + "\nand more") == "Hi Ada\nand more"
-    assert marks.without_under(parts[0].split("\n")[0]) == "Hi Ada"
+    assert marks.without_under(parts[0] + " and more") == f"Hi {token} and more"
+    assert marks.without_under(parts[0] + "\nand more") == f"Hi {token}\nand more"
     for own in ("🔒 lock it", "Look\n\n🪄 Evokai · 3 things I like about it"):
         assert marks.without_under(own) == own
-        marked = marks.within(Texts("en"), f"{token} {own}", [token])
+        marked = masking.covered(f"{token} {own}")
         assert marks.without_under(marked) == f"{token} {own}"
     old = "Hi Ada\n\n🪄 Evokai · 🔒 Ada → NAME_00000000\n🔒 +2"
     assert marks.without_under(old) == "Hi Ada"
     # Half an emoji, as in a title cut by the app: the conversation opens all the same.
-    again = chat_formats.Reread({token: "Ada"}, "", {token: "person_name"})
+    again = chat_formats.Reread({token: "Ada"}, "")
     again.feed(json.dumps({"mapping": {"a": node}, "title": "x \ud83d"}).encode())
     assert json.loads(again.finish())["title"] == "x \ud83d"
 
@@ -486,8 +694,11 @@ def test_the_certificate_goes_in_the_browsers_stores(
     assert asked[-1] == ("set-environment", named)
     for folder in (firefox, tmp_path / ".pki" / "nssdb"):
         assert names(folder).count(system.NAME) == 1
+    settings = ClaudeCode().path
+    assert json.loads(settings.read_text())["env"] == {"NODE_EXTRA_CA_CERTS": str(certificate.root)}
     store.remove(certificate.root)
     assert not system.EditorsEnv.file().exists()
+    assert "env" not in json.loads(settings.read_text())
     assert asked[-1] == ("unset-environment", "NODE_EXTRA_CA_CERTS")
     monkeypatch.setenv("NODE_EXTRA_CA_CERTS", "/etc/company.pem")
     system.EditorsEnv().add(certificate.root)  # another's choice stays
@@ -505,3 +716,28 @@ async def test_every_part_with_a_name_is_taken_out_of_a_refused_request(desk: De
     found = Inspection(text="\n".join(parts), parts=parts, surface="codex")
     person = GatewayPerson(gw.id, await desktop._key_id(), "me")
     assert await ProxyService(svc)._offending(gw, found, "openai", person) == {1, 2}
+
+
+async def test_nothing_goes_on_before_it_is_known_what_is_read(  # ruff: ignore[unused-async] (it needs a loop)
+    pc: Pc,
+) -> None:
+    proxy = chats.OnePerson(
+        pc.desk.app.state.services, pc.desk.app.state.desktop.chats.proxy.person
+    )
+    assert proxy.connect("claude.ai", 443) is None and proxy.connect("example.com", 443) is None
+    running = pc.desk.app.state.desktop.chats.proxy
+    proxy.serve(running.hosts, running.blocks)
+    assert proxy.connect("claude.ai", 443) == "intercept"
+    assert proxy.connect("example.com", 443) == "tunnel"
+
+
+async def test_the_proxy_never_calls_itself(pc: Pc) -> None:
+    port = pc.desk.app.state.desktop.chats.engine.port
+    for name in ("[::]", "x.localhost", "127.0.0.1"):
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(
+            f"GET /a HTTP/1.1\r\nHost: {name}:{port}\r\nConnection: close\r\n\r\n".encode()
+        )
+        said = await asyncio.wait_for(reader.read(), 5)
+        assert said.startswith((b"HTTP/1.1 4", b"HTTP/1.1 5")), said[:80]
+        writer.close()

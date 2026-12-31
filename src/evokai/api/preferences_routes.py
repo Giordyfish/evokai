@@ -29,11 +29,11 @@ def _view(prefs: Preferences, updated_at: Any) -> dict[str, Any]:
     }
 
 
-async def _speak(request: Request, who: str, language: str) -> None:
-    """On the person's own computer, their tools and windows follow the console's language."""
+async def _look(request: Request, who: str, chosen: Preferences) -> None:
+    """On the person's own computer, their tools and windows follow the console's look."""
     desktop = getattr(request.app.state, "desktop", None)
     if desktop is not None and who == OPERATOR:
-        await desktop.speak(language)
+        await desktop.look(chosen)
 
 
 @router.get("/v1/console/me/preferences")
@@ -67,7 +67,7 @@ async def put_preferences(
     if row is not None and before == after:
         return _view(body, row.updated_at)
     saved = await svc.store.console_preferences.put(who, after)
-    await _speak(request, who, body.language)
+    await _look(request, who, body)
     changed = {k: v for k, v in after.items() if before is None or before.get(k) != v}
     await audit.record(
         request,
@@ -88,6 +88,6 @@ async def reset_preferences(request: Request, svc: Svc, login: ConsoleUser) -> d
         The defaults, with updatedAt null.
     """
     if await svc.store.console_preferences.delete(identity_of(login)):
-        await _speak(request, identity_of(login), "auto")
+        await _look(request, identity_of(login), DEFAULTS)
         await audit.record(request, login, "preferences.reset", target=login.actor)
     return _view(DEFAULTS, None)

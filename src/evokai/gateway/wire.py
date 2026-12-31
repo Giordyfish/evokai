@@ -804,9 +804,18 @@ class Joiner:
     same place: its value goes in the first message, and what follows it in the other.
     """
 
-    def __init__(self, values: dict[str, str]) -> None:
-        """Start with the placeholders known."""
+    def __init__(
+        self, values: dict[str, str], own: Callable[[str], str | None] | None = None
+    ) -> None:
+        """Start.
+
+        Args:
+            values: Placeholder to value.
+            own: How a text the person wrote is shown, None for any other; without it, every text
+                is an answer's.
+        """
         self.values = values
+        self.own = own
         self._queue: deque[_Message] = deque()
         self._open: dict[str, tuple[_Message, int, int]] = {}
 
@@ -863,7 +872,8 @@ class Joiner:
                     first.new[at] = whole + text
                     self._open[where] = (first, at, cut)
                     return ""
-        text = masking.restore(text, self.values)
+        shown = self.own(text) if self.own is not None else None
+        text = masking.restore(text, self.values) if shown is None else shown
         if m := _PARTIAL.search(text):
             self._open[where] = (msg, i, m.start())
         return text
@@ -889,7 +899,12 @@ class Answer:
     may_wait = False
 
     def __init__(
-        self, values: dict[str, str], content_type: str, encoding: str = "", inner: str = ""
+        self,
+        values: dict[str, str],
+        content_type: str,
+        encoding: str = "",
+        inner: str = "",
+        own: Callable[[str], str | None] | None = None,
     ) -> None:
         """Start.
 
@@ -898,12 +913,13 @@ class Answer:
             content_type: The answer's.
             encoding: Its compression (it goes out without).
             inner: The compression of the messages in its envelopes.
+            own: As in :class:`Joiner`.
         """
         enc = encoding.strip().lower()
         self.kind = content_type.partition(";")[0].strip().lower()
         self.type = content_type
         self.inner = inner or "gzip"
-        self.joiner = Joiner(values)
+        self.joiner = Joiner(values, own)
         self._open = _opener(enc) if enc not in ("", "identity") else None
         self.decompresses = self._open is not None
         self._zlib = enc in ("gzip", "x-gzip", "deflate")

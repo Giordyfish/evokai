@@ -61,7 +61,8 @@ ONCE_SECONDS = 600
 message, or the time to send it again after a link."""
 TICKET_SECONDS = 600
 WAIT_SECONDS = 55
-"""How long a message waits for the person, in all: the coding tools wait about as long."""
+"""How long a message waits for a person who does nothing, in all: the coding tools wait about as
+long. On their own computer they can choose that it waits for them, however long it takes."""
 _PERSONAL = frozenset({*pii._LABELS.values(), *pii.EXTRA_LABELS.values()})
 """The names of the placeholders of personal data; any other is a secret's."""
 KEEP = 2000
@@ -85,6 +86,8 @@ class Question:
     """What the answer is remembered under."""
     items: tuple[Touched, ...] = ()
     """The values found (``VALUES`` only)."""
+    added: frozenset[str] = frozenset()
+    """The names of those the person did not write: the tool's notes, or a file, have them."""
     detail: str = ""
     """The topic, or how many characters."""
     can_hide: bool = False
@@ -116,6 +119,8 @@ class Reply:
     """False when nobody answered: it is what happens then (``Question.otherwise``)."""
     seen: bool = True
     """False when this question was never on the screen."""
+    clear: tuple[str, ...] = ()
+    """With ``hide``, the names of the values that go as they are all the same."""
 
 
 def allowed(
@@ -193,6 +198,56 @@ def held_to(
     return out
 
 
+def _place(where: str) -> str:
+    return hashlib.sha256(where.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def here(held: Mapping[str, dict[str, Any]], where: str) -> dict[str, dict[str, Any]]:
+    """The choices that hold in a conversation, or in a tool that does not name its own.
+
+    Args:
+        held: ``Choices.every``.
+        where: The conversation, or the tool.
+
+    Returns:
+        Them, without those made for a moment elsewhere.
+    """
+    this, out = _place(where), {}
+    for name, c in held.items():
+        if c.get("where", this) != this:
+            continue
+        there = c.get("where_not_hidden")
+        if there is not None and there.get("where", this) != this:
+            c = {k: v for k, v in c.items() if k != "where_not_hidden"}
+        out[name] = c
+    return out
+
+
+def renewed(held: Mapping[str, dict[str, Any]], names: Iterable[str]) -> dict[str, dict[str, Any]]:
+    """What still holds for a new message: what was chosen for a moment was about the one before.
+
+    A value the new message does not repeat keeps its choice, for the conversation that has it.
+
+    Args:
+        held: ``Choices.every``.
+        names: The placeholders of the values in the new message.
+
+    Returns:
+        The choices left.
+    """
+    told = {n for name in names for n in (name, QUIET + name)}
+    left = {}
+    for name, c in held.items():
+        mine = name in told or control_of_name(name) in ("input.size", "input.unread", "scope")
+        if mine and c["until"] is not None:
+            continue
+        there = c.get("where_not_hidden")
+        if mine and there is not None and there["until"] is not None:
+            c = {k: v for k, v in c.items() if k != "where_not_hidden"}
+        left[name] = c
+    return left
+
+
 def control_of_name(name: str) -> str:
     """The control a remembered name belongs to.
 
@@ -252,6 +307,7 @@ class Choices:
         *,
         always: bool = False,
         answer: bool = False,
+        where: str | None = None,
     ) -> None:
         """Remember a choice.
 
@@ -264,6 +320,7 @@ class Choices:
             answer: It answers a question. One about a value already hidden comes only from a tool
                 whose requests cannot be changed: the choice holds there, and the value stays
                 hidden in the conversations of the others.
+            where: What a choice for a moment holds in (:func:`here`); None for everywhere.
         """
         now = time.time()
         until = None if always or do == "hide" else now + ONCE_SECONDS
@@ -274,8 +331,11 @@ class Choices:
                     held.pop(QUIET + name, None)
                 before = held.pop(name, None) or {}
                 new: dict[str, Any] = {"do": do, "until": until, "at": int(now)}
+                if until is not None and where is not None:
+                    new["where"] = _place(where)
                 if answer and do == "send" and before.get("do") == "hide":
-                    new = {**before, "where_not_hidden": {"until": until, "at": int(now)}}
+                    del new["do"]
+                    new = {**before, "where_not_hidden": new}
                 held[name] = new
             await self._write(key_id, dict(list(held.items())[-KEEP:]))
 
@@ -301,6 +361,14 @@ class Choices:
                 else:
                     held[QUIET + name] = new
             await self._write(key_id, dict(list(held.items())[-KEEP:]))
+
+    async def renew(self, key_id: str, names: Iterable[str]) -> None:
+        """Forget what a new message asks again (:func:`renewed`)."""
+        async with self._lock:
+            held = await self.every(key_id)
+            left = renewed(held, names)
+            if left != held:
+                await self._write(key_id, left)
 
     async def unasked(self, key_id: str) -> list[dict[str, Any]]:
         """What goes hidden without asking from now on, the latest first.

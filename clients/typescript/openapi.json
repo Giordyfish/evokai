@@ -4597,6 +4597,21 @@
             ],
             "title": "Instructions"
           },
+          "locks": {
+            "anyOf": [
+              {
+                "enum": [
+                  "off",
+                  "on"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locks"
+          },
           "notice": {
             "anyOf": [
               {
@@ -11313,7 +11328,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.24.0"
+    "version": "0.24.1"
   },
   "openapi": "3.1.0",
   "paths": {

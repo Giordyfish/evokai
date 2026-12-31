@@ -913,6 +913,38 @@ tr.gone td code{text-decoration:line-through}
 .dktools li.off b{color:var(--mu)}
 .dkline{display:block;font-size:13px;color:var(--mu);margin-top:2px;overflow-wrap:anywhere}
 .dkline.ok{color:var(--ok)}.dkline.warn{color:color-mix(in srgb,var(--warn) 75%,var(--tx))}.dkline.bad{color:var(--bad)}
+/* One row for each AI (src/pages/DesktopAis.tsx), and one for all the others. */
+.dkais>h3 .x{display:inline-flex;gap:12px;align-items:center;flex-wrap:wrap}
+.dkrows{list-style:none;margin:0;padding:0}
+.dkrows>li{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:8px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--hair2)}
+.dkrows>li:first-child{border-top:0}
+.dklogo{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;font:700 15px var(--disp);background:var(--vis);color:var(--vit)}
+.dkname{display:inline-flex;align-items:center;gap:5px;border:0;background:none;padding:0;color:var(--tx);font:600 15px var(--ui);cursor:pointer;border-radius:var(--r-2xs)}
+.dkname svg{width:14px;height:14px;color:var(--mu);transition:transform .16s}
+.dkname[aria-expanded=true] svg{transform:rotate(180deg)}
+.dkplaces{display:flex;flex-wrap:wrap;gap:2px 14px;font-size:13.5px;color:var(--mu)}
+.dkplaces span{display:inline-flex;align-items:center;gap:6px}
+.dkplaces i{flex:none;width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--mu)}
+.dkplaces i.ok{background:var(--ok);box-shadow:none}.dkplaces i.warn{background:var(--warn);box-shadow:none}.dkplaces i.x,.dkplaces i.bad{background:var(--bad);box-shadow:none}
+.dkfix{grid-column:2/-1;margin:0;display:flex;gap:14px;align-items:center;justify-content:space-between;padding:9px 10px 9px 14px;border-radius:10px;background:var(--warnt);font-size:14px}
+.dkfix.done{background:var(--okt)}
+.dkfix>span{min-width:0;overflow-wrap:anywhere}.dkfix .btn{flex:none}
+.dkdeep{grid-column:2/-1;margin:0;padding:4px 14px;border:1px solid var(--hair);border-radius:var(--r-md)}
+.dkdeep li,.dkdeep li:first-child{padding:10px 0}
+.dkfoot{border-top:1px solid var(--hair);padding:14px 0 2px}
+.dkfoot .dkswitch{margin:0 0 12px}
+.dkothers{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:12px}
+.dkothers>div{flex:1 1 260px;min-width:0}.dkothers p{margin:2px 0 0}
+.dkwrong{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 14px;margin:14px 0;font-size:14px}
+.dkwrong dt{color:var(--mu)}.dkwrong dd{margin:0;overflow-wrap:anywhere}
+.dkfind{display:flex;flex-direction:column;max-height:calc(100dvh - 32px)}
+.dkfilters{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:10px 0}
+.dkfilters select{width:auto;flex:0 1 190px;min-height:0;padding:5px 9px}
+.dklist{list-style:none;margin:0 -4px 10px;padding:0 4px;height:340px;min-height:120px;flex:0 1 auto;overflow:auto;border-block:1px solid var(--hair)}
+.dklist li{display:flex;gap:12px;align-items:center;padding:8px 0;border-top:1px solid var(--hair2)}
+.dklist li:first-child{border-top:0}
+.dklist li>div{flex:1;min-width:0}.dklist b{font:600 14.5px var(--ui)}.dklist small{display:block;color:var(--mu);font-size:13px}
+@media(max-width:620px){.dkrows>li{grid-template-columns:36px minmax(0,1fr)}.dkrows>li>.seg{grid-column:1/-1;justify-self:start}.dkfix,.dkdeep{grid-column:1/-1}.dkfix{flex-wrap:wrap}}
 .dkswitch{display:flex;gap:12px;align-items:flex-start;margin:16px 0}
 .dkswitch p{margin:2px 0 0}
 .dkwand{width:18px;height:18px;vertical-align:-4px}

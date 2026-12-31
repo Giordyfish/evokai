@@ -550,6 +550,9 @@ class GatewaySettings(BaseModel):
     notice: Notice | None = None
     """Whether an answer opens with what was hidden or reported in the person's message, once for
     each message (``evokai.gateway.marks``). Not set: ``on``."""
+    locks: Notice | None = None
+    """Whether a lock goes before each value put back in the text of a chat's or Codex's answer,
+    never in code (with ``notice`` on). Not set: ``on``."""
     instructions: str | None = Field(default=None, max_length=8000)
     """What the model is told in every conversation of a coding tool, after the tool's own
     instructions (``evokai.gateway.instructions``)."""

@@ -13,7 +13,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::engine::{self, Engine};
 use crate::state::Remembered;
-use crate::text::t;
+use crate::text::{self, t};
 use crate::{decide, tray, update, window};
 
 #[derive(Clone, Default, PartialEq)]
@@ -46,6 +46,7 @@ pub struct Program(Mutex<Inner>);
 impl Program {
     pub fn new(home: PathBuf, archive: PathBuf, version: String) -> Self {
         let remembered = Remembered::read(&home);
+        text::choose(&remembered.language, &remembered.theme);
         Self(Mutex::new(Inner {
             home,
             archive,
@@ -210,6 +211,14 @@ pub fn supervise(app: AppHandle) {
                 ends.pop_front();
             }
             if error == "running" || ends.len() >= 5 {
+                if error != "running" {
+                    let (home, version) = {
+                        let program = app.state::<Program>();
+                        let inner = program.lock();
+                        (inner.home.clone(), inner.version.clone())
+                    };
+                    engine::straight(&engine::unpacked(&home, &version), &home);
+                }
                 window::failed(&app, if error.is_empty() { "the service keeps stopping" } else { &error });
                 tray::refresh(&app);
                 return;
@@ -300,6 +309,22 @@ fn hear(app: &AppHandle, m: &Value) {
                 });
             }
         }
+        Some("look") => {
+            let (language, chosen) =
+                (m["language"].as_str().unwrap_or("auto"), m["theme"].as_str().unwrap_or("system"));
+            if text::choose(language, chosen) {
+                {
+                    let program = app.state::<Program>();
+                    let mut inner = program.lock();
+                    inner.remembered.language = language.to_owned();
+                    inner.remembered.theme = chosen.to_owned();
+                    let home = inner.home.clone();
+                    inner.remembered.write(&home);
+                }
+                app.set_theme(text::theme());
+                tray::refresh(app);
+            }
+        }
         Some("ask") => asked(app, m),
         Some("decide") => decide::open(app, m),
         Some("decided") => decide::close(app, m["id"].as_str().unwrap_or_default()),
@@ -308,6 +333,13 @@ fn hear(app: &AppHandle, m: &Value) {
             t(
                 "Your company installed skills in your coding tools. Open Evokai to read them.",
                 "La tua azienda ha installato skill nei tuoi strumenti. Apri Evokai per leggerle.",
+            ),
+        ),
+        Some("reload") => notify(
+            app,
+            t(
+                "The ChatGPT page was open before Evokai: its answers do not come through here. Load it again.",
+                "La pagina di ChatGPT era aperta da prima di Evokai: le sue risposte non passano da qui. Ricaricala.",
             ),
         ),
         Some("confirm") => notify(

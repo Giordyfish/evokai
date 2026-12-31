@@ -6,8 +6,8 @@ import time
 
 import pytest
 
-from evokai.guard import context
-from evokai.guard.extras import Extras, default_types, free_text
+from evokai.guard import context, pii
+from evokai.guard.extras import Extras, by_rules, default_types, free_text
 from evokai.guard.pii import PII_TYPES
 from evokai.guard.written import View
 
@@ -260,3 +260,33 @@ def test_an_organisation_with_its_name_is_not_told_from_its_people() -> None:
 def test_a_birth_far_from_its_subject_is_somebody_s() -> None:
     assert context.of_somebody("nato il 3", 8)
     assert not context.of_somebody("la società è nata il 3", 21)
+
+
+def test_the_time_of_a_programs_log_is_not_a_phone() -> None:
+    def phones(text: str) -> list[str]:
+        return found(text) + [s.value for s in pii.find(text) if s.type == "phone"]
+
+    for day, at in (("0100", "000000.178236"), ("1231", "032512.123456")):
+        stamp = f"[1114601:1114601:{day}/{at}"
+        assert not phones(f"{stamp}:ERROR:content/zygote.cc:662] Broken pipe"), stamp
+    country, number = "39", "3335550123"
+    for phone in (f"+{country} {number}", f"00{country}{number}", "02 5550 1234", "06/5550123"):
+        assert phones(f"Call {phone} now"), phone
+
+
+@pytest.mark.parametrize(
+    ("text", "hidden"),
+    [
+        ("la password è stata rifiutata", None),
+        ("The password is required, and is stored here", None),
+        ("la password è scaduta.", None),
+        ("la password è girasole", "girasole"),
+        ("the passcode is Wrong-77-door", "Wrong-77-door"),
+        ("password: tramonto88", "tramonto88"),
+        ("the password is " + "always" + "!2024x", "always" + "!2024x"),
+        ("la password è " + "sempre" + ".Forza9", "sempre" + ".Forza9"),
+    ],
+)
+def test_what_is_said_of_a_password_is_not_one(text: str, hidden: str | None) -> None:
+    said = [text[s.start : s.end] for s in by_rules(text, {"credential"})]
+    assert said == ([hidden] if hidden else [])

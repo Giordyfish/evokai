@@ -205,6 +205,7 @@ def _header(line: str) -> str:
 COMPONENT = "evokai-in-claude-code"
 """The folder's name: how it is recognised in the settings."""
 _ORIGINAL = "claude-settings-before-evokai.json"
+_CA = "NODE_EXTRA_CA_CERTS"
 
 
 class ClaudeCode:
@@ -308,6 +309,38 @@ class ClaudeCode:
         was = original(backups, _ORIGINAL, data, {**data, "env": {}})
         write_text(self.path, was or dump_like(before, data), backups)
         return True
+
+    def trust(self, root: Path, backups: Path | None = None) -> bool:
+        """Name the chats' certificate in the settings, where Claude Code reads no store of ours.
+
+        Claude Desktop starts a Claude Code of its own with the computer's proxy: without this it
+        refuses Evokai's certificate, and nothing works there. A certificate somebody else named
+        stays.
+
+        Returns:
+            Whether Claude Code trusts it by its settings.
+        """
+        if not self.installed():
+            return False
+        before, data = self._load()
+        env = dict(data.get("env") or {})
+        if named := env.get(_CA) or os.environ.get(_CA):
+            return bool(named == str(root))
+        env[_CA] = str(root)
+        write_text(self.path, dump_like(before, {**data, "env": env}), backups)
+        return True
+
+    def distrust(self, root: Path, backups: Path | None = None) -> None:
+        """Name it no more."""
+        before, data = self._load()
+        env = dict(data.get("env") or {})
+        if env.get(_CA) != str(root):
+            return
+        del env[_CA]
+        data = {**data, "env": env}
+        if not env:
+            del data["env"]
+        write_text(self.path, dump_like(before, data), backups)
 
 
 def _component(env: dict[str, Any], folder: Path | None) -> None:

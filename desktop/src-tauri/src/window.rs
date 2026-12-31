@@ -6,7 +6,7 @@ use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBui
 use tauri_plugin_opener::OpenerExt;
 
 use crate::program::{NAME, Program, engine_say, supervise};
-use crate::text::language;
+use crate::text::{look, theme};
 
 fn ours(url: &Url) -> bool {
     matches!(url.scheme(), "tauri" | "about" | "blob" | "data")
@@ -22,9 +22,10 @@ fn outside(app: &AppHandle, url: &Url) {
 /// Create the window (hidden when the computer started the program).
 pub fn create(app: &AppHandle, visible: bool) -> tauri::Result<WebviewWindow> {
     let (going, opening) = (app.clone(), app.clone());
-    let start = format!("index.html#{}", language());
+    let start = format!("index.html#{}", look());
     let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(start.into()))
         .title(NAME)
+        .theme(theme())
         .inner_size(1180.0, 800.0)
         .min_inner_size(380.0, 480.0)
         .center()
@@ -98,7 +99,7 @@ pub fn failed(app: &AppHandle, why: &str) {
         let start = if cfg!(windows) { "http://tauri.localhost/" } else { "tauri://localhost/" };
         let page = Url::parse_with_params(&format!("{start}index.html"), [("failed", why)]);
         if let Ok(mut page) = page {
-            page.set_fragment(Some(language()));
+            page.set_fragment(Some(&look()));
             let _ = window.navigate(page);
         }
         show(app);

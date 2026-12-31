@@ -5,7 +5,7 @@ them the app ignores the computer's proxy, so Evokai never sees its messages, wh
 browser is read as usual. The app takes the setting once, when it is opened, and keeps it until it
 is closed: also after the setting was taken away.
 
-Nothing here changes a setting: it belongs to whoever manages the computer.
+Nothing here changes a setting (``evokai.desktop.repair`` does, when the person says so).
 """
 
 from __future__ import annotations
@@ -44,7 +44,8 @@ class Bypass:
     """Why the messages of an app are not seen."""
 
     why: str
-    """``managed``: a setting sends it elsewhere. ``company``: to the company's own Evokai.
+    """``managed``: an administrator's setting sends it elsewhere. ``setting``: one of the app's
+    own, that the person can change. ``company``: to the company's own Evokai.
     ``restart``: it was opened before such a setting was taken away, and still follows it."""
     key: str = ""
     where: str = ""
@@ -77,21 +78,21 @@ def claude(platform: str = sys.platform, *, port: int = 0, company: str = "") ->
         for key in KEYS:
             url = _find(settings, key)
             if url:
-                if _here(url, port):
+                if here(url, port):
                     return None
-                host = _host(url)
+                host = host_of(url)
                 why = "company" if company and host == company.lower() else "managed"
                 return Bypass(why, key, where, host or _file(url) or key)
     return None
 
 
-def _here(url: str, port: int) -> bool:
+def here(url: str, port: int) -> bool:
     """Whether an address set by hand is Evokai's own.
 
     Returns:
         True when it is.
     """
-    if _host(url) not in ("127.0.0.1", "localhost"):
+    if host_of(url) not in ("127.0.0.1", "localhost"):
         return False
     try:
         same = bool(port) and urlsplit(_whole(url)).port == port
@@ -132,7 +133,7 @@ def _settings(platform: str) -> Iterator[tuple[str, dict[str, Any]]]:
                     yield str(path), found
     elif platform == "win32":
         yield from _registry()
-    elif _administrators(LINUX) and _administrators(LINUX.parent):
+    elif administrators(LINUX) and administrators(LINUX.parent):
         with contextlib.suppress(OSError, ValueError):
             if LINUX.stat().st_size <= MAX_BYTES:
                 found = json.loads(LINUX.read_text(encoding="utf-8-sig"))
@@ -156,7 +157,7 @@ def _registry() -> Iterator[tuple[str, dict[str, Any]]]:
             return  # what the computer says stops what the user's key says
 
 
-def _administrators(path: Path) -> bool:
+def administrators(path: Path) -> bool:
     """Whether only an administrator can write here: the app ignores the setting otherwise.
 
     Returns:
@@ -197,7 +198,12 @@ def _whole(url: str) -> str:
     return url if "://" in url or url.lower().startswith("file:") else f"//{url}"
 
 
-def _host(url: str) -> str:
+def host_of(url: str) -> str:
+    """The host of an address, and nothing else of it (it may hold a password).
+
+    Returns:
+        The host, or an empty text.
+    """
     try:
         return urlsplit(_whole(url)).hostname or ""
     except ValueError:

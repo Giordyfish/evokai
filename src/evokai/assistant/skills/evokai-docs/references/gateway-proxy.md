@@ -120,7 +120,7 @@ based in and its addresses (`GET /v1/admin/ai-services`). On the **Proxy** page,
 
 It can be set in the environment too: `EVOKAI_PROXY_BLOCK_AIS`, for example `{"all": true, "allowed": ["deepl"]}`. The same
 list blocks services on the computers with Evokai Desktop, without this proxy:
-[On a person's computer](desktop.md#other-ai-sites).
+[On a person's computer](desktop.md#the-other-ais).
 
 ### Other sites: block or pass unread
 

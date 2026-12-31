@@ -18,7 +18,7 @@ import pytest
 import websockets
 from starlette.responses import JSONResponse, Response
 
-from evokai.gateway import masking
+from evokai.gateway import chatgpt_stream, marks, masking
 from evokai.gateway.chatgpt_stream import ChatGPTEvents, GuestLines, Turns, plain
 from evokai.gateway.owed import Owed
 from tests import proxy_fixtures as fx
@@ -339,6 +339,30 @@ def test_an_answer_read_again_from_its_start_is_the_same() -> None:
     assert shown(other) == "Hello Ada, written."
 
 
+def test_a_page_open_since_before_is_told_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its answer comes on a WebSocket opened before Evokai read the site: nothing passes here."""
+    now = [10_000.0]
+    monkeypatch.setattr(chatgpt_stream.time, "monotonic", lambda: now[0])
+    turns = Turns(VALUES, lambda _: None)
+
+    def sent() -> None:
+        r = masking.Restore(VALUES, MARK)
+        turns.expect(r, CONV)
+        turns.follow(r, chatgpt_stream.ChatGPTEvents(r))
+        turns.ended(r)
+
+    sent()
+    assert not turns.stale  # the page may still take it up here
+    now[0] += chatgpt_stream.QUIET
+    assert turns.stale
+    turns.push(json.dumps(steps()).encode())  # loaded again
+    assert not turns.stale
+    now[0] += 60
+    sent()
+    now[0] += chatgpt_stream.QUIET
+    assert not turns.stale  # stopped by the person, on a page that is read
+
+
 def test_what_is_held_goes_out_before_the_end_and_the_rest_passes() -> None:
     turns = Turns(VALUES, lambda _: None)
     held = [START, delta(p="", o="add", v=message()), delta(p=PART, o="append", v="see [EMA")]
@@ -491,11 +515,13 @@ async def test_an_answer_handed_to_the_websocket(
         assert MAIL.encode() not in pc.up.seen[-1].body
         assert "x-openai-web-sse-compression" not in pc.up.seen[-1].headers
         text = await on_the_socket("a1")
-        assert text.startswith("> 🪄 **Evokai**") and text.endswith(f"I wrote to {MAIL}.")
+        assert text.startswith("> 🪄 **Evokai**") and text.endswith(
+            f"I wrote to {marks.LOCK}{MAIL}."
+        )
         await asyncio.sleep(0.05)
         r = await app.post(url, json=fx.chatgpt_conversation("Thanks"))
         assert "🪄" not in r.text  # not owed: it was shown
-        assert await on_the_socket("a2") == f"I wrote to {MAIL}."
+        assert await on_the_socket("a2") == f"I wrote to {marks.LOCK}{MAIL}."
 
 
 async def test_a_message_hidden_on_the_websocket_does_not_stop_the_answers(
@@ -545,10 +571,8 @@ async def test_a_shape_nobody_knows_is_logged_and_its_notice_owed(
             pc.up.answers[path] = lambda _: JSONResponse(saved)
             got = (await app.get(f"https://chatgpt.com{path}")).json()
             parts = [n["message"]["content"]["parts"][0] for n in got["mapping"].values()]
-            assert (
-                parts[0].startswith(f"Write to 🔒\u2060 {MAIL}\n\n🪄 Evokai")
-                and parts[1] == f"Ok, {MAIL}"
-            )
+            assert parts == [f"Write to {masking.covered(token)}", f"Ok, {marks.LOCK}{MAIL}"]
+            assert MAIL not in parts[0]
             half = "".join(delta(p=PART, o="append", v=token[i : i + 4]) for i in range(0, 20, 4))
             pc.up.answers[GPT + "/resume"] = lambda _: Response(
                 START + half, media_type="text/event-stream"
@@ -684,3 +708,20 @@ def test_an_owed_notice_is_never_given_up_in_silence(
     assert owed.get("k1:chatgpt") is None  # any use finds what is late
     said = next(r for r in caplog.records if r.message == "gateway_notice_lost")
     assert said.__dict__["tool"] == "claude" and owed.get("k1:claude") is None
+
+
+def test_the_persons_own_message_comes_back_covered() -> None:
+    """The page shows what the site says the person wrote, in place of what they typed."""
+    token, value = next(iter(VALUES.items()))
+    events = ChatGPTEvents(masking.Restore(VALUES))
+    said = {
+        "type": "input_message",
+        "input_message": {"author": {"role": "user"}, "content": {"parts": [f"for {token}"]}},
+    }
+    raw = f"data: {json.dumps(said)}\n\n".encode()
+    out = events.event(None, said, raw)
+    back = json.loads(out.decode().split("data: ", 1)[1])
+    assert back["input_message"]["content"]["parts"] == [f"for {masking.covered(token)}"]
+    assert value.encode() not in out and "🔒" in masking.covered(token)
+    other = {"type": "title_generation", "title": "x"}
+    assert events.event(None, other, b"same") == b"same"

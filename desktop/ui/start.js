@@ -1,4 +1,4 @@
-// The page before the service answers, and when it does not. Two languages: the program puts its own in the address.
+// The page before the service answers, and when it does not. Two languages: the one chosen in Evokai (look.js).
 const TEXT = {
   en: {
     starting: 'Getting ready. The first time takes a little longer.',
@@ -17,7 +17,7 @@ const TEXT = {
     logs: 'Apri i registri',
   },
 }
-const lang = location.hash === '#it' ? 'it' : 'en'
+const lang = window.LANGUAGE
 const say = TEXT[lang]
 const at = (id) => document.getElementById(id)
 const why = new URLSearchParams(location.search).get('failed')

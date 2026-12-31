@@ -27,11 +27,12 @@ from evokai.core.errors import BadRequest, Conflict
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gateway_key
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.desktop import elsewhere, profile, system
+from evokai.desktop import ask, elsewhere, profile, repair, system
 from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
 from evokai.desktop.judge import Judge
+from evokai.desktop.kept import Kept
 from evokai.desktop.more_tools import Noting
 from evokai.desktop.others import Others
 from evokai.desktop.pictures import Pictures
@@ -51,6 +52,7 @@ from evokai.gateway.tools import NAMES, tool_of
 from evokai.guard import SecurityPolicy, pii_files
 from evokai.guard.config import GatewaySettings, Notice, merge
 from evokai.guard.extras import EXTRA_TYPES, OPT_IN, STRONG_ONLY
+from evokai.guard.pii import PII_TYPES
 from evokai.guard.words import KIND
 from evokai.identity import preferences
 from evokai.version import __version__
@@ -129,6 +131,8 @@ class Desktop:
     asking: Asking = field(init=False)
     words: Own = field(init=False)
     pictures: Pictures = field(init=False)
+    kept: Kept = field(init=False)
+    """What the chats hid, from one start to the next."""
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _pac: str = NOTHING
@@ -144,6 +148,7 @@ class Desktop:
         self.judge = Judge(self)
         self.words = Own(self)
         self.pictures = Pictures(self)
+        self.kept = Kept(self.home, self.svc.keyring.fernet)
         self.svc.gateway.judge = self.judge.ask
         self.asking = Asking(self.window.say, lambda: self.window.there)
         self.svc.gateway.asker = self.asking.ask
@@ -171,22 +176,27 @@ class Desktop:
         self._loop = asyncio.get_running_loop()
         said = await self.svc.store.console_preferences.get(preferences.OPERATOR)
         if said is not None:
-            profile.speak(preferences.read(said.value).language)
+            self._look(preferences.read(said.value))
         gw = await self._gateway()
         await self._person(gw)
         await self.company.start()
         if await self._wants_strong():
             self._strong()
+        await self._dress()
         state = await self._chosen()
         until = state.get("paused_until")
         if until is not None and until != 0 and until <= time.time():
             await self._save(paused_until=None)
         await self.apply()
 
-    async def speak(self, language: str) -> None:
-        """Write in the language the person has just chosen in the console."""
-        profile.speak(language)
+    async def look(self, chosen: preferences.Preferences) -> None:
+        """Follow what the person has just chosen in the console: the language and the theme."""
+        self._look(chosen)
         await self._gateway()
+
+    def _look(self, chosen: preferences.Preferences) -> None:
+        profile.speak(chosen.language)
+        self.window.say("look", language=chosen.language, theme=chosen.theme)
 
     async def stop(self) -> None:
         """Put the tools back as they were; what cannot be put back is logged."""
@@ -203,6 +213,8 @@ class Desktop:
                 except Exception as e:
                     log.warning("tool_not_restored", extra={"tool": tool.id, "error": str(e)})
             await self._network_off()
+            if self.chats is not None:
+                await self.chats.stop()
 
     @property
     def key(self) -> str:
@@ -369,7 +381,7 @@ class Desktop:
             paused, chats (read or not), tools (the ids).
         """
         state = await self._state()
-        chats = self.chats is not None and self.chats.running
+        chats = self.chats is not None and self.chats.reading
         return {
             "paused": state.get("paused_until") is not None,
             "chats": chats,
@@ -406,12 +418,16 @@ class Desktop:
         Returns:
             What the page says (:meth:`elsewhere.Bypass.view`), or None.
         """
+        if tool in repair.EDITORS:
+            wrong = await asyncio.to_thread(repair.find, tool, port=self._chats_port())
+            if wrong is None:
+                return None
+            return elsewhere.Bypass("setting", wrong.key, str(wrong.path), wrong.proxy).view()
         if tool != "claude":
             return None
-        engine = self.chats.engine if self.chats is not None else None
         found = await asyncio.to_thread(
             elsewhere.claude,
-            port=engine.port if engine is not None else 0,
+            port=self._chats_port(),
             company=self.company.host,
         )
         known = profile.read(self.home).get(ELSEWHERE)
@@ -428,6 +444,63 @@ class Desktop:
             return elsewhere.Bypass("restart").view()
         profile.write(self.home, **{ELSEWHERE: None})
         return None
+
+    def _chats_port(self) -> int:
+        engine = self.chats.engine if self.chats is not None else None
+        return engine.port if engine is not None else 0
+
+    async def _wrong(self, tool: str) -> repair.Wrong | None:
+        """What sends an app elsewhere and the person can have taken out here.
+
+        Returns:
+            It, or None: nothing does, or a company decides on this computer.
+        """
+        if self.company.rules is not None:
+            return None
+        return await asyncio.to_thread(
+            repair.find, tool, self.tools.get(tool), port=self._chats_port()
+        )
+
+    async def _fixable(self, tool: str) -> dict[str, Any] | None:
+        wrong = await self._wrong(tool)
+        return wrong.view() if wrong is not None else None
+
+    async def fix(self, tool: str) -> str:
+        """Take out of an app's settings what sends it elsewhere, and connect it again.
+
+        Returns:
+            Where the copy of its settings is.
+
+        Raises:
+            Conflict: There is nothing to take out, or it was not possible.
+        """
+        self.company.deciding()
+        wrong = await self._wrong(tool)
+        if wrong is None:
+            raise Conflict("Nothing to put right for this tool.", code="nothing_wrong")
+        try:
+            copy = await asyncio.to_thread(repair.apply, wrong, self.home, tool)
+        except system.NotPossible as e:
+            raise Conflict(str(e), code=e.code) from e
+        except (ToolError, OSError) as e:
+            raise Conflict(str(e), code="not_changed") from e
+        log.info("desktop_setting_removed", extra={"tool": tool, "keys": wrong.key})
+        self.problems.pop(tool, None)
+        await self.apply()
+        # Another file may send it elsewhere too: the page shows that one next, as it did this one.
+        again = await self._wrong(tool)
+        if again is not None and (again.path, again.key) == (wrong.path, wrong.key):
+            raise Conflict(f"Another program wrote it again. A copy is in {copy}", code="came_back")
+        return str(copy)
+
+    async def reopen(self) -> None:
+        """Close Claude Desktop and open it again, so that it reads its settings.
+
+        Raises:
+            Conflict: It did not close, or it cannot be opened from here.
+        """
+        if not await asyncio.to_thread(repair.reopen):
+            raise Conflict("The app did not close.", code="not_closed")
 
     # The chats
 
@@ -461,7 +534,7 @@ class Desktop:
                 self.others.failed(e)
                 blocks = Blocks()
         if network is not None and (read or blocks):
-            address = self.chats.serve(read, self.others.theirs()) if read and self.chats else ""
+            address = self.chats.serve(read, blocks) if read and self.chats else ""
             self._pac = catalogue.pac(
                 read, address, services=blocks.domains, refuser=self.others.refuser.address
             )
@@ -500,10 +573,13 @@ class Desktop:
             if certificate.root.is_file():
                 await asyncio.to_thread(system.trust().remove, certificate.root)
             authority = certificate.make()
+            if self.chats is not None:
+                await self.chats.stop()  # it would go on with the certificate of before
         if self.chats is not None and self.chats.running:
             return
         await asyncio.to_thread(system.trust().add, certificate.root)
-        self.chats = self.chats or Chats(self.svc)
+        self.chats = self.chats or Chats(self.svc, lambda: self.window.say("reload"), self.kept)
+        self.kept.on = (await self._chosen()).get("keep_values") is not False
         last = profile.read(self.home).get("chats_port")
         port = await self.chats.start(
             authority,
@@ -533,7 +609,9 @@ class Desktop:
                 except system.NotPossible as e:
                     log.warning("network_not_restored", extra={"error": str(e)[:200]})
         if chats and self.chats is not None and self.chats.running:
-            await self.chats.stop()
+            # It stays, and opens nothing: the Claude Code inside Claude Desktop keeps the proxy
+            # it was started with, and would lose its connection.
+            self.chats.serve((), Blocks())
         if blocks:
             await self.others.stop()
 
@@ -549,6 +627,20 @@ class Desktop:
             await self._save(chats=False)
         async with self._lock:
             await asyncio.to_thread(forget_certificate, self.home)
+
+    async def keep_values(self, *, on: bool) -> None:
+        """Keep what the chats hid when Evokai is closed, or only while it is open.
+
+        Args:
+            on: Keep it; off also takes away what was kept.
+        """
+        await self._save(keep_values=on)
+        self.kept.on = on
+        if not on:
+            await asyncio.to_thread(self.kept.forget)
+        elif self.chats is not None and self.chats.proxy is not None:
+            values = self.chats.proxy.values
+            await asyncio.to_thread(self.kept.rewrite, dict(values), list(values.mine))
 
     def pac(self) -> str:
         """The PAC file the apps of this computer read.
@@ -597,6 +689,20 @@ class Desktop:
             self.company.deciding()
         state = await self._chosen()
         await self._save(tools={**(state.get("tools") or {}), tool: choice})
+        await self.apply()
+
+    async def choose_all(self, choices: dict[str, Choice]) -> None:
+        """The same as ``choose``, for several tools at once.
+
+        Raises:
+            BadRequest: One is not a tool of this computer.
+        """
+        if not set(choices) <= {*self.tools, *CHATS}:
+            raise BadRequest("Unknown tool.", code="unknown_tool")
+        if "pass" in choices.values() and not self.company.desktop.pause:
+            self.company.deciding()
+        state = await self._chosen()
+        await self._save(tools={**(state.get("tools") or {}), **choices})
         await self.apply()
 
     async def pause(self, minutes: int | None) -> None:
@@ -652,13 +758,32 @@ class Desktop:
         await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
         self.svc.gateway.forget(gw.id)
 
+    async def window_of_questions(self, *, mascot: str | None, waits: bool | None) -> None:
+        """Choose how the window that asks looks, and whether it waits for the person.
+
+        Args:
+            mascot: ``ask.MASCOTS``; None leaves it as it is.
+            waits: Whether a question stays until it is answered; None leaves it as it is.
+        """
+        said = {"mascot": mascot, "waits": waits}
+        before = (await self._chosen()).get("asking") or {}
+        await self._save(asking={**before, **{k: v for k, v in said.items() if v is not None}})
+        await self._dress()
+
+    async def _dress(self) -> None:
+        said = (await self._chosen()).get("asking") or {}
+        mascot = said.get("mascot")
+        self.asking.mascot = mascot if mascot in ask.MASCOTS else ask.MASCOTS[0]
+        self.asking.waits = said.get("waits") is True
+
     async def deciding(self) -> dict[str, Any]:
         """What the person decides on, for the Protection page.
 
         Returns:
             on, when (``force.when``), controls (those they may decide on), window (without one
-            nobody is asked), sent (what goes as it is from now on: name and when it was chosen),
-            hidden (what goes hidden without asking, the same way).
+            nobody is asked), mascot (``ask.MASCOTS``), waits (a question stays until it is
+            answered), sent (what goes as it is from now on: name and when it was chosen), hidden
+            (what goes hidden without asking, the same way).
         """
         gw = await self._gateway()
         policy = self.svc.guard.policy(gw)
@@ -668,6 +793,8 @@ class Desktop:
             "when": force.when(gw.gateway),
             "controls": list(may),
             "window": self.window.there,
+            "mascot": self.asking.mascot,
+            "waits": self.asking.waits,
             "sent": await self.svc.gateway.choices.lasting(await self._key_id()),
             "hidden": await self.svc.gateway.choices.unasked(await self._key_id()),
         }
@@ -695,6 +822,7 @@ class Desktop:
         key_id = await self._key_id()
         if not on:
             await choices.remove(key_id, name)
+            self.svc.gateway.typed.take_back(key_id, name)
             return
         if TOKEN.fullmatch(name) is None:
             raise BadRequest("Not a placeholder.", code="unknown_name")
@@ -750,11 +878,15 @@ class Desktop:
         secrets: bool,
         types: list[str] | None,
         notice: Notice | None = None,
+        allow: list[str] | None = None,
+        locks: Notice | None = None,
     ) -> None:
         """Choose what the tools' requests hide from the AI provider.
 
         ``strong`` starts the download of the local model when it is missing; until it is there
         the ``light`` level applies. ``notice`` is how an answer says it; left out, it stays.
+        ``locks`` is whether a value put back in an answer gets one; left out, it stays.
+        ``allow`` are the types of the ``basic`` level that go as they are; left out, they stay.
 
         Raises:
             BadRequest: A type that does not exist.
@@ -772,6 +904,8 @@ class Desktop:
             for k, v in ((current.get("pii") or {}).get("model") or {}).items()
             if k in ("fields", "on_error", "pictures")
         }
+        if allow is not None and not set(allow) <= set(PII_TYPES):
+            raise BadRequest("Unknown type of data.", code="unknown_type")
         policy = {
             **current,
             "modes": {
@@ -783,8 +917,13 @@ class Desktop:
                 **(current.get("gateway") or {}),
                 "action": "mask",
                 **({"notice": notice} if notice else {}),
+                **({"locks": locks} if locks else {}),
             },
-            "pii": {**(current.get("pii") or {}), "model": {**kept, **model}},
+            "pii": {
+                **(current.get("pii") or {}),
+                **({"allow": allow} if allow is not None else {}),
+                "model": {**kept, **model},
+            },
         }
         try:
             security = SecurityPolicy.model_validate(policy)
@@ -970,6 +1109,9 @@ class Desktop:
             "secrets": modes.get("input.secrets") == "enforce",
             "types": model.types if model else None,
             "notice": (policy.gateway.notice if policy.gateway else None) or "on",
+            "locks": (policy.gateway.locks if policy.gateway else None) or "on",
+            "allow": sorted((policy.pii.allow if policy.pii else None) or []),
+            "basic": list(PII_TYPES),
             "available": [
                 {"id": t, "optIn": t in OPT_IN, "strongOnly": t in STRONG_ONLY}
                 for t in EXTRA_TYPES
@@ -989,11 +1131,18 @@ class Desktop:
 
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
-            problem, tools), ais (the AI services blocked: ``Others.view``), hide, rules, words
-            (hide, never), pictures, decide, company (who decides instead of the person, if any).
+            problem, keeps, tools), ais (the AI services blocked: ``Others.view``), hide, rules,
+            words (hide, never), pictures, decide, company (who decides instead of the person, if
+            any).
         """
         state = await self._state()
         until = state.get("paused_until")
+        decide = await self.deciding()
+        # What is hidden there goes without asking, whatever the person chose.
+        hide = await self.hidden()
+        # Without the mark there is no component: opening the session again would not help.
+        asks = decide["on"] and decide["when"] == force.HIDING and hide["notice"] != "off"
+        mute = asks and self.svc.gateway.typed.mute(await self._key_id())
         return {
             "paused": until is not None,
             "pausedUntil": until or None,
@@ -1005,32 +1154,40 @@ class Desktop:
                     "state": t.state(),
                     "file": str(t.path),
                     "problem": self.problems.get(t.id, ""),
-                    "notes": t.notes() if isinstance(t, Noting) else [],
+                    "fix": await self._fixable(t.id),
+                    "notes": (t.notes() if isinstance(t, Noting) else [])
+                    + (["reopen"] if mute and t.id == "claude_code" else []),
                 }
                 for t in self.tools.values()
             ],
             "chats": {
                 "on": bool(state.get("chats")),
-                "running": self.chats is not None and self.chats.running,
+                "running": self.chats is not None and self.chats.reading,
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
+                "keeps": state.get("keep_values") is not False,
                 "tools": [
                     {
                         "id": t,
                         "name": NAMES[t],
                         "choice": self._choice(state, t),
-                        "bypass": await self._bypass(t),
+                        "bypass": (bypass := await self._bypass(t)),
+                        "fix": await self._fixable(t) if bypass else None,
+                        "reopen": bool(bypass)
+                        and bypass["why"] == "restart"
+                        and await asyncio.to_thread(repair.can_reopen),
+                        "reload": t == "chatgpt" and self.chats is not None and self.chats.stale,
                         "refused": self.others.refuses(t),
                     }
                     for t in CHATS
                 ],
             },
             "ais": await self.others.view(state),
-            "hide": await self.hidden(),
+            "hide": hide,
             "rules": await self.ruled(),
             "words": self.words.view(),
             "pictures": await self.pictures.view(),
-            "decide": await self.deciding(),
+            "decide": decide,
             "company": await self.company.view(await self._gateway()),
         }
 

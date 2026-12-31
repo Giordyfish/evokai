@@ -57,12 +57,13 @@ NOT_A_PHONE = (
     r"(?!(?<=\b(?:19|20)\d\d[-./])\d\d[-./]\d\d\b)"  # 2026-(01-31)
     r"(?!(?<=\b\d\d[-.])\d\d[-.](?:19|20)\d\d\b)"  # 31-(01-2026)
     r"(?<!\d\d:\d\d:)(?<!:\d\d\.)"  # 00:26:(04.504229), 00:26:04.(504229)
+    r"(?!(?<=\b\d{4}/)\d{6}\.\d)"  # 1231/(132512.123456), a program's log
     r"(?<!\b1\d{9}\.)(?<!\b0\.)"  # the fraction of a time in seconds, or of a number
 )
 """Where a phone does not begin: the rest of a date, of a time or of a number."""
 _PHONE = re.compile(
     rf"(?<![\w+]){NOT_A_PHONE}(?:"
-    r"(?:\+|00)\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d){5,11}"  # international
+    r"(?:\+|00)[1-9]\d{0,2}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d){5,11}"  # international
     r"|3\d{2}[ .-]?\d{3}[ .-]?\d{3,4}"  # Italian mobile
     r")(?![\w])"
 )
