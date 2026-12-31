@@ -208,8 +208,11 @@ for (const id of answers) {
 setTimeout(() => {
   for (const id of answers) at(id).disabled = false
 }, 700)
-addEventListener('click', touched)
-addEventListener('wheel', touched, { passive: true })
+addEventListener('pointerdown', (e) => {
+  if (!answers.includes(e.target.id)) touched()
+})
+// The list says it scrolled, and nobody above it hears that.
+addEventListener('scroll', touched, { capture: true, passive: true })
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !at('stop').disabled) answer('stop')
   else touched()
