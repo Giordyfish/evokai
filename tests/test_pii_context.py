@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from evokai.gateway import scan
 from evokai.guard import context, pii
 from evokai.guard.extras import Extras, by_rules, default_types, free_text
 from evokai.guard.pii import PII_TYPES
@@ -290,3 +291,96 @@ def test_the_time_of_a_programs_log_is_not_a_phone() -> None:
 def test_what_is_said_of_a_password_is_not_one(text: str, hidden: str | None) -> None:
     said = [text[s.start : s.end] for s in by_rules(text, {"credential"})]
     assert said == ([hidden] if hidden else [])
+
+
+def _hidden(text: str, value: str, kind: str, *, code: bool = True, people: str = "") -> bool:
+    e = extras("strong")
+    e.code = code
+    at = text.index(value)
+    hits = [(at, at + len(value), kind)]
+    if people:
+        hits.append((text.index(people), text.index(people) + len(people), "person_name"))
+    e.model_found(text, View(text), hits)
+    spans = e.spans(text, lambda _t: ([], []))
+    return value in [text[s.start : s.end] for s in spans]
+
+
+RUN = "5" + "4321" * 2 + "07"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{RUN}\tRelease\tin_progress",
+        f"completed\tCI\tmain\t{RUN}\t4m2s",
+        f"{RUN}\n{RUN}",
+        f"id | status\n{RUN} | open",
+        f"id,name,state\n{RUN},Release,ok",
+        f'["{RUN}"]',
+        RUN,
+    ],
+)
+@pytest.mark.parametrize("kind", ["phone", "identity_document", "customer_code"])
+def test_the_id_alone_in_a_cell_of_a_program_is_nobodys(text: str, kind: str) -> None:
+    assert not _hidden(text, RUN, kind)
+    assert _hidden(text, RUN, kind, code=False)  # in a chat it may be somebody's answer
+
+
+@pytest.mark.parametrize(
+    ("text", "people"),
+    [
+        (f"name\tphone\nAda\t{RUN}", ""),
+        (f"Ada Rossi\nAcme Ltd\n{RUN}", "Ada Rossi"),
+        (f"Ada Rossi\t{RUN}", "Ada Rossi"),
+        (f"Tel.\n{RUN}", ""),
+        (f"ring Ada on {RUN} tonight", ""),
+        (f'{{"mobile": "{RUN}"}}', ""),
+    ],
+)
+def test_the_number_of_somebody_named_near_is_hidden(text: str, people: str) -> None:
+    assert _hidden(text, RUN, "phone", people=people)
+
+
+def test_a_number_that_starts_with_0_is_left_to_the_model() -> None:
+    assert _hidden("0" + RUN[1:], "0" + RUN[1:], "phone")
+
+
+@pytest.mark.parametrize("code", [True, False])
+def test_the_number_of_a_run_is_nobodys_for_the_model_too(code: bool) -> None:
+    assert not _hidden(f"Run {RUN} completed", RUN, "phone", code=code)
+    assert not _hidden(f"run id: {RUN}", RUN, "identity_document", code=code)
+
+
+def _checked(start: str) -> str:
+    return next(start + str(d) for d in range(10) if pii.luhn_ok(start + str(d)))
+
+
+def test_eleven_digits_are_a_vat_number_when_an_office_gave_it_or_a_word_says_so() -> None:
+    real, by_chance = _checked("0123456" + "058"), _checked("5432107" + "654")
+    found = [
+        (f"{real}", True),
+        (f"{by_chance}\tRelease", False),
+        (f"P.IVA {by_chance}", True),
+        (f"VAT number: {by_chance}", True),
+        (f"IT{by_chance}", True),
+        (f"run {real} failed", False),
+    ]
+    for text, hidden in found:
+        assert bool([s for s in pii.find(text) if s.type == "partita_iva"]) is hidden, text
+        assert (scan.find_pii(text).get("partita_iva", 0) > 0) is hidden, text
+
+
+@pytest.mark.parametrize(
+    ("link", "hidden"),
+    [
+        ("https://github.com/ada-rossi", True),
+        ("https://github.com/ada-rossi/", True),
+        ("https://github.com/acme/shop", False),
+        ("https://github.com/acme/shop/actions/runs/" + RUN, False),
+        ("https://www.linkedin.com/in/ada-rossi", True),
+    ],
+)
+def test_a_profile_is_somebodys_and_a_repository_is_not(link: str, hidden: bool) -> None:
+    for text in (f"see {link}", f"see {link}, please", f"({link})", f"See {link}. Then", link):
+        found = [s.value for s in by_rules(text, {"username"})]
+        assert bool(found) is hidden, text

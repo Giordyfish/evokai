@@ -352,7 +352,7 @@ of each tool is approved at a time. A list of tools is reused for up to five min
 - **Spotlighting** (`content.py`): delimiting with a boundary that is a keyed hash of the conversation (stable, so the
   history and its prompt cache do not change between steps; unknown to an attacker); marker-like text inside the
   content is defused. Datamarking (rewriting every space) is not used: it degrades the reading of JSON tool output.
-- **Personal data** (`pii.py`): codice fiscale (check letter, omocodia), partita IVA (checksum), IBAN (mod 97, any
+- **Personal data** (`pii.py`): codice fiscale (check letter, omocodia), partita IVA (checksum, and the tax office that gave it or a word that says so), IBAN (mod 97, any
   country), e-mail, phones (Italian mobile, landline with a
   separator, international; not the end of a date or of a time, nor the number of a run or a process), payment cards (Luhn and an issuer prefix), and the application's
   [own identifiers](#application-identifiers). Tokens are `[CODICE_FISCALE_3f9a1c]`: a keyed hash of the value per
