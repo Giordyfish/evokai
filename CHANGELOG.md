@@ -8,6 +8,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- **The id of a GitHub run, of a row or of a build was hidden as a phone, a document or a VAT number.** In the coding tools a
+  number alone in its column is hidden only when somebody is named near it, or a word says what it is. Eleven digits are an
+  Italian VAT number when a tax office gave them or a word says so: before, one id in ten passed for one by chance.
+- The address of a GitHub repository was hidden as somebody's user name: now only a person's page is.
+
 ## [0.25.1] - 2027-01-01
 
 ### Added

@@ -333,8 +333,8 @@ RULES: tuple[Rule, ...] = (
     (
         "username",
         _rx(
-            r"(https?://(?:[a-z]{2,3}\.)?(?:facebook|instagram|linkedin|x|twitter|tiktok|github)"
-            r"\.com/[^\s\"'<>)\]]+)",
+            r"(https?://(?:[a-z]{2,3}\.)?(?:(?:facebook|instagram|linkedin|x|twitter|tiktok)"
+            r"\.com/[^\s\"'<>)\]]+|github\.com/[\w-]+(?=/?(?:[\s\"'<>)\],;]|[.?!:]?(?:\s|\Z)))))",
             re.I,
         ),
         None,
@@ -1266,8 +1266,11 @@ class Extras:
             part: The part it read (:func:`free_text`).
             hits: (start, end, type) in the part.
         """
+        hits = list(hits)
         for start, b, kind in hits:
             if context.of_a_thing(part.text, start, b, kind):
+                continue
+            if self.code and context.of_nobody(part.text, start, b, kind, hits):
                 continue
             # The key of «user=olivia@...» is not in the value.
             a = max(start, part.text.rfind("=", start, b) + 1) if kind == "email" else start

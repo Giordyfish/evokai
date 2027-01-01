@@ -91,6 +91,36 @@ def run_number(before: str, value: str) -> bool:
     return value.isdigit() and bool(_RUN.search(before))
 
 
+_OFFICES = frozenset({*range(1, 101), 120, 121, 888, 999})
+"""The tax offices that gave a VAT number: its digits from the eighth to the tenth."""
+_VAT = re.compile(
+    r"\b(?:p\.? ?iva|iva|vat|tax|fiscal[ei]?|c\.?f\.?|steuer\w*|nif|nie|siret|pesel)\b"
+    r"[^\d\n]{0,16}\Z",
+    re.I,
+)
+"""What introduces a VAT number, or the number another country gives to a taxpayer."""
+
+
+def vat_number(before: str, value: str) -> bool:
+    """Whether eleven digits are an Italian VAT number, and not the id of something.
+
+    One number in ten passes the checksum: the id of a run or of a row does, by chance. A VAT
+    number also names the office that gave it, or is introduced as one.
+
+    Args:
+        before: The text just before it (24 characters are enough).
+        value: The number as written, with its separators and «IT» if any.
+
+    Returns:
+        True for a VAT number.
+    """
+    digits = re.sub(r"\D", "", value)
+    if len(digits) != 11 or not luhn_ok(digits) or run_number(before, value):
+        return False
+    named = value[:2].upper() == "IT" or _VAT.search(before) is not None
+    return named or int(digits[7:10]) in _OFFICES
+
+
 _DATE = re.compile(r"\d{2}([ .-])\d{2}\1\d{2}(?:\d{2})?")
 _UUID = re.compile(
     r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])"
@@ -384,7 +414,7 @@ def _digit_spans(text: str) -> list[Span]:
         raw = m.group(0)
         digits = re.sub(r"\D", "", raw)
         prefixed = raw[:2].upper() == "IT"
-        if len(digits) == 11 and luhn_ok(digits):
+        if vat_number(text[max(0, m.start() - 24) : m.start()], raw):
             out.append(Span(m.start(), m.end(), "partita_iva", raw))
         elif (
             13 <= len(digits) <= 19

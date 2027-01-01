@@ -9,6 +9,9 @@ as an order's or a batch's is not a document, whatever the local model reads in 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
+
+from evokai.guard import pii
 
 _UP = "A-ZÀ-ÖØ-Þ"
 _MONTHS = (
@@ -22,6 +25,8 @@ _DATE = (
 
 Place = tuple[int, int]
 """(start, end) in a text."""
+Hit = tuple[int, int, str]
+"""(start, end, type) in a text."""
 
 _BORN_IN = re.compile(
     rf"\b(?:(?i:nat[oaie]\s(?:a|ad|in))|(?i:born\sin))\s(?:[{_UP}][\w'’.-]{{0,30}}"
@@ -142,13 +147,62 @@ _CODES = frozenset({"identity_document", "customer_code", "phone", "bank_account
 
 
 def of_a_thing(text: str, start: int, end: int, kind: str) -> bool:
-    """Whether a number the local model took for somebody's is an order's or a batch's.
+    """Whether a number the local model took for somebody's is an order's, a batch's or a run's.
 
     Returns:
         True when the words just before it say so.
     """
-    return (
-        kind in _CODES
-        and _NUMBER.fullmatch(text, start, end) is not None
-        and _THING.search(text, max(0, start - 60), start) is not None
-    )
+    if kind not in _CODES or _NUMBER.fullmatch(text, start, end) is None:
+        return False
+    if pii.run_number(text[max(0, start - 24) : start], text[start:end].strip()):
+        return True
+    return _THING.search(text, max(0, start - 60), start) is not None
+
+
+_CELL_START = re.compile(r"(?:\A|[\n\t|])[ ]{0,20}\Z|[,;\"'`\[]\Z")
+_CELL_END = re.compile(r"[ ]{0,20}(?:\Z|[\r\n\t|])|[,;\"'`\]]")
+_SOMEBODYS = re.compile(
+    r"\b(?:tel|t[eé]l[eé]f|phone|mobile|m[oó]vil|cell|handy|whatsapp|telegram|sms|fax|call|ring"
+    r"|dial|chiam|contatt|contact|appel|llam|anruf|ruf|zadzwo|numero di|number of|passport"
+    r"|passaport|patente|licen[cs]e|document|identit|tessera|badge|matricola|client|customer"
+    r"|utente|paziente|patient|conto|account|iban|ssn|social security|tax)",
+    re.I,
+)
+"""What says, near a number, that it is somebody's."""
+_PEOPLE = frozenset({"person_name", "email", "address", "birth_date"})
+_BY = 200
+"""How far from a number somebody is named, in the same rows."""
+
+
+def of_nobody(text: str, start: int, end: int, kind: str, hits: Iterable[Hit]) -> bool:
+    """Whether a number the local model took for somebody's is only a cell of a program's output.
+
+    The id of a run, of a row or of a file often stands alone in its column: with no word around
+    it, the model reads a phone or a document. It is somebody's when something near says so.
+
+    Args:
+        text: The text.
+        start: Where the number starts.
+        end: Where it ends.
+        kind: What the model read in it.
+        hits: All that the model found in the text.
+
+    Returns:
+        True for bare digits alone in a cell or a row, with nobody named and no word for it near.
+        A number that starts with 0 is left to the model: an id does not.
+    """
+    value = text[start:end]
+    if kind not in _CODES or not value.isdigit() or value.startswith("0"):
+        return False
+    if not _CELL_START.search(text, max(0, start - 24), start) or not _CELL_END.match(text, end):
+        return False
+    header = text[:start].partition("\n")[0]  # the titles of the columns
+    if _SOMEBODYS.search(text, max(0, start - _BY), min(len(text), end + 40)):
+        return False
+    if _SOMEBODYS.search(header[:1000]):
+        return False
+    for a, b, other in hits:
+        between = text[b:start] if b <= start else text[end:a]
+        if other in _PEOPLE and len(between) <= _BY and between.count("\n") <= 3:
+            return False
+    return True
