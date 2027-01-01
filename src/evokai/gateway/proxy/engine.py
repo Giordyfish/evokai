@@ -292,6 +292,9 @@ class EvokaiAddon:
             if self.proxy.connect(r.host, 443) == "tunnel":
                 r.stream = True
                 return
+        if tls and self.proxy.lets_go and role == "tunnel":
+            r.stream = True  # opened before a pause: what it sends now passes unread
+            return
         if role != "intercept" or not tls:
             flow.response = _refused(host, blocked=action == sites.BLOCK)
             return
@@ -606,6 +609,9 @@ class EvokaiAddon:
         adapter = self.proxy.frame_adapter(flow.request.host, flow.request.path.partition("?")[0])
         if adapter is None:
             return
+        if msg.from_client and self.proxy.lets_go:
+            if self.proxy.connect(flow.request.host.lower(), 443) == "tunnel":
+                return  # opened before a pause
         if not msg.from_client:
             content = msg.content
             restore: masking.SocketRestore | None = flow.metadata.get(WS_RESTORE)

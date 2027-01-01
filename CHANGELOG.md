@@ -18,6 +18,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **Microsoft 365 Copilot and Copilot did not ask before hiding**, as the guide said: what you wrote went hidden without a
   word. The window now opens there too, and a message you cancel in Microsoft 365 Copilot is answered with Evokai's notice.
 - **Copilot at its new address, `copilot.com`, was not read**: what you wrote there was not protected.
+- **In a pause, an app that kept its connection open was refused** instead of going on by itself, until it connected again.
 - **ChatGPT refused a picture with something covered in it** (*Text in pictures* on): it said *Upload failed*.
 
 ## [0.25.0] - 2027-01-01

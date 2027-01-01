@@ -568,6 +568,19 @@ async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -
     assert pc.computer.trusted not in ([], [root])
 
 
+async def test_a_connection_opened_before_a_pause_goes_on(pc: Pc) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT + "/completion"
+    async with pc.app() as app:
+        await app.post(url, json=fx.chat_body("hello there"))  # it stays open
+        await pc.desk.put("/pause", {"paused": True, "minutes": 5})
+        r = await app.post(url, json=fx.chat_body(f"Write to {MAIL}"))
+        assert r.status_code == 200 and MAIL.encode() in pc.up.seen[-1].body
+        await pc.desk.put("/pause", {"paused": False})
+        await app.post(url, json=fx.chat_body(f"Write again to {MAIL}"))
+        assert MAIL.encode() not in pc.up.seen[-1].body
+
+
 @pytest.mark.parametrize("problem", ["other_proxy", "nss_tools", "refused"])
 async def test_what_cannot_be_done_is_said_and_nothing_is_left(
     computer: Computer,
