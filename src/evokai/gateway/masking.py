@@ -752,6 +752,7 @@ def covered(text: str) -> str:
     Returns:
         The message (unchanged when nothing is hidden in it).
     """
+    text = marks.without_note(text)
     return marks.covered(text, dict.fromkeys(TOKEN.findall(text)))
 
 

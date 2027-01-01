@@ -207,8 +207,12 @@ def wanted(policy: Any, body: Any) -> bool:
     return attached.on(policy) and next(blocks(body), None) is not None
 
 
-def _without(value: Any, read: set[int]) -> Any:
+def without(value: Any, read: set[int]) -> Any:
     """Take some blocks out of a request.
+
+    Args:
+        value: The request, or a piece of it.
+        read: The blocks, by ``id``.
 
     Returns:
         A copy without them; what is left is shared, not copied.
@@ -216,12 +220,16 @@ def _without(value: Any, read: set[int]) -> Any:
     if isinstance(value, dict):
         if id(value) in read:
             return dict(READ) if "type" in value else {"text": ""}  # Gemini's have no type
-        return {k: _without(v, read) for k, v in value.items()}
-    return [_without(v, read) for v in value] if isinstance(value, list) else value
+        return {k: without(v, read) for k, v in value.items()}
+    return [without(v, read) for v in value] if isinstance(value, list) else value
 
 
-def _pieces(kind: str, body: dict[str, Any]) -> Iterator[tuple[bool, Any]]:
+def pieces(kind: str, body: dict[str, Any]) -> Iterator[tuple[bool, Any]]:
     """The pieces of a request's conversation: a message's blocks, or an item.
+
+    Args:
+        kind: The request's format.
+        body: The parsed request.
 
     Yields:
         Whether it is of the last turn, and the piece as it is in the request.
@@ -257,14 +265,25 @@ def _chosen(kind: str, piece: Any, read: set[int], let: Collection[str]) -> bool
     """
     if not let:
         return False
-    piece = _without(piece, read)
+    piece = without(piece, read)
     if kind == gemini.GEMINI:
         said = gemini.as_messages({"contents": [{"role": "user", "parts": [piece]}]})
         return any(checks.name_of_piece(b) in let for b in said["messages"][0]["content"])
     return checks.name_of_piece(piece) in let
 
 
-def _finder(guard: Any, policy: Any, own: tuple[str, ...]) -> pictures.Find:
+def finder(guard: Any, policy: Any, own: tuple[str, ...]) -> pictures.Find:
+    """What looks for the values to cover in the text of a picture.
+
+    Args:
+        guard: The process's guard.
+        policy: The request's policy.
+        own: The person's own identifiers, left as they are.
+
+    Returns:
+        The function the picture reader asks.
+    """
+
     async def look(text: str) -> pictures.Found:
         out = pictures.Found()
         settings = policy.settings.pii
@@ -320,6 +339,7 @@ async def look(
     who: str,
     own: tuple[str, ...] = (),
     let: Collection[str] = (),
+    done: Collection[int] = (),
 ) -> Looked:
     """Read the pictures of a request, and cover in place what must not be sent.
 
@@ -333,16 +353,19 @@ async def look(
         own: The person's own identifiers, left as they are.
         let: The names of the unread pieces the person chose to send (``checks.unread_names``).
 
+        done: The documents read already, by ``id``.
+
     Returns:
         What the checks read, and whether the request changed or must not go.
     """
     out = Looked(body)
     if not attached.on(policy) or not (found := list(blocks(body))):
+        out.view = without(body, set(done)) if done else body
         return out
     scope = attached.scope_of(policy, who, own, policy.words, guard.detector.status().available)
-    finder = _finder(guard, policy, own)
+    find_ = finder(guard, policy, own)
     until = time.monotonic() + SECONDS
-    read: set[int] = set()
+    read: set[int] = set(done)
     unread: dict[int, tuple[Picture, str]] = {}
     kinds: Counter[str] = Counter()
     count = 0
@@ -355,7 +378,7 @@ async def look(
         shown = await guard.pictures.show(
             data,
             p.kind,
-            finder,
+            find_,
             scope=scope,
             who=who,
             wait=max(left, 0.0),
@@ -377,7 +400,7 @@ async def look(
     if unread:
         _unread(guard, policy, out, kind, read, unread, record, who, let)
     if read:
-        out.view = _without(body, read)
+        out.view = without(body, read)
     return out
 
 
@@ -415,7 +438,7 @@ def _unread(
             p.replace()
             out.changed = True
 
-    for new, piece in _pieces(kind, out.view):
+    for new, piece in pieces(kind, out.view):
         mine = [left.pop(id(p.block)) for p in blocks(piece) if id(p.block) in left]
         if mine:
             chosen = not new and _chosen(kind, piece, read, let)

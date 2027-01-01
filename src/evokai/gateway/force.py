@@ -71,6 +71,11 @@ SHARED_SECONDS = 86_400
 
 Do = Literal["send", "hide", "stop"]
 When = Literal["never", "stopped", "hiding"]
+FILES = "people_files"
+"""On a computer of one's own, what is done with files."""
+Files = Literal["ask", "hide", "off"]
+"""The person is asked about each; their data is hidden without asking, and only what cannot be read
+or changed is asked about; nobody looks at them."""
 
 can_wait: contextvars.ContextVar[bool] = contextvars.ContextVar("evokai_can_wait", default=True)
 """False where a request cannot wait for a person (one message of a stream already under way)."""
@@ -98,6 +103,10 @@ class Question:
     """When the message stops waiting (``time.monotonic``), however many questions it needs."""
     otherwise: Do = "stop"
     """What happens when nobody answers."""
+    file: str = ""
+    """The name of the file it is about; empty for a message."""
+    unread: tuple[tuple[str, int], ...] = ()
+    """What of the file nobody could read, and how many: it goes as it is."""
 
     @property
     def lasting(self) -> bool:
@@ -154,6 +163,17 @@ def asks(settings: dict[str, Any] | None) -> bool:
     """
     settings = settings or {}
     return not (settings.get("personal") and settings.get(ASKS) is False)
+
+
+def files(settings: dict[str, Any] | None) -> Files:
+    """What is done with the files a person sends.
+
+    Returns:
+        Their choice, on a computer of their own; ``ask`` where a company decides.
+    """
+    settings = settings or {}
+    said = settings.get(FILES) if settings.get("personal") else None
+    return said if said in ("hide", "off") else "ask"
 
 
 def when(settings: dict[str, Any] | None) -> When:

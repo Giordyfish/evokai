@@ -79,6 +79,7 @@ INTERCEPTED: dict[str, tuple[Host, ...]] = {
     ),
     GOOGLE: (
         Host("gemini.google.com"),
+        Host("geminiweb-pa.clients6.google.com"),
         Host("push.clients6.google.com"),
         Host("content-push.googleapis.com"),
     ),
@@ -139,6 +140,7 @@ NAME_CONSTRAINTS: tuple[str, ...] = (
     "copilot-proxy.githubusercontent.com",
     "api.github.com",
     "gemini.google.com",
+    "geminiweb-pa.clients6.google.com",
     "push.clients6.google.com",
     "content-push.googleapis.com",
     "chat.mistral.ai",

@@ -449,7 +449,14 @@ ENTRIES: tuple[Entry, ...] = (
         extra="youdotcom",
         credentials=("YDC_API_KEY",),
     ),
-    _h("researcher", "Researcher", "researcher", "search", extra="researcher"),
+    _h(
+        "researcher",
+        "Researcher",
+        "researcher",
+        "search",
+        extra="researcher",
+        host=HOST_WORKSPACE,
+    ),
     _h(
         "smart_search",
         "SmartSearch",

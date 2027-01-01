@@ -56,7 +56,8 @@ def shown(question: Question) -> dict[str, Any]:
     Returns:
         language (the one of Evokai's pages), control, tool, items (type, text, and whether the tool
         added it), more, detail,
-        canHide, lasting, otherwise (what happens without an answer).
+        canHide, lasting, otherwise (what happens without an answer), file (its name), unread (what
+        of it nobody read, by kind).
     """
     return {
         "language": profile.language(),
@@ -75,6 +76,8 @@ def shown(question: Question) -> dict[str, Any]:
         "canHide": question.can_hide,
         "lasting": question.lasting,
         "otherwise": question.otherwise,
+        "file": question.file[:120],
+        "unread": dict(question.unread),
     }
 
 
@@ -138,7 +141,9 @@ class Asking:
         nobody = Reply(question.otherwise, given=False)
         if not self.there():
             return replace(nobody, seen=False)
-        key = (question.control, *sorted(question.names))
+        # An answer is for what the window named: that tool, and that file.
+        file = question.message if question.file else ""
+        key = (question.control, question.tool, file, *sorted(question.names))
         now = time.monotonic()
         self._refused = {k: no for k, no in self._refused.items() if no[0] > now}
         same = (*key, question.message)

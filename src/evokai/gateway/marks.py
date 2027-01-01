@@ -31,16 +31,26 @@ _BLOCK = re.compile(
 )
 """The block, and the lines versions before 0.23 wrote."""
 _UNDER = "🪄 Evokai · "
-_JOIN = "\u2060"
+JOIN = "\u2060"
 """An invisible character: it tells what ``covered`` wrote from what the person did."""
-LOCK = f"{HIDDEN}{_JOIN} "
+LOCK = f"{HIDDEN}{JOIN} "
 """What goes before a value put back in an answer."""
+NOTE = (
+    "[Evokai, for the AI: some personal data here or in the attached files is replaced by "
+    "placeholders, a label and a code in square brackets like [EMAIL_xxxxxxxx]. The person did not "
+    "write them, and reads the real values in their place. Wherever you need a value, also in a "
+    "file you make, write its placeholder exactly as it is.]"
+)
+"""What the AI of a chat is told, at the end of the message: a chat has no other place for it. It
+is taken out wherever the page shows the message again (:func:`without_note`)."""
+_NOTED = re.compile(rf"(?:\n|\\n)*{re.escape(NOTE)}")
+"""The second way is a text inside JSON."""
 _DATA = re.compile(r"[{<]|\[[\s\"\[{\d]")
 _FENCE = re.compile(r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}|~{3,})")
 _CODE = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
 _GLUED = re.compile(r"(?:[\w:/=@&?#%+.\\$\"'-]|\]\([^)\s]*|<[^>]*|(?:://|mailto:)\S*)$")
 """An address, a text in quotes, a longer word: the value is a part of it."""
-_WITHIN = re.compile(rf"\n*{_UNDER}{_JOIN}(?:[^\n{_JOIN}]*{_JOIN})?")
+_WITHIN = re.compile(rf"\n*{_UNDER}{JOIN}(?:[^\n{JOIN}]*{JOIN})?")
 _BELOW = re.compile(rf"\n\n{_UNDER}(?:{HIDDEN} (?:[^\n]* → [A-Z][A-Z0-9_]*_[0-9a-f]+|\+\d+)\n?)+")
 """What 0.23 and 0.24 wrote at the end of a message."""
 _STARTS = (HEAD, "[Evokai]", "◈ Evokai")
@@ -174,6 +184,18 @@ def block(
     return f"{HEAD} · {' · '.join(said)}\n\n"
 
 
+def without_note(text: str) -> str:
+    """A text without what was said to the AI.
+
+    Args:
+        text: The text, or JSON that has it in its strings.
+
+    Returns:
+        It.
+    """
+    return _NOTED.sub("", text) if NOTE in text else text
+
+
 def covered(text: str, hidden: Iterable[str]) -> str:
     """A message of the person with what the site has in place of each hidden value, and a lock.
 
@@ -187,7 +209,7 @@ def covered(text: str, hidden: Iterable[str]) -> str:
         The message.
     """
     for token in hidden:
-        text = text.replace(token, f"{HIDDEN}{_JOIN} [{_JOIN}{token[1:]}")
+        text = text.replace(token, f"{HIDDEN}{JOIN} [{JOIN}{token[1:]}")
     return text
 
 
@@ -199,13 +221,13 @@ def without_under(text: str) -> str:
     Returns:
         The text (unchanged when it has none).
     """
-    if _JOIN in text:
+    if JOIN in text:
         text = (
             _WITHIN
             .sub("", text)
-            .replace(f"{HIDDEN}{_JOIN} ", "")
-            .replace(f"{HIDDEN}{_JOIN}", "")
-            .replace(f"[{_JOIN}", "[")
+            .replace(f"{HIDDEN}{JOIN} ", "")
+            .replace(f"{HIDDEN}{JOIN}", "")
+            .replace(f"[{JOIN}", "[")
         )
     return _BELOW.sub("", text) if _UNDER in text else text
 

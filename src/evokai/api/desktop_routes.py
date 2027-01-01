@@ -23,7 +23,7 @@ from evokai.desktop.company import read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.gateway import mcp_servers
 from evokai.gateway.ai_services import AiBlocks
-from evokai.gateway.force import When
+from evokai.gateway.force import Files, When
 from evokai.gateway.rules import Rules
 from evokai.guard.config import Notice, SupervisorSettings
 from evokai.guard.words import MOST
@@ -174,6 +174,24 @@ async def decide_when(body: Deciding, desk: Desk) -> dict[str, Any]:
     """
     await desk.decide(body.when or ("stopped" if body.on else "never"))
     return await desk.view()
+
+
+class FilesChoice(BaseModel):
+    """What is done with the files given to an AI."""
+
+    model_config = ConfigDict(extra="forbid")
+    files: Files
+
+
+@router.put("/decide/files")
+async def decide_files(body: FilesChoice, desk: Desk) -> dict[str, Any]:
+    """Choose what is done with files: ask about each, hide without asking, or leave them alone.
+
+    Returns:
+        ``decide`` of the Protection page's data.
+    """
+    await desk.decide_files(body.files)
+    return await desk.deciding()
 
 
 class Asked(BaseModel):

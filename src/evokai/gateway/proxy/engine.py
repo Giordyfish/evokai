@@ -33,6 +33,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
+import re
 import tempfile
 import time
 from collections.abc import Callable
@@ -143,6 +144,29 @@ def certstore(authority: Authority, workdir: Path) -> certs.CertStore:
     )
     store.default_chain_certs = [certs.Cert(c) for c in authority.chain]
     return store
+
+
+_SIZE = re.compile(r"(?i)^(?!content-length$).*(?:size|length)$")
+_DIGEST = re.compile(r"(?i)^content-md5$|digest$|^x-goog-hash$|^x-amz-checksum-")
+
+
+def _resized(response: http.Response, was: bytes, opened: int) -> None:
+    """Make an answer read whole say its new size: a page may compare the two (claude.ai does).
+
+    Args:
+        response: The answer, already changed.
+        was: What came.
+        opened: How long it was without its compression, when that is known.
+    """
+    now = response.raw_content or b""
+    if now == was:
+        return
+    sizes = {str(len(was)), str(opened)}
+    for name, value in list(response.headers.items()):
+        if _SIZE.search(name) and value in sizes:
+            response.headers[name] = str(len(now))
+        elif _DIGEST.search(name):
+            response.headers.pop(name, None)
 
 
 def _request(flow: http.HTTPFlow, body: bytes = b"") -> Request:
@@ -283,6 +307,8 @@ class EvokaiAddon:
         if self.proxy.rereads(r.method, host, path):
             flow.metadata["evokai_reread"] = True
             r.headers["accept-encoding"] = "gzip"
+            if r.headers.get("sec-fetch-dest", "") not in ("video", "audio"):
+                r.headers.pop("range", None)  # a piece of a file cannot be changed
         if host == openai_adapters.CHATGPT:
             r.headers.pop(openai_adapters.CHATGPT_ENCODING, None)
         adapter = self.proxy.adapter(r.method, host, path)
@@ -302,8 +328,12 @@ class EvokaiAddon:
             return
         length = r.headers.get("content-length", "")
         if length.isdigit() and int(length) > self.proxy.max_body:
-            flow.response = _response(self.proxy.too_large(adapter, _request(flow)))
             flow.metadata["evokai_done"] = True
+            refusal = await self.proxy.too_long(head, adapter, int(length))
+            if refusal is None:
+                r.stream = True
+            else:
+                flow.response = _response(refusal)
             return
         r.stream = False
 
@@ -434,8 +464,16 @@ class EvokaiAddon:
                     h.get("content-encoding", ""),
                     flow.request.host,
                     flow.request.path.partition("?")[0],
+                    flow.request.path.partition("?")[2],
                 )
-            flow.response.stream = True if again is None else self._changed(flow, again)
+            if again is None:
+                flow.response.stream = True
+                return
+            change = self._read(flow, again)
+            waits = getattr(again, "may_wait", False)
+            flow.response.stream = False if waits else change
+            if waits:
+                flow.metadata[HELD] = (again, None)
             return
         t0 = flow.metadata.get("evokai_t0", time.perf_counter())
         flow.metadata["evokai_first_byte"] = elapsed_ms(t0)
@@ -456,7 +494,7 @@ class EvokaiAddon:
             return
         if usage is not None:
             flow.metadata["evokai_usage"] = usage
-        change = None if transform is None else self._changed(flow, transform)
+        change = None if transform is None else self._read(flow, transform)
         if transform is not None and transform.may_wait:
             # Nothing can be awaited while an answer streams here: the supervisor reads it whole,
             # and the tool gets it at the end (``response``).
@@ -470,6 +508,17 @@ class EvokaiAddon:
             return chunk if change is None else change(chunk)
 
         flow.response.stream = tap
+
+    def _read(self, flow: http.HTTPFlow, transform: Any) -> Callable[[bytes], bytes | list[bytes]]:
+        """Pass an answer through a transform that may want to know first how long it is.
+
+        Returns:
+            The stream callback, for one that does not wait for the whole answer.
+        """
+        headers = flow.response.headers if flow.response is not None else {}
+        if (expects := getattr(transform, "expects", None)) is not None:
+            expects(headers.get("content-length", ""), headers.get("content-type", ""))
+        return self._changed(flow, transform)
 
     @staticmethod
     def _changed(flow: http.HTTPFlow, transform: Any) -> Callable[[bytes], bytes | list[bytes]]:
@@ -501,6 +550,7 @@ class EvokaiAddon:
                 usage.feed(raw)
             out = transform.feed(raw) + await transform.judged()
             flow.response.content = out + transform.finish() + await transform.judged()
+            _resized(flow.response, raw, getattr(transform, "size", 0))
         learn = flow.metadata.get("evokai_learn")
         if learn and flow.response.status_code == 200 and not flow.response.stream:
             try:
@@ -706,7 +756,7 @@ class Engine:
     async def run(self) -> None:
         """Serve until ``stop``."""
         workdir = Path(self._tmp.name)
-        limit = self.proxy.max_body * BODY_SLACK
+        limit = self.proxy.longest or self.proxy.max_body * BODY_SLACK
         opts = options.Options(
             listen_host=self.host,
             listen_port=self.port,

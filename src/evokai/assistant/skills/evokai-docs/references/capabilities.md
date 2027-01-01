@@ -369,7 +369,7 @@ tool policy, the checks, a confirmation for any tool its server does not mark re
 | `keenable_search` | Web research for agents, backed by the [Keenable](https://keenable.ai) search API. |  | `KEENABLE_API_KEY` |  |  |
 | `you_search` | Web research for agents, backed by the [You.com](https://you.com) search API. | youdotcom | `YDC_API_KEY` |  |  |
 | `you_research` | Cited answers and multi-step research, backed by the [You.com](https://you.com) APIs. | youdotcom | `YDC_API_KEY` |  |  |
-| `researcher` | Web research with search, page fetching, a research delegate, and tool-output limits. | researcher |  |  |  |
+| `researcher` | Web research with search, page fetching, a research delegate, and tool-output limits. | researcher |  | needs a remote sandbox |  |
 | `smart_search` | Find code by the behavior a plain-English query describes. |  |  | needs a remote sandbox |  |
 | `pydantic_ai_docs` | Locate and return Pydantic AI documentation on demand. |  |  |  |  |
 

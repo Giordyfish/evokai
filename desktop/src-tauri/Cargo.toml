@@ -1,6 +1,6 @@
 [package]
 name = "evokai-desktop"
-version = "0.24.1"
+version = "0.25.0"
 description = "Evokai Desktop: the window, the tray icon and the updates of Evokai on one computer"
 license = "Apache-2.0"
 repository = "https://github.com/Giordyfish/evokai"

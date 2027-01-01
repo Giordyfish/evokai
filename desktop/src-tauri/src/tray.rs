@@ -9,9 +9,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::program::{NAME, Program, asked, engine_say, quit};
+use crate::program::{self, NAME, Program, asked, engine_say, quit};
 use crate::text::t;
-use crate::window;
 
 const ID: &str = "evokai";
 
@@ -55,6 +54,10 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let (line, ready, paused, locked) = status(app);
     let item = |id: &str, text: &str, on: bool| MenuItem::with_id(app, id, text, on, None::<&str>);
     let rule = || PredefinedMenuItem::separator(app);
+    if app.state::<Program>().lock().leaving {
+        // Installing a version says so in the window, and ends with a restart.
+        return Menu::with_items(app, &[&item("status", t("Closing…", "Sto uscendo…"), false)?]);
+    }
     let menu = Menu::with_items(
         app,
         &[
@@ -98,7 +101,7 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
 fn chosen(app: &AppHandle, event: &MenuEvent) {
     match event.id().as_ref() {
-        "open" => window::show(app),
+        "open" => program::open(app),
         "browser" => engine_say(app, &json!({"do": "link", "to": "browser"})),
         "resume" => engine_say(app, &json!({"do": "resume"})),
         "pause-15" => engine_say(app, &json!({"do": "pause", "minutes": 15})),
@@ -125,7 +128,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event
                 && !cfg!(target_os = "macos")
             {
-                window::show(tray.app_handle());
+                program::open(tray.app_handle());
             }
         });
     if let Some(icon) = icon(false) {
