@@ -116,7 +116,7 @@ pub async fn install(app: &AppHandle, update: Update) {
     })
     .await;
     match result {
-        Ok(Ok(())) => app.restart(),
+        Ok(Ok(())) => crate::program::restart(app),
         other => {
             let error = match other {
                 Ok(Err(e)) => e.to_string(),

@@ -8,6 +8,33 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.25.1] - 2027-01-01
+
+### Added
+
+- **The files you give to Microsoft 365 Copilot can be checked too.** Its page puts them in your OneDrive at work, where
+  Evokai did not look. A new choice under the chats, off at first, reads those files alone before they get there and hides
+  the data in them, as with the other AIs. It opens the connections to your OneDrive with a certificate of its own, and
+  passes everything else unread: the page says how it works, what it does not cover, and when a program does not accept it.
+  See [Files given to Microsoft 365 Copilot](docs/desktop.md#files-given-to-microsoft-365-copilot).
+
+### Fixed
+
+- **After *Cancel* on a file, the chats stopped working for two minutes.** Evokai refused everything Claude, ChatGPT and the
+  others sent, as if each message had been cancelled, and while the question about a file was open their pages waited. Now
+  only that file does not go. It also happened when a file Evokai cannot read got no answer.
+- At the turn of the year, the days under the chart of *Activity* were written one over the other.
+- On Linux, the version started after an update, or after opening Evokai again while it was quitting, still used some files
+  of the version before, which stayed open until the next start.
+- **Microsoft 365 Copilot and Copilot did not ask before hiding**, as the guide said: what you wrote went hidden without a
+  word. The window now opens there too, and a message you cancel in Microsoft 365 Copilot is answered with Evokai's notice.
+- **Copilot at its new address, `copilot.com`, was not read**: what you wrote there was not protected.
+- **In a pause, an app that kept its connection open was refused** instead of going on by itself, until it connected again.
+- **In a pause, a program that keeps the proxy it was started with could reach a service the company blocks.** A pause never
+  opens what the company blocks, for any program.
+- **ChatGPT refused a picture with something covered in it** (*Text in pictures* on): it said *Upload failed*.
+- When a file could not go with its data hidden, the site showed a code (`file_changed`) in place of Evokai's message.
+
 ## [0.25.0] - 2027-01-01
 
 ### Added

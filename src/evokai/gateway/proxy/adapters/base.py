@@ -392,6 +392,22 @@ class FrameAdapter:
         """
         return Frame(drop=True)
 
+    def alive(self, content: bytes) -> bool:  # ruff: ignore[unused-method-parameter] (most surfaces send none)
+        """Whether a message only keeps the connection open: it is never read nor held.
+
+        Returns:
+            True for one that says nothing else.
+        """
+        return False
+
+    def typed(self, content: bytes) -> bool:  # ruff: ignore[unused-method-parameter] (most do not say)
+        """Whether the person surely wrote what is in a message: they may be asked about it.
+
+        Returns:
+            True when it says so.
+        """
+        return False
+
     def ends(self, content: bytes) -> str | None:  # ruff: ignore[unused-method-parameter] (most surfaces record nothing)
         """Whether a message from the server ends a model answer (it is then recorded).
 

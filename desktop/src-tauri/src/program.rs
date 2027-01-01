@@ -132,7 +132,7 @@ pub fn quit(app: &AppHandle) {
         };
         if again {
             let _ = std::fs::write(home.join(SHOW), "");
-            app.restart();
+            restart(&app);
         }
         app.exit(0);
     });
@@ -426,4 +426,43 @@ pub fn asked(app: &AppHandle, m: &Value) {
         _ => {}
     }
     tell(app);
+}
+
+/// Start again, as the version that is on the disk now.
+///
+/// An AppImage puts its own folders in the environment, and the program it starts would get them:
+/// the new version would also look for libraries in the old one, and keep it open.
+pub fn restart(app: &AppHandle) -> ! {
+    if let Some(mount) = std::env::var_os("APPDIR").filter(|_| std::env::var_os("APPIMAGE").is_some()) {
+        let mount = mount.to_string_lossy().into_owned();
+        for (name, value) in std::env::vars_os() {
+            let Some(value) = value.to_str().filter(|v| v.contains(&mount)) else { continue };
+            // SAFETY: the program is ending; nothing of ours reads the environment from here on.
+            match outside(&mount, value) {
+                Some(kept) => unsafe { std::env::set_var(&name, kept) },
+                None => unsafe { std::env::remove_var(&name) },
+            }
+        }
+    }
+    app.restart()
+}
+
+/// What is left of a variable without the paths in a folder; None when nothing is.
+fn outside(folder: &str, value: &str) -> Option<String> {
+    let kept: Vec<&str> = value.split(':').filter(|p| !p.is_empty() && !p.starts_with(folder)).collect();
+    (!kept.is_empty()).then(|| kept.join(":"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::outside;
+
+    #[test]
+    fn a_version_that_ends_leaves_no_path_of_its_own() {
+        let mount = "/tmp/.mount_evokaiAb12";
+        let path = "/tmp/.mount_evokaiAb12/usr/bin/:/tmp/.mount_evokaiAb12/bin:/home/ada/.local/bin:/usr/bin";
+        assert_eq!(outside(mount, path).as_deref(), Some("/home/ada/.local/bin:/usr/bin"));
+        assert_eq!(outside(mount, "/tmp/.mount_evokaiAb12/usr/share/perl5/:"), None);
+        assert_eq!(outside(mount, "/tmp/.mount_evokaiAb12"), None);
+    }
 }

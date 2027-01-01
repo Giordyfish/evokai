@@ -124,6 +124,8 @@ const listed = parts.length > 1 ? parts.slice(0, -1).join(', ') + say.and + part
 const asked = !q.file ? say[q.control] : q.control === 'hiding' ? say.file.hiding : [q.items.length ? say.file.unwritable : listed ? say.file.some : say.file.unread]
 const [one, many] = asked
 const note = !q.file ? '' : q.control === 'hiding' ? (listed ? fill(say.file.parts, { parts: listed }) : '') : listed && !q.items.length ? fill(say.file.only, { parts: listed }) : say.file.sends
+// A site that sends a file without its name: only its kind is known, as in «file .docx».
+const file = q.file?.startsWith('.') && !q.file.slice(1).includes('.') ? `file ${q.file}` : q.file
 const [always, alwaysMany] = say.always
 const detail = q.control === 'input.size' ? Number(q.detail).toLocaleString(lang) : q.detail
 
@@ -133,7 +135,7 @@ const clear = new Set()
 const root = document.documentElement
 root.lang = lang
 at('where').textContent = fill(q.file ? say.file.where : say.where, { tool: q.tool })
-at('title').textContent = fill(n > 1 && many ? many : one, { n, detail, tool: q.tool, file: q.file })
+at('title').textContent = fill(n > 1 && many ? many : one, { n, detail, tool: q.tool, file })
 const line = q.file ? say.file : say.line
 at('note').textContent = note
 at('note').hidden = !note
@@ -162,7 +164,7 @@ const change = (it, i, cell, said) => {
     draw()
     at('hide').textContent = clear.size ? say.mixed : say.hide
     at('send').textContent = clear.size ? say.all : say.send
-    at('title').textContent = clear.size ? fill(say.some, { k: n - clear.size, n }) : fill(many, { n, detail, tool: q.tool, file: q.file })
+    at('title').textContent = clear.size ? fill(say.some, { k: n - clear.size, n }) : fill(many, { n, detail, tool: q.tool, file })
   })
   draw()
 }

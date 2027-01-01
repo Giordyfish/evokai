@@ -228,6 +228,10 @@ PERSONAL: dict[str, dict[str, str]] = {
             "With its data hidden, this file no longer fits in what the site was told, so it was "
             "not sent. Give it to the chat again in smaller parts, or as text."
         ),
+        "file_piece": (
+            "🪄 Evokai · ✋ "
+            "A part of this file is missing, so it was not sent. Give it to the chat again."
+        ),
         "too_large": (
             "🪄 Evokai · ✋ Request too large for Evokai (over {mb} MB): send less at once."
         ),
@@ -266,6 +270,10 @@ PERSONAL: dict[str, dict[str, str]] = {
             "🪄 Evokai · ✋ "
             "Con i dati nascosti, questo file non corrisponde più a quello annunciato al sito, "
             "quindi non è stato inviato. Ridallo alla chat in parti più piccole, o come testo."
+        ),
+        "file_piece": (
+            "🪄 Evokai · ✋ "
+            "Manca una parte di questo file, quindi non è stato inviato. Ridallo alla chat."
         ),
         "too_large": (
             "🪄 Evokai · ✋ "

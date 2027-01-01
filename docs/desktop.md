@@ -241,8 +241,9 @@ change your mind, what you already chose still holds.
   before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of
   data, never the data.
 - An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
-- Messages in a stream that cannot wait (Cursor's conversations, and any WebSocket, as Copilot and Grok use) are not
-  asked about: they stay stopped, or go hidden.
+- Messages in a stream that cannot wait, as Cursor's conversations, are not asked about: they stay stopped, or go hidden.
+  On a WebSocket Evokai asks only where the message says what you wrote, as in Microsoft 365 Copilot and Copilot. A
+  message you cancel there is not sent: Microsoft 365 Copilot shows Evokai's notice as the answer, Copilot none.
 
 ### Other controls and your instructions
 
@@ -312,8 +313,9 @@ What to know:
 - an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is
   in the record;
 - only what concerns your account, such as an invitation or a payment, goes as you wrote it. Copilot on a company's own
-  GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen:
-  Microsoft 365 Copilot keeps its files on OneDrive and SharePoint;
+  GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen.
+  The files you give to Microsoft 365 Copilot go to OneDrive: they are read when you
+  [choose it](#files-given-to-microsoft-365-copilot);
 - the first time a message or a file goes hidden, Evokai adds a few lines in English at the end of your message, which
   tell the AI what the placeholders are: a chat has no other place for them. The page does not show them. You see them where
   Evokai is not, as on your phone or while it is closed;
@@ -371,6 +373,34 @@ rules hold instead.
   and the work goes on; with your next message about that file you are asked again.
 - Hidden words in a PDF are written with the nearest common font. When Evokai cannot change a PDF safely, it says so and
   asks, as for a file it cannot read.
+
+### Files given to Microsoft 365 Copilot
+
+Copilot at work does not keep your files on its own site: its page puts them in your OneDrive at work, in the folder
+*copilotuploads*. Evokai does not look there by itself, so they arrive with everything in them. To have them checked, turn on
+*Check the files you give to Microsoft 365 Copilot*, on the *Protection* page under the chats. It is off at first, because
+that address holds all your documents and not only Copilot's:
+
+- Evokai opens this computer's connections to your OneDrive at work (`*-my.sharepoint.com`). It reads only the files that
+  Copilot's page sends, which it knows by the page they come from. Everything else passes unread and unchanged. Your
+  company's shared sites (`company.sharepoint.com`) are not touched;
+- it uses a second certificate, made on this computer and good for `sharepoint.com` alone. Your system may ask you to accept
+  it. The certificate for the other AIs does not change. Turned off, the second one is removed;
+- **the OneDrive program, Word and Excel use the same address.** One that does not accept the certificates you added to your
+  system stops connecting or syncing. *Protection* says when a program refused it: turn the choice off and all goes back as
+  it was. Load Copilot's page again after you turn it on.
+
+What you chose for *Files you give to an AI* holds here too. On OneDrive stays the copy with the placeholders; the file on
+your computer does not change. What is **not** covered:
+
+- **the file's name**, which goes through another address: take personal data out of it first. For the same reason the window
+  says only the kind of file;
+- files already on OneDrive that you choose from Copilot, and those you use in Copilot inside Word, Excel or Teams;
+- a file longer than 32 MB, which cannot be read: the window asks, and it goes only with your yes.
+
+Copilot's page sends a long file in parts. Evokai keeps them in memory until the last one (and two minutes
+more, in case OneDrive asks for it again), then sends the file whole: with a long file the page may seem still for a few
+seconds. When you cancel a file, the page says it could not be uploaded.
 
 ### When an app goes elsewhere
 

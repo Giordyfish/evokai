@@ -25,6 +25,7 @@ from starlette.responses import Response
 from evokai.desktop import files, service
 from evokai.gateway import instructions, marks, rules, uploads
 from evokai.gateway.service import GatewayPerson
+from evokai.gateway.typed import Typed
 from evokai.guard import documents
 from tests.test_desktop_chats import CHAT, Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
 from tests.test_desktop_service import Desk, _window, desk  # ruff: ignore[unused-import] (a fixture)
@@ -151,6 +152,24 @@ async def test_a_cancelled_file_does_not_go(
         r = await SITES[site](app, "offer.pdf", FILES["offer.pdf"])
     assert r.status_code == 403
     assert all(b"%PDF" not in s.body and b"JVBER" not in s.body for s in pc.up.seen)
+
+
+@pytest.mark.parametrize("name", ["offer.pdf", "a.png"])
+async def test_a_cancelled_file_stops_nothing_else(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": "stop"})
+    others = [
+        "https://chatgpt.com/backend-api/conversation/init",
+        "https://chatgpt.com/backend-api/f/conversation/prepare",
+        "https://claude.ai/api/organizations/o1/chat_conversations",
+    ]
+    async with pc.app() as app:
+        r = await SITES["claude"](app, name, {**FILES, "a.png": PNG}[name])
+        assert r.status_code == 403
+        for url in others:
+            assert (await app.post(url, json={"name": "", "timezone": "x"})).status_code == 200, url
+        assert (await SITES["claude"](app, "b.txt", b"nothing to hide")).status_code == 200
 
 
 @pytest.mark.parametrize("site", SITES)
@@ -889,5 +908,40 @@ async def test_a_picture_given_to_a_chat_is_covered_when_pictures_are_read(
     monkeypatch.setattr(files.attached, "on", lambda _: True)
     async with pc.app() as app:
         assert (await SITES["claude"](app, "card.png", PNG)).status_code == 200
-    assert _arrived(pc, "claude") == covered
+        assert _arrived(pc, "claude") == covered
+        assert (await SITES["chatgpt"](app, "card.png", PNG)).status_code == 200
+        said_size = json.loads(pc.up.seen[-2].body)["file_size"]
+        show.return_value.data = PNG
+        assert (await SITES["chatgpt"](app, "card.png", PNG)).status_code == 200
+    # ChatGPT refuses a picture that is not as long as it was told.
+    assert said_size == len(covered_sent := pc.up.seen[-3].body) and covered_sent.startswith(
+        covered
+    )
+    assert not covered_sent[len(covered) :].strip()
+    assert json.loads(pc.up.seen[-2].body)["file_size"] == len(pc.up.seen[-1].body)
     assert not _asked(said)
+
+
+@pytest.mark.parametrize(
+    ("size", "most"), [(20_000, 500_000), (1_250_000, 4e6), (13_000_000, 13.1e6)]
+)
+def test_the_room_of_a_picture_is_what_covering_it_may_take(size: int, most: float) -> None:
+    told = uploads.Announced()
+    body = json.dumps({"file_name": "a.png", "file_size": size}).encode()
+    req = uploads.Request("POST", "chatgpt.com", "/backend-api/files", [], body)
+    assert told.note(req, 32_000_000) is None
+    said = told.note(req, 32_000_000, pictures=True)
+    assert said is not None
+    assert min(3 * size, max(size, 3_750_000)) <= json.loads(said.body)["file_size"] <= most
+
+
+async def test_a_question_about_a_file_holds_nothing_else() -> None:
+    typed = Typed()
+    typed.asking("me", (), held=True)
+    typed.asking("me", (" ",), held=True)
+    assert not await asyncio.wait_for(typed.cancelled("me", "any title", 0), 1)
+    typed.answered("me", (), cancelled=True)
+    typed.answered("me", ("", " "), cancelled=True)
+    assert not await typed.cancelled("me", "any title", 0)
+    typed.answered("me", ("", "write to Ada"), cancelled=True)
+    assert await typed.cancelled("me", "Title for: write to Ada", 0)

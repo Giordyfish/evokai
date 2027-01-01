@@ -932,6 +932,9 @@ tr.gone td code{text-decoration:line-through}
 .dkdeep{grid-column:2/-1;margin:0;padding:4px 14px;border:1px solid var(--hair);border-radius:var(--r-md)}
 .dkdeep li,.dkdeep li:first-child{padding:10px 0}
 .dkfoot{border-top:1px solid var(--hair);padding:14px 0 2px}
+.dkhow{margin-top:6px;font-size:12.5px;color:var(--mu)}
+.dkhow summary{cursor:pointer;width:max-content;max-width:100%;border-radius:var(--r-2xs);text-decoration:underline dotted;text-underline-offset:3px}
+.dkhow ul{margin:6px 0 0;padding-left:18px;display:grid;gap:4px}
 .dkfoot .dkswitch{margin:0 0 12px}
 .dkothers{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:12px}
 .dkothers>div{flex:1 1 260px;min-width:0}.dkothers p{margin:2px 0 0}
