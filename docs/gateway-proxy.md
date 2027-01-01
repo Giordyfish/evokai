@@ -71,7 +71,7 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
   (`GET /user`, `/copilot_internal/user` and `/copilot_internal/v2/token` are read for the account; everything else
   there passes unread and unmasked). Gemini (`google`): `gemini.google.com` and its two upload hosts. Le Chat (`mistral`):
   `chat.mistral.ai`. Microsoft 365 Copilot (`microsoft`): `m365.cloud.microsoft`, `copilot.cloud.microsoft`,
-  `copilot.microsoft.com`, and on `substrate.office.com`, which Outlook and Teams share, only Copilot's paths. Grok (`xai`):
+  `copilot.microsoft.com`, `copilot.com`, and on `substrate.office.com`, which Outlook and Teams share, only Copilot's paths. Grok (`xai`):
   `grok.com`. Cursor (`cursor`): `*.cursor.sh`, `cursor.com`. Windsurf (`windsurf`): `*.windsurf.com`, `*.codeium.com`. Amp
   (`amp`): `ampcode.com`. Kiro (`kiro`): `*.kiro.dev` and Amazon Q's hosts. A CA made before a host joined the catalogue does
   not cover it: the PAC leaves that host out until a new CA is made and distributed (`evokai proxy init-ca`).

@@ -241,8 +241,9 @@ change your mind, what you already chose still holds.
   before hiding. When it takes a control back, what you chose about it no longer counts. Each time it gets the kind of
   data, never the data.
 - An answer that must be JSON (a title an app asks for, a form) has no mark: it would not be readable any more.
-- Messages in a stream that cannot wait (Cursor's conversations, and any WebSocket, as Copilot and Grok use) are not
-  asked about: they stay stopped, or go hidden.
+- Messages in a stream that cannot wait, as Cursor's conversations, are not asked about: they stay stopped, or go hidden.
+  On a WebSocket Evokai asks only where the message says what you wrote, as in Microsoft 365 Copilot and Copilot. A
+  message you cancel there is not sent: Microsoft 365 Copilot shows Evokai's notice as the answer, Copilot none.
 
 ### Other controls and your instructions
 

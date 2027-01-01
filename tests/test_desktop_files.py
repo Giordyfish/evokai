@@ -908,7 +908,17 @@ async def test_a_picture_given_to_a_chat_is_covered_when_pictures_are_read(
     monkeypatch.setattr(files.attached, "on", lambda _: True)
     async with pc.app() as app:
         assert (await SITES["claude"](app, "card.png", PNG)).status_code == 200
-    assert _arrived(pc, "claude") == covered
+        assert _arrived(pc, "claude") == covered
+        assert (await SITES["chatgpt"](app, "card.png", PNG)).status_code == 200
+        said_size = json.loads(pc.up.seen[-2].body)["file_size"]
+        show.return_value.data = PNG
+        assert (await SITES["chatgpt"](app, "card.png", PNG)).status_code == 200
+    # ChatGPT refuses a picture that is not as long as it was told.
+    assert said_size == len(covered_sent := pc.up.seen[-3].body) and covered_sent.startswith(
+        covered
+    )
+    assert not covered_sent[len(covered) :].strip()
+    assert json.loads(pc.up.seen[-2].body)["file_size"] == len(pc.up.seen[-1].body)
     assert not _asked(said)
 
 

@@ -49,6 +49,9 @@ _SIZES = ("file_size", "fileSize", "size", "size_bytes")
 _SIZE_HEADER = "x-goog-upload-header-content-length"
 _ROOM, _MOST_ROOM = 60_000, 8_000_000
 """Bytes a changed document may be longer by: at least, and at most. Between them, a third of it."""
+_PICTURES = {"png": 300_000, "jpg": 300_000, "jpeg": 300_000, "gif": 4_000_000, "webp": 4_000_000}
+"""Bytes a covered picture may be longer by, and its own length again: it is written anew, as a PNG
+or a JPEG."""
 _SMALL = 64
 """Bytes: a shorter text in base64 is a key or an id."""
 _DATA_URL = re.compile(r"(data:[^,]{0,200};base64,)(.*)", re.DOTALL)
@@ -221,7 +224,7 @@ class Announced:
         at = next((k for k in same if _same_kind(k[1], kind)), same[-1] if same else (0, ""))
         return self.names.get(at, ""), self.promised.get(at, 0)
 
-    def note(self, req: Request, most: int) -> Rewrite | None:
+    def note(self, req: Request, most: int, *, pictures: bool = False) -> Rewrite | None:
         """Remember what a request says of the file that comes next.
 
         Gemini and ChatGPT are told the size before the file is here to be read, and refuse another
@@ -230,6 +233,7 @@ class Announced:
         Args:
             req: Any request of a chat app.
             most: The longest file that is read: a longer one goes as it is.
+            pictures: Whether pictures are read, and may go covered.
 
         Returns:
             What the request says instead, or None when it stays.
@@ -245,7 +249,7 @@ class Announced:
             while len(held) > _SMALL:
                 del held[next(iter(held))]
         ours = req.host in _CHATGPT and req.path.endswith("/files")
-        room = _room(kind, size) if size <= most else 0
+        room = _room(kind, size, pictures=pictures) if size <= most else 0
         if not (req.header(_SIZE_HEADER) or ours) or not room:
             self.promised.pop((size, kind), None)
             return None
@@ -299,7 +303,9 @@ def kind_of(content_type: str) -> str:
     return _KINDS.get(content_type.partition(";")[0].strip().lower(), "")
 
 
-def _room(kind: str, size: int) -> int:
+def _room(kind: str, size: int, *, pictures: bool) -> int:
+    if pictures and (more := _PICTURES.get(kind)):
+        return min(more + size, _MOST_ROOM)
     if kind == "pdf" or kind in documents.ARCHIVES:
         return min(_ROOM + size // 3, _MOST_ROOM)
     # The spaces at the end of a text are read by the AI: only as many as its values may need.

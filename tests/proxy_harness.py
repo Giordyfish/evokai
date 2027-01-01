@@ -39,6 +39,8 @@ UPSTREAM_HOSTS = (
     "assets.grok.com",
     "push.clients6.google.com",
     "copilot.microsoft.com",
+    "copilot.com",
+    "copilot.cloud.microsoft",
     "api.anthropic.com",
     "claude.ai",
     "bridge.claudeusercontent.com",

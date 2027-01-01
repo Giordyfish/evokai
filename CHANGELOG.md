@@ -15,6 +15,10 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   only that file does not go. It also happened when a file Evokai cannot read got no answer.
 - On Linux, the version started after an update, or after opening Evokai again while it was quitting, still used some files
   of the version before, which stayed open until the next start.
+- **Microsoft 365 Copilot and Copilot did not ask before hiding**, as the guide said: what you wrote went hidden without a
+  word. The window now opens there too, and a message you cancel in Microsoft 365 Copilot is answered with Evokai's notice.
+- **Copilot at its new address, `copilot.com`, was not read**: what you wrote there was not protected.
+- **ChatGPT refused a picture with something covered in it** (*Text in pictures* on): it said *Upload failed*.
 
 ## [0.25.0] - 2027-01-01
 

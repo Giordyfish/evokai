@@ -13,7 +13,7 @@ import json
 import re
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] (certutil on a throwaway store)
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -27,7 +27,7 @@ from evokai.desktop.command import restore
 from evokai.desktop.kept import FILE
 from evokai.desktop.tools import ClaudeCode
 from evokai.gateway import chat_formats, marks, masking
-from evokai.gateway.proxy.adapters import Inspection
+from evokai.gateway.proxy.adapters import Inspection, Request
 from evokai.gateway.proxy.service import ProxyService
 from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.identity.models import GatewayPerson
@@ -316,6 +316,68 @@ async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.Monk
         await app.post(url, json=fx.chat_body("hello there"))
         assert json.loads(pc.up.seen[-1].body)["prompt"] == "hello there"
     assert asked()[2:] == ["gateway.tool"]
+
+
+def _invoked(text: str) -> bytes:
+    """What Microsoft 365 Copilot sends when the person writes."""
+    message = {"author": "user", "text": text, "messageType": "Chat", "requestId": "r-1"}
+    said = {"arguments": [{"source": "officeweb", "message": message}], "invocationId": "0"}
+    return (json.dumps({**said, "target": "chat", "type": 4}) + "\x1e" + '{"type":1}\x1e').encode()
+
+
+def _sent(text: str) -> bytes:
+    """What Copilot sends when the person writes."""
+    content = [{"type": "text", "text": text}]
+    return json.dumps({"event": "send", "conversationId": "c-1", "content": content}).encode()
+
+
+@pytest.mark.parametrize(
+    ("host", "path", "message"),
+    [
+        ("substrate.office.com", "/m365Copilot/Chathub/o@t", _invoked),
+        ("copilot.com", "/c/api/chat", _sent),
+        ("copilot.microsoft.com", "/c/api/chat", _sent),
+    ],
+)
+async def test_the_window_asks_about_copilot_too(
+    pc: Pc,
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    path: str,
+    message: Callable[[str], bytes],
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "stop"}, {"answer": "hide"})
+    asked = lambda: [v["items"][0]["text"] for e, v in said if e == "decide"]  # ruff: ignore[lambda-assignment]
+    await pc.desk.put("/decide", {"when": "hiding"})
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    up = Request("GET", host, path, [("upgrade", "websocket")], client="127.0.0.1")
+    adapter = proxy.frame_adapter(host, path)
+    other, third = ("bob" + "@" + "acme-widgets.com", "eve" + "@" + "acme-widgets.com")
+    # What the page says by itself goes hidden: nobody is asked.
+    quiet = await proxy.frame(up, adapter, json.dumps({"event": "options", "user": MAIL}).encode())
+    assert quiet.replace is not None and MAIL.encode() not in quiet.replace and not said
+    went = await proxy.frame(up, adapter, message(f"Write to {MAIL}"))
+    assert not went.drop and went.replace is None
+    stopped = await proxy.frame(up, adapter, message(f"Write to {other}"))
+    assert stopped.drop
+    if host == "substrate.office.com":
+        # Its page waits for an answer: it is what Evokai says of it.
+        answer, end = (json.loads(r.removesuffix(b"\x1e")) for r in stopped.reply)
+        assert "cancelled" in answer["item"]["messages"][0]["text"]
+        assert [(r["type"], r["invocationId"]) for r in (answer, end)] == [(2, "0"), (3, "0")]
+    hidden = await proxy.frame(up, adapter, message(f"Write to {third}"))
+    assert hidden.replace is not None and third.encode() not in hidden.replace
+    assert asked() == [MAIL, other, third]
+
+
+async def test_what_the_page_of_copilot_posts_is_not_asked_about(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"})
+    await pc.desk.put("/decide", {"when": "hiding"})
+    async with pc.app() as app:
+        await app.post("https://copilot.cloud.microsoft/chat", json={"user": MAIL})
+    assert MAIL.encode() not in pc.up.seen[-1].body and not said
 
 
 async def test_a_message_that_does_not_go_stays_as_it_was_written(

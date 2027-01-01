@@ -79,6 +79,7 @@ from evokai.gateway.proxy.service import Decision, Pending, ProxyService, Stream
 from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.gateway.service import GatewayPerson
 from evokai.gateway.tools import tool_of
+from evokai.guard import attached, documents
 
 log = logging.getLogger("evokai.desktop")
 
@@ -607,6 +608,20 @@ class OnePerson(ProxyService):
         body, back = await asyncio.to_thread(upload.without, files)
         return replace(req, body=body, _json=None, _parsed=False), back
 
+    async def _reads_pictures(self, req: Request) -> bool:
+        """Whether a request says a picture comes next, and pictures are read.
+
+        Returns:
+            True when it may go covered, with another length.
+        """
+        said = uploads.announced(req)
+        if said is None or documents.extension(said[1]) not in uploads.IMAGES:
+            return False
+        who = await self._who(None, None)
+        if who.gw is None or who.person is None:
+            return False
+        return attached.on(self._policy(who.gw, who.person, *_place(req.host)))
+
     async def _chosen(
         self, req: Request, adapter: Adapter, upload: uploads.Upload, length: int = 0
     ) -> list[uploads.File] | Answer | None:
@@ -691,7 +706,8 @@ class OnePerson(ProxyService):
         chat = adapter.mask or adapter.hides in CHAT_FORMATS
         if unreadable or not chat:
             return await self._message(req, adapter, unreadable)
-        said = self.announced.note(req, self.max_body)
+        reads = await self._reads_pictures(req)
+        said = self.announced.note(req, self.max_body, pictures=reads)
         if said is not None:
             req = replace(req, body=said.body, _json=None, _parsed=False)
         _went.set(lambda: None)

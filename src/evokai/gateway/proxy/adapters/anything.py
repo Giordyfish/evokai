@@ -14,8 +14,10 @@ Nothing here was measured on a real account: the tests use what is known of each
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
+import uuid
 from typing import Any, ClassVar
 from urllib.parse import parse_qs, quote
 
@@ -45,6 +47,8 @@ _MODEL = re.compile(
 way, and are no request in the usage."""
 _NO_MODEL = re.compile(r"/batchexecute$|/cspreport$")
 """Paths of Gemini's site that ask nothing: its own name has ``Chat`` in it."""
+_ASKS_ON_A_SOCKET = re.compile(r"(?:^|\.)cloud\.microsoft$")
+"""Microsoft 365 Copilot's page: a question goes on a WebSocket, what it posts is the page's own."""
 _SURFACE = {catalogue.GOOGLE: "gemini", catalogue.MISTRAL: "le_chat"}
 """Providers whose name alone is another tool's."""
 _CHATGPT = re.compile(r"(?:^|\.)(?:chatgpt|oaiusercontent)\.com$")
@@ -220,7 +224,8 @@ class Anything(Adapter):
             body = wire.read(req.body, req.header("content-type"), inner_encoding(req))
         except wire.Unreadable as e:
             raise FormatUnknown(str(e)) from e
-        return _inspection(body, surface_of(req.host), asks_=asks(req.path))
+        asked = asks(req.path) and _ASKS_ON_A_SOCKET.search(req.host) is None
+        return _inspection(body, surface_of(req.host), asks_=asked)
 
     def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """An error with the refusal, in the transport's own shape.
@@ -365,6 +370,80 @@ def _microsoft(req: Request) -> tuple[Key, Claims | None] | None:
     return microsoft_identity(req.header("authorization") or f"Bearer {in_address}")
 
 
+_ENDS = "\x1e"
+"""What ends each message of Microsoft's (SignalR): more of them may come together."""
+
+
+def _messages(content: bytes) -> list[dict[str, Any]]:
+    try:
+        said = [json.loads(p) for p in content.decode().split(_ENDS) if p.strip()]
+    except ValueError:
+        return []
+    return [m for m in said if isinstance(m, dict)]
+
+
+def _ended(message: dict[str, Any], notice: str) -> list[bytes]:
+    """An answer of Microsoft 365 Copilot that only says something.
+
+    Returns:
+        Its messages; none when the one that was sent is not a question.
+    """
+    told = {"invocationId": message.get("invocationId")}
+    sent = message.get("arguments")
+    if message.get("target") != "chat" or not isinstance(sent, list) or not told["invocationId"]:
+        return []
+    asked = next((a.get("requestId") for a in sent if isinstance(a, dict)), None) or ""
+    now = dt.datetime.now(dt.UTC).isoformat()
+    block = {"type": "TextBlock", "text": notice, "wrap": True}
+    answer = {
+        "text": notice,
+        "author": "bot",
+        "turnState": "Completed",
+        "responseIdentifier": "Default",
+        "createdAt": now,
+        "timestamp": now,
+        "messageId": str(uuid.uuid4()),
+        "requestId": asked,
+        "offense": "None",
+        "adaptiveCards": [{"type": "AdaptiveCard", "version": "1.0", "body": [block]}],
+        "sourceAttributions": [],
+        "contentOrigin": "DeepLeo",
+    }
+    item = {
+        "messages": [answer],
+        "firstNewMessageIndex": 0,
+        "turnState": "Completed",
+        "requestId": asked,
+        "result": {"value": "Success", "message": notice},
+    }
+    both = (told | {"type": 2, "item": item}, told | {"type": 3})
+    return [json.dumps(m).encode() + _ENDS.encode() for m in both]
+
+
+def typed_on(content: bytes) -> str:
+    """What the person typed, in a message of a WebSocket that says which part it is.
+
+    Microsoft 365 Copilot invokes ``chat`` with a message of the author ``user``; Copilot sends an
+    event ``send`` with its texts.
+
+    Args:
+        content: The message.
+
+    Returns:
+        It; empty when nothing says so.
+    """
+    said: list[Any] = []
+    for m in _messages(content):
+        if m.get("target") == "chat" and isinstance(m.get("arguments"), list):
+            sent = [a.get("message") for a in m["arguments"] if isinstance(a, dict)]
+            said += [
+                x.get("text") for x in sent if isinstance(x, dict) and x.get("author") == "user"
+            ]
+        elif m.get("event") == "send" and isinstance(m.get("content"), list):
+            said += [c.get("text") for c in m["content"] if isinstance(c, dict)]
+    return "\n".join(t for t in said if isinstance(t, str) and t.strip())
+
+
 class AnySocket(FrameAdapter):
     """A WebSocket of an intercepted host no other adapter reads."""
 
@@ -425,6 +504,8 @@ class AnySocket(FrameAdapter):
         found = _inspection(body, surface_of(upgrade.host), asks_=False)
         # A message with something written in it is a request; a ping or a receipt is not.
         found.record = any(" " in t.strip() for t in body.texts)
+        if typed_on(content):
+            found.count, found.record = False, True  # the person wrote it: they can be asked
         return found
 
     def inspect(self, content: bytes) -> Inspection | None:
@@ -434,7 +515,9 @@ class AnySocket(FrameAdapter):
     def refused(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> Frame:  # ruff: ignore[unused-method-parameter]
         """The message is not sent: nobody knows how this app would show a refusal.
 
+        Microsoft 365 Copilot's page waits for the end of the answer: it gets the notice as one.
+
         Returns:
             What to do with it.
         """
-        return Frame(drop=True)
+        return Frame(drop=True, reply=[r for m in _messages(content) for r in _ended(m, notice)])

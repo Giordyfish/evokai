@@ -244,14 +244,15 @@ async def test_a_block_by_name_holds_on_the_hosts_the_chats_do_not_read(desk: De
     await desk.put("/ais", {"services": names})
     not_read = (
         "api.openai.com platform.openai.com api.mistral.ai console.mistral.ai api.x.ai"
-        " copilot.com cursorapi.com grok.x.ai"
+        " cursorapi.com grok.x.ai"
     ).split()
     before = await pac(desk)
     await desk.put("/chats", {"on": True})
     after = await pac(desk)
     for host in not_read:
         assert (gets(before, host), gets(after, host)) == ("refused", "refused"), host
-    assert gets(after, "copilot.microsoft.com") == gets(after, "grok.com") == "read"
+    for host in ("copilot.microsoft.com", "copilot.com", "www.copilot.com", "grok.com"):
+        assert gets(after, host) == "read", host
 
 
 @pytest.mark.usefixtures("computer")
