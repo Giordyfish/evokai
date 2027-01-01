@@ -139,12 +139,25 @@ def _coords_ok(value: str) -> bool:
     return abs(lat) <= 90 and abs(lon) <= 180
 
 
+_BY_MEANS = re.compile(
+    r"(?-i:via)\s+(?:(?-i:(?:HTTPS?|API|REST|SSH|S?FTP|TCP|UDP|DNS|SQL|SMTP|IMAP|MCP|CLI|VPN|LAN|USB|GPU"
+    r"|CPU|NFS|SSE|RPC|GRPC|CDN|NAT|PR|CI|SSO|OIDC|SAML|LDAP|JSON|CSV|XML|PDF|PAC|ENV|NVENC)\b"
+    r"|[A-Z][A-Z0-9]*(?:_[A-Z0-9_]*|\d[A-Z0-9]*)\b)"
+    r"|ports?\s*\d|porta\s*\d|(?:the|proxy|https?|api|ssh|tcp|udp|rest|docker"
+    r"|curl|cli|gateway|tunnel|vpn|script|hook|cron|socket|stdin|stdout|mcp|npm|uv|pip|git|gh|lan"
+    r"|wifi|usb|pr|issue|sql|task|job|batch|step|phase|wave|round|test|tests|patch|release)\b"
+    r"|(?:[^\n]*\s)?[a-z][\w'’-]*[^\S\n]*\n)"
+)
+"""«via HTTP 200», «via proxy 443»: by means of it. A street is not cut by a line end before its
+number either."""
 _NOT_A_ROAD = re.compile(
     r"(?:via|strada)\s+(?:libera|e-?mail|mail|pec|sms|web|fax|telefon\w*|whatsapp|app|internet"
     r"|crucis|preferenziale|principale)\b",
     re.I,
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}\Z")
+_VERSION = re.compile(r"\d(?:\.\d{1,3})+(?!\d)")
+"""«2027.1.3»; not a number and the postcode after it («12.20121 Milano»)."""
 
 
 _GLUED = re.compile(r"[^\W\d]\d{1,4}\w?\Z")
@@ -153,7 +166,12 @@ _TYPED = re.compile(r"[A-ZÀ-Þ].*\s[A-ZÀ-Þ][a-zà-ÿ]{2,}\d{1,4}\w?\Z")
 
 
 def _address_ok(value: str) -> bool:
-    if _NOT_A_ROAD.match(value) or (_GLUED.search(value) and not _TYPED.match(value)):
+    if (
+        _BY_MEANS.match(value)
+        or _NOT_A_ROAD.match(value)
+        or _VERSION.search(value)
+        or (_GLUED.search(value) and not _TYPED.match(value))
+    ):
         return False
     # «Via ... dicembre 2026»: a year is a house number only when it is written as one.
     return not _YEAR.search(value) or bool(
@@ -171,7 +189,7 @@ _STOP = (
     r"|intestat\w*|per|con|dal|alle|ore)\b)"
 )
 _HOUSE = (
-    r"(?:\s*,?\s*(?:(?i:n\.?|nr\.?|numero|civico)\s*)?\d{1,4}(?:\s*/\s*\w{1,3}|\s?[A-Za-z]\b)?"
+    r"(?:\s*,?\s*(?:(?i:n\.?|nr\.?|numero|civico)\s*)?\d{1,4}(?!\.?\d)(?:\s*/\s*\w{1,3}|\s?[A-Za-z]\b)?"
     r"|\s*,?\s*(?i:snc)\b)"
 )
 
@@ -630,6 +648,8 @@ class Fields:
                 stop = end.start() if end else len(text)
                 if source.is_annotation(text[m.end() : stop]) and not self._named(m[1], tool):
                     continue  # «address: str» in a program
+                if not self._named(m[1], tool) and _not_a_value(kind, text[m.end() : stop]):
+                    continue
                 bare = kind == "address" and _NUMBER.fullmatch(text, m.end(), stop)
                 if bare and not self._named(m[1], tool):
                     continue
@@ -693,6 +713,48 @@ def _telling(kind: str, name: str) -> bool:
     return kind not in ("person_name", "address") or bool(
         _NAMING.search(name) if kind == "person_name" else _STREET.search(name)
     )
+
+
+_MEMBER = re.compile(r"\s*[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+\s*[\])};,]*\s*")
+_SENTENCE = 6
+"""Words from which what follows «Password:» is a sentence about it."""
+_SMALL = re.compile(
+    r"\b(?:the|is|are|in|of|to|for|and|on|at|your|our|you|it|see|ask|with|from|by|è|il|la|lo|nel"
+    r"|nella|del|della|di|da|per|con|si|tuo|tua|suo|una?|le|al|alla|non|se|che|sul|sulla)\b",
+    re.I,
+)
+"""The small words of a sentence: a passphrase of six words has none, or one."""
+
+
+def _not_a_value(kind: str, line: str) -> bool:
+    """Whether what follows ``name:`` on a line is no value of that kind.
+
+    Returns:
+        True for ``address: order.address,`` in a program, and for the sentence after «Password:»
+        that says where it is kept and holds no word a password could be.
+    """
+    if kind == "address":
+        return _MEMBER.fullmatch(line) is not None
+    words = line.split()
+    return (
+        kind == "credential"
+        and len(words) >= _SENTENCE
+        and len(_SMALL.findall(line)) > 1
+        and not any(
+            (any(c.isdigit() for c in w) and any(c.isalpha() for c in w))
+            or re.search(r"\w[^\w'’.-]\w", w)
+            for w in words
+        )
+    )
+
+
+_TECHNICAL = (
+    r"(?:TOKEN|KEY|SECRET|PASSWORD|URL|URI|HOST|PORT|ID|DIR|PATH|HOME|ENV|API|VERSION|MODE|DB|CONFIG"
+    r"|TIMEOUT|DSN|BUCKET|REGION|DEBUG)"
+)
+_SETTING = re.compile(rf"_(?:[A-Z0-9]+_)*{_TECHNICAL}(?![A-Za-z0-9])")
+_VARIABLE = re.compile(rf"(?<![A-Za-z0-9])(?:[A-Z0-9]+_)*{_TECHNICAL}_(?:[A-Z0-9]+_)*[A-Z]+\Z")
+"""A variable in capitals around a name: ``ROSA_TOKEN`` and ``API_ROSA``, not ``CV_ROSSI``."""
 
 
 def _read(view: View) -> str:
@@ -970,7 +1032,8 @@ class Learned:
         self._put(kind, [*words[1:], words[0]])
         for w in words:
             if len(w) >= 4 and w.isalpha() and w.casefold() not in _PARTICLES:
-                self._put(kind, [w], capital=True)
+                if w.casefold() not in context.POLITE:
+                    self._put(kind, [w], capital=True)
 
     def _put(self, kind: str, words: list[str], *, capital: bool = False) -> None:
         low = tuple(w.casefold() for w in words)
@@ -1087,6 +1150,8 @@ _PATH = re.compile(r"(?:[A-Za-z]:|~|\.{1,2})?[\\/][^\s]*[\\/][^\s]*")
 """The path of a file or a folder: not a name, and not a fact about somebody."""
 _SITE = re.compile(r"(?:https?|wss?)://[^\s?%+]+", re.I)
 """The address of a site or of a program, with nothing searched in it: not where somebody lives."""
+_SIZES = re.compile(r"(?:\s*+(?:[\d.,]++|[KMGT]?i?B|di|of|su|/|%|ms|min|[smh])\b)+\s*", re.I)
+"""Numbers with their units («12.3 GB di 200 GB»)."""
 _LETTERS = re.compile(r"[^\W\d_]{3}|[^\W\d_][a-z\u00df-\u00ff]|[^\x00-\u024f]")
 
 
@@ -1094,12 +1159,14 @@ def _telling_word(kind: str, value: str) -> bool:
     """Whether a value the local model read as a name or a sensitive fact can be one.
 
     Returns:
-        False for a version number or a size («0.24.0»), and for two capitals as a name («PR»).
+        False for a version or a size («0.24.0», «12.3 GB»), and for two capitals as a name («PR»).
     """
     if kind == "person_name":
         return bool(_LETTERS.search(value))
     letters = any(c.isalpha() for c in value)
-    return kind != "sensitive" or (letters and len(value.strip()) > 2)
+    return kind != "sensitive" or (
+        letters and len(value.strip()) > 2 and _SIZES.fullmatch(value) is None
+    )
 
 
 def _ordinary(value: str) -> bool:
@@ -1176,6 +1243,8 @@ class Extras:
     code: bool = False
     """The texts are mostly a coding tool's: an ordinary word is hidden only where it was found
     (``password: hidden`` must not hide every «hidden» of a program)."""
+    chat: bool = False
+    """The texts are a chat's: a number alone may be somebody's answer."""
     _found: dict[tuple[str, str], _Own] = field(default_factory=dict)
     fields: Fields = field(init=False)
     wanted: frozenset[str] = field(init=False)
@@ -1270,12 +1339,21 @@ class Extras:
         for start, b, kind in hits:
             if context.of_a_thing(part.text, start, b, kind):
                 continue
-            if self.code and context.of_nobody(part.text, start, b, kind, hits):
+            if self.code and not self.chat and context.of_nobody(part.text, start, b, kind, hits):
+                continue
+            if self.code and not self.chat and context.misread(part.text, start, b, kind):
                 continue
             # The key of «user=olivia@...» is not in the value.
             a = max(start, part.text.rfind("=", start, b) + 1) if kind == "email" else start
             s = part.span(a, b, kind)
             if kind not in self.wanted:
+                continue
+            if (
+                self.code
+                and not self.chat
+                and kind == "sensitive"
+                and context.other_acronym(s.value)
+            ):
                 continue
             if kind == "address" and (
                 not any(c.isalpha() for c in s.value) or _SITE.fullmatch(s.value.strip())
@@ -1287,7 +1365,7 @@ class Extras:
                 continue
             if self.code and kind == "customer_code" and _HANDLE.fullmatch(s.value):
                 continue  # the id of a task, a commit, a session
-            if self.code and _ordinary(s.value) and _CAPITAL.search(text):
+            if self.code and _ordinary(s.value) and (not self.chat or _CAPITAL.search(text)):
                 continue  # «empty» read as a name, by a text that does write its capitals
             if kind == STREET and (end := context.whole_street(part.text, b)) > b:
                 whole = part.span(a, end, kind)
@@ -1317,6 +1395,22 @@ class Extras:
         hide, kept = gather(text, own.views, split)
         return merge(text, hide, kept, self.find(text, tool, key), own.views[-1][0])
 
+    def _tool_name(self, text: str, s: Span) -> bool:
+        """Whether a name found elsewhere is, here, what a program or a variable is called.
+
+        Returns:
+            True for small letters joined by a sign with a word never to hide (``stop-claude``),
+            and for a piece of a variable in capitals (``ROSA_TOKEN``).
+        """
+        value = s.value
+        if value.isupper() and _VARIABLE.search(text, max(0, s.start - 60), s.end):
+            return True
+        if value.isupper() and _SETTING.match(text, s.end):
+            return True
+        return context.A_HANDLE.fullmatch(value) is not None and not self._keep.isdisjoint(
+            _words(value)
+        )
+
     def find(self, text: str, tool: str | None = None, key: Sequence[str] = ()) -> list[Span]:
         """Every extra span of a text, the ones that win first (overlaps included).
 
@@ -1335,5 +1429,7 @@ class Extras:
         # The product's name written as a password is one, there.
         mine = {(s.start, s.end) for s in own.rules if s.type == "credential"}
         rest = [s for s in rest if (s.start, s.end) in mine or _plain(s.value) not in _PRODUCT]
+        if self.code:
+            rest = [s for s in rest if s.type != "person_name" or not self._tool_name(text, s)]
         rest.sort(key=lambda s: s.start - s.end)
         return [*(s for s, _known in own.fields), *rest]

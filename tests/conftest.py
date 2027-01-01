@@ -690,5 +690,6 @@ def own_tools_stay_out(
         "VIBE_HOME",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
+        "GIT_CONFIG_GLOBAL",
     ):
         monkeypatch.setenv(name, str(home / name.lower()))

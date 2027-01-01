@@ -8,12 +8,30 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Evokai Desktop no longer hides you from Claude Code.** It writes the e-mail of your account and your name in Git by itself in
+  almost every conversation, so almost every one began with a notice about data its provider already has. In Claude Code alone
+  they now go as they are, yours and nobody else's; a switch under *Your words* hides them again, and with a company its
+  rules decide. See [Your words](docs/desktop.md#your-words).
+
 ### Fixed
 
-- **The id of a GitHub run, of a row or of a build was hidden as a phone, a document or a VAT number.** In the coding tools a
-  number alone in its column is hidden only when somebody is named near it, or a word says what it is. Eleven digits are an
-  Italian VAT number when a tax office gave them or a word says so: before, one id in ten passed for one by chance.
+- **Much of what programs write was taken for somebody's data.** Measured on real conversations of a coding tool, read again
+  with the old rules and the new ones. No longer hidden:
+  - as a phone, a document or a customer's code: the id of a run or of a row, a size, a number in a path, in a file's name or
+    among the columns of a table. In the coding tools a number alone counts only when somebody is named near it or a word
+    says what it is; in the chats a number alone is still hidden, because it may be your answer;
+  - as a card: a size followed by a date in a list of files. A card also has the length its network gives;
+  - as a VAT number: one id of eleven digits in ten, by chance. Now a tax office gave it, or a word says so;
+  - as an e-mail address: `git@` of a repository, the units of systemd, a decorator in a diff;
+  - as an address: «via» before a proxy, a method or a version, the name of an environment, `address: order.address`;
+  - as a name: the owner of a file written twice, the names of programs, of folders and of variables;
+  - as a secret: an expression that fetches it (`secret=$(pass show db)`, `row.client_secret`);
+  - as a fact about somebody or a birth: an acronym (`AWS`), an amount of memory, the date of a decision.
 - The address of a GitHub repository was hidden as somebody's user name: now only a person's page is.
+- **Some values went out as written.** At the *basic* level, a phone or an e-mail address right after an emoji (`📞333...`); at
+  *basic* and *light*, a payment card right after an hour (`10:22 4111...`). They are hidden now.
 
 ## [0.25.1] - 2027-01-01
 

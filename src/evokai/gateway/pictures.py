@@ -293,7 +293,7 @@ def finder(guard: Any, policy: Any, own: tuple[str, ...]) -> pictures.Find:
             types = frozenset(t for t in settings.types or PII_TYPES if t in PII_TYPES) - allow
             mine = {o.lower() for o in own}
             never = policy.words or Words()
-            level = levels.open_(policy, own)
+            level = levels.open_(policy, own, chat=True)
             if level is not None:
                 await level.learn([text], guard.detector)
                 out.whole = level.extras.level != "strong" or text in level.extras.done

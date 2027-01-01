@@ -277,7 +277,10 @@ def policy(
     ):
         over = merge(over, part)
     found = guard.policy(gw, SimpleNamespace(security=over)) if over else guard.policy(gw)
-    return replace(found, words=guard.words) if getattr(guard, "words", None) else found
+    words = (getattr(guard, "words_in", {}).get(tool) if sure else None) or getattr(
+        guard, "words", None
+    )
+    return replace(found, words=words) if words else found
 
 
 def _strictest(settings: dict[str, Any], base: dict[str, Any]) -> Rules:

@@ -246,7 +246,7 @@ class Checker:
         # Its name says something of the person too.
         stem, end = titled(it.file.name)
         texts = [*it.doc.texts, stem]
-        level = levels.open_(self.policy, self.person.own())
+        level = levels.open_(self.policy, self.person.own(), chat=True)
         if level is not None and self.policy.enforced("pii.model"):
             await level.learn(texts, self.gws.svc.guard.detector)
             if level.unchecked:

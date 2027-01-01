@@ -146,11 +146,28 @@ class _Detector:
     """How much of a match is the value (0: none), when the words after it can join it."""
     refused: Callable[[bytes, int, int], bool] | None = None
     """Whether what comes before a match makes it something else."""
+    parts: bool = False
+    """A match refused may still hold a value at its start, up to one of ``cuts``."""
+
+
+def _a_sign(data: bytes, at: int) -> bool:
+    """Whether the character at a byte beyond ASCII is no letter (an emoji, a dash, a quote).
+
+    Returns:
+        True when nothing is joined to it.
+    """
+    if data[at] < 0x80:
+        return False
+    start = at
+    while start > max(0, at - 3) and data[start] & 0xC0 == 0x80:
+        start -= 1
+    said = data[start : start + 4].decode("utf-8", "ignore")[:1]
+    return bool(said) and not said.isalnum()
 
 
 def _not_next(chars: frozenset[int]) -> Callable[[bytes, int], bool]:
     def ok(data: bytes, end: int) -> bool:
-        return end >= len(data) or data[end] not in chars
+        return end >= len(data) or data[end] not in chars or _a_sign(data, end)
 
     return ok
 
@@ -160,23 +177,9 @@ def _digits_end(data: bytes, end: int) -> bool:
     if end >= len(data):
         return True
     c = data[end]
-    if c in _WORD or c in b"/-":
+    if c in b"/-" or (c in _WORD and not _a_sign(data, end)):
         return False
     return not (c in b".," and end + 1 < len(data) and data[end + 1 : end + 2].isdigit())
-
-
-def _digits_valid(value: bytes) -> bool:
-    raw = value.decode()
-    digits = "".join(ch for ch in raw if ch.isdigit())
-    if len(digits) == 11:
-        return pii.luhn_ok(digits)  # the rest with what comes before (_not_a_vat)
-    prefixed = raw[:2].upper() == "IT"
-    return bool(
-        13 <= len(digits) <= 19
-        and not prefixed
-        and pii.luhn_ok(digits)
-        and pii._CARD_PREFIX.match(digits)
-    )
 
 
 def _digits_type(value: bytes) -> str:
@@ -190,15 +193,27 @@ _NOT_A_PHONE = re.compile(pii.NOT_A_PHONE.encode())
 def _not_a_phone(data: bytes, start: int, end: int) -> bool:
     if not _NOT_A_PHONE.match(data, start):
         return True
-    before = data[max(0, start - 24) : start].decode("latin-1")
-    return pii.run_number(before, data[start:end].decode("latin-1"))
+    before, after = _around(data, start, end)
+    return pii.of_a_program(before, data[start:end].decode("latin-1"), after)
 
 
-def _not_a_vat(data: bytes, start: int, end: int) -> bool:
+def _around(data: bytes, start: int, end: int) -> tuple[str, str]:
+    """The text on each side of a match, as much as the guard looks at.
+
+    Returns:
+        What is before it and what is after it.
+    """
+    before = data[max(0, start - 4 * pii.AROUND) : start].decode("utf-8", "replace")
+    after = data[end : end + 4 * pii.AROUND].decode("utf-8", "replace")
+    return before[-pii.AROUND :], after[: pii.AROUND]
+
+
+def _not_of_somebody(data: bytes, start: int, end: int) -> bool:
     value = data[start:end].decode("latin-1")
     if sum(c.isdigit() for c in value) != 11:
-        return False
-    return not pii.vat_number(data[max(0, start - 24) : start].decode("latin-1"), value)
+        return not pii.card_number(value)
+    before, after = _around(data, start, end)
+    return not pii.vat_number(before, value, after)
 
 
 def _landline_valid(value: bytes) -> bool:
@@ -256,8 +271,8 @@ DETECTORS: tuple[_Detector, ...] = (
         _WORD | frozenset(b".,/-"),
         _digits_end,
         cuts=b" ",
-        valid=_digits_valid,
-        refused=_not_a_vat,
+        refused=_not_of_somebody,
+        parts=True,
     ),
     _Detector(
         "phone",
@@ -323,18 +338,24 @@ def _matches(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
         if m is None:
             return
         start, end = m.span()
-        if start > 0 and data[start - 1] in d.not_before:
+        if start > 0 and data[start - 1] in d.not_before and not _a_sign(data, start - 1):
             # No match starts inside the same run: skip to where one could.
             pos = starts.after(start)
             continue
         # The longest end the guard's lookahead allows (what backtracking would settle on).
         hit = next(
-            (e for e in _ends(d, data, start, end) if _ends_ok(d, data, start, end, e)), None
+            (
+                e
+                for e in _ends(d, data, start, end)
+                if _ends_ok(d, data, start, end, e)
+                and not (d.parts and d.refused and d.refused(data, start, e))
+            ),
+            None,
         )
         if hit is None:
             pos = starts.after(start)
             continue
-        if d.refused is not None and d.refused(data, start, hit):
+        if d.refused is not None and not d.parts and d.refused(data, start, hit):
             pos = starts.after(start)
             continue
         if d.whole is not None:

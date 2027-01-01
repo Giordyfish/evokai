@@ -201,13 +201,17 @@ class Level:
         return dict(Counter(s.type for t in texts for s in self.spans(t)))
 
 
-def open_(policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None) -> Level | None:
+def open_(
+    policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None, *, chat: bool = False
+) -> Level | None:
     """The level a gateway's policy asks for, for one request.
 
     Args:
         policy: The gateway's effective policy.
         own: The person's own e-mail and name.
         memo: What was read before (the process's own by default).
+        chat: The texts are a chat's or a person's file, not a coding tool's: a number alone is
+            hidden when the local model takes it for somebody's.
 
     Returns:
         The level, or None at ``basic`` and when ``pii.model`` is off.
@@ -231,6 +235,7 @@ def open_(policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None
         closed=m.on_error == "closed",
         memo=memo or MEMO,
         code=True,
+        chat=chat,
     )
     return Level(extras, builtin, (*own, *(chosen.never if chosen else ())), words=chosen)
 

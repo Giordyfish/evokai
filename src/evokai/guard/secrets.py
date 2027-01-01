@@ -26,7 +26,7 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
     ("google_api_key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
     ("stripe_key", re.compile(r"\b(?:sk|rk|whsec)_(?:live|test)?_?[A-Za-z0-9]{20,}")),
     ("bearer_token", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{24,}=*")),
-    ("url_password", re.compile(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@]{1,64}:[^\s/@]{3,128}@")),
+    ("url_password", re.compile(r"(?i)\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@\"<>\]\\]{1,64}:[^\s/@]{3,128}@")),
     ("assigned_secret", re.compile(r"(?i)\b(?:password|passwd|pwd|secret|api[_-]?key|access[_-]?token|client[_-]?secret|private[_-]?key)\b\s*[:=]\s*['\"]?([^\s'\"<>]{8,})")),
 ]  # fmt: skip
 """(rule, pattern): the rule names a security event."""

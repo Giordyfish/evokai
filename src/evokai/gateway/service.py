@@ -1030,7 +1030,7 @@ class GatewayService:
                 policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
             )
         masking_all = out.mask is not None and checks.masks(policy)
-        level = levels.open_(policy, person.own())
+        level = levels.open_(policy, person.own(), chat=tool in typed.CHATS)
         # In monitor the level only counts: it must not change a request masked for its secrets.
         # Nor does it read a request masked only for the person's own words.
         reads = policy.enforced("pii.model") and (masking_all or out.mask is None)

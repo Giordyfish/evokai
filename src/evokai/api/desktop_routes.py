@@ -408,6 +408,17 @@ async def choose_words(body: OwnWords, desk: Desk, request: Request) -> dict[str
     return await desk.view()
 
 
+@router.put("/words/yours")
+async def leave_mine(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
+    """Leave the person's own e-mail and name as they are in Claude Code, or hide them there too.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.leave_mine(on=body.on)
+    return await desk.view()
+
+
 class PicturesChoice(BaseModel):
     """Whether the text of pictures is read."""
 
