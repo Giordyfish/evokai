@@ -8,6 +8,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Fixed
+
+- **After *Cancel* on a file, the chats stopped working for two minutes.** Evokai refused everything Claude, ChatGPT and the
+  others sent, as if each message had been cancelled, and while the question about a file was open their pages waited. Now
+  only that file does not go. It also happened when a file Evokai cannot read got no answer.
+- On Linux, the version started after an update, or after opening Evokai again while it was quitting, still used some files
+  of the version before, which stayed open until the next start.
+
 ## [0.25.0] - 2027-01-01
 
 ### Added

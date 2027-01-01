@@ -25,6 +25,7 @@ from starlette.responses import Response
 from evokai.desktop import files, service
 from evokai.gateway import instructions, marks, rules, uploads
 from evokai.gateway.service import GatewayPerson
+from evokai.gateway.typed import Typed
 from evokai.guard import documents
 from tests.test_desktop_chats import CHAT, Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
 from tests.test_desktop_service import Desk, _window, desk  # ruff: ignore[unused-import] (a fixture)
@@ -151,6 +152,24 @@ async def test_a_cancelled_file_does_not_go(
         r = await SITES[site](app, "offer.pdf", FILES["offer.pdf"])
     assert r.status_code == 403
     assert all(b"%PDF" not in s.body and b"JVBER" not in s.body for s in pc.up.seen)
+
+
+@pytest.mark.parametrize("name", ["offer.pdf", "a.png"])
+async def test_a_cancelled_file_stops_nothing_else(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    _window(pc.desk, monkeypatch, {"answer": "stop"})
+    others = [
+        "https://chatgpt.com/backend-api/conversation/init",
+        "https://chatgpt.com/backend-api/f/conversation/prepare",
+        "https://claude.ai/api/organizations/o1/chat_conversations",
+    ]
+    async with pc.app() as app:
+        r = await SITES["claude"](app, name, {**FILES, "a.png": PNG}[name])
+        assert r.status_code == 403
+        for url in others:
+            assert (await app.post(url, json={"name": "", "timezone": "x"})).status_code == 200, url
+        assert (await SITES["claude"](app, "b.txt", b"nothing to hide")).status_code == 200
 
 
 @pytest.mark.parametrize("site", SITES)
@@ -891,3 +910,15 @@ async def test_a_picture_given_to_a_chat_is_covered_when_pictures_are_read(
         assert (await SITES["claude"](app, "card.png", PNG)).status_code == 200
     assert _arrived(pc, "claude") == covered
     assert not _asked(said)
+
+
+async def test_a_question_about_a_file_holds_nothing_else() -> None:
+    typed = Typed()
+    typed.asking("me", (), held=True)
+    typed.asking("me", (" ",), held=True)
+    assert not await asyncio.wait_for(typed.cancelled("me", "any title", 0), 1)
+    typed.answered("me", (), cancelled=True)
+    typed.answered("me", ("", " "), cancelled=True)
+    assert not await typed.cancelled("me", "any title", 0)
+    typed.answered("me", ("", "write to Ada"), cancelled=True)
+    assert await typed.cancelled("me", "Title for: write to Ada", 0)

@@ -212,6 +212,10 @@ def _digest(key_id: str, text: str) -> str:
     return f"{key_id}:{said}"
 
 
+def _written(parts: Iterable[str]) -> tuple[str, ...]:
+    return tuple(said for p in parts if (said := p.strip()))
+
+
 class Typed:
     """What each person typed, and what they answered about it (in this process, for a while)."""
 
@@ -392,7 +396,9 @@ class Typed:
         now = time.monotonic()
         for k in [k for k, (at, _) in self._open.items() if at < now - WAITING_SECONDS]:
             self._open.pop(k)[1].set()
-        key = (key_id, tuple(p.strip() for p in parts))
+        if not (said := _written(parts)):
+            return  # a file, not a message
+        key = (key_id, said)
         _, event = self._open.get(key) or (now, asyncio.Event())
         self._open[key] = (math.inf if held else now, event)
 
@@ -404,7 +410,8 @@ class Typed:
             parts: Its texts.
             cancelled: The person chose not to send it.
         """
-        said = tuple(p.strip() for p in parts)
+        if not (said := _written(parts)):
+            return  # no words to look for: they would be found in every text
         if cancelled:
             before = self._cancelled.get(key_id) or ()
             self._cancelled.set(key_id, (*before[-4:], said))
