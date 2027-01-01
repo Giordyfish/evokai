@@ -354,7 +354,7 @@ of each tool is approved at a time. A list of tools is reused for up to five min
   content is defused. Datamarking (rewriting every space) is not used: it degrades the reading of JSON tool output.
 - **Personal data** (`pii.py`): codice fiscale (check letter, omocodia), partita IVA (checksum, and the tax office that gave it or a word that says so), IBAN (mod 97, any
   country), e-mail, phones (Italian mobile, landline with a
-  separator, international; not the end of a date or of a time, nor the number of a run or a process), payment cards (Luhn and an issuer prefix), and the application's
+  separator, international; not the end of a date or of a time, nor the number of a run, a size, a cell among numbers or a piece of a path), payment cards (Luhn, an issuer prefix and its length), and the application's
   [own identifiers](#application-identifiers). Tokens are `[CODICE_FISCALE_3f9a1c]`: a keyed hash of the value per
   conversation, stable across turns. Masks are `[CODICE_FISCALE]`. Identifiers and secrets are read as the text reads
   (`written.py`): after an escaped line end, tab or `\uXXXX` in JSON, or in JSON inside JSON, a value is found like

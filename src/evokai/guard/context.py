@@ -161,14 +161,6 @@ def of_a_thing(text: str, start: int, end: int, kind: str) -> bool:
 
 _CELL_START = re.compile(r"(?:\A|[\n\t|])[ ]{0,20}\Z|[,;\"'`\[]\Z")
 _CELL_END = re.compile(r"[ ]{0,20}(?:\Z|[\r\n\t|])|[,;\"'`\]]")
-_SOMEBODYS = re.compile(
-    r"\b(?:tel|t[eé]l[eé]f|phone|mobile|m[oó]vil|cell|handy|whatsapp|telegram|sms|fax|call|ring"
-    r"|dial|chiam|contatt|contact|appel|llam|anruf|ruf|zadzwo|numero di|number of|passport"
-    r"|passaport|patente|licen[cs]e|document|identit|tessera|badge|matricola|client|customer"
-    r"|utente|paziente|patient|conto|account|iban|ssn|social security|tax)",
-    re.I,
-)
-"""What says, near a number, that it is somebody's."""
 _PEOPLE = frozenset({"person_name", "email", "address", "birth_date"})
 _BY = 200
 """How far from a number somebody is named, in the same rows."""
@@ -188,21 +180,122 @@ def of_nobody(text: str, start: int, end: int, kind: str, hits: Iterable[Hit]) -
         hits: All that the model found in the text.
 
     Returns:
-        True for bare digits alone in a cell or a row, with nobody named and no word for it near.
+        True for bare digits with nobody named and no word for it near; for a phone, only alone in
+        a cell or a row.
         A number that starts with 0 is left to the model: an id does not.
     """
     value = text[start:end]
-    if kind not in _CODES or not value.isdigit() or value.startswith("0"):
+    bare = value.isdigit() or (kind != "phone" and "".join(value.split()).isdigit())
+    if kind not in _CODES or not bare or value.startswith("0"):
         return False
-    if not _CELL_START.search(text, max(0, start - 24), start) or not _CELL_END.match(text, end):
-        return False
+    alone = _CELL_START.search(text, max(0, start - 24), start) and _CELL_END.match(text, end)
+    if kind == "phone" and not alone:
+        return False  # the other kinds are never told by bare digits alone
     header = text[:start].partition("\n")[0]  # the titles of the columns
-    if _SOMEBODYS.search(text, max(0, start - _BY), min(len(text), end + 40)):
+    if pii.SOMEBODYS.search(text, max(0, start - _BY), min(len(text), end + 40)):
         return False
-    if _SOMEBODYS.search(header[:1000]):
+    if pii.SOMEBODYS.search(header[:1000]):
         return False
     for a, b, other in hits:
         between = text[b:start] if b <= start else text[end:a]
         if other in _PEOPLE and len(between) <= _BY and between.count("\n") <= 3:
             return False
     return True
+
+
+_AMOUNT = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
+A_HANDLE = re.compile(r"[a-z0-9]+(?:[-_/][a-z0-9]+)+")
+_ROAD = re.compile(
+    r"\b(?:via|viale|v\.le|piazza|p\.zza|piazzale|corso|c\.so|largo|vicolo|strada|borgo|contrada"
+    r"|localit[àa]|lungomare|street|st|road|rd|avenue|ave|lane|ln|drive|dr|square|sq|court|ct|blvd"
+    r"|boulevard|way|place|plaza|terrace|close|rue|all[ée]e|calle|avenida|rua|ul|platz|weg|hof)\b"
+    r"|stra(?:ß|ss)e|straat|gata",
+    re.I,
+)
+_ENDS_IN_A_YEAR = re.compile(r"[^\W\d]\s+(?:19|20)\d{2}\Z")
+_BIRTH = re.compile(
+    r"\b(?:nat[oaie]|nascita|born|birth\w*|dob|d\.o\.b|compleanno|compie|et[àa]|age|n[ée]+e?|geb\w*"
+    r"|nacid[oa]|nacimiento|naissance|urodz\w*)\b",
+    re.I,
+)
+_A_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+_RECENT = 2015
+_A_WORD = re.compile(r"[^\W\d_]{3}")
+_ACRONYMS = frozenset(
+    "HIV AIDS HCV HBV HPV ADHD ADD DSA BES PTSD OCD TSO MS ALS SLA BPCO CGIL CISL UIL UGL USB COBAS"
+    " M5S PD FDI FI LGBT LGBTQ LGBTQIA BDSM IVG".split()
+)
+"""The facts about somebody that are written in capitals alone."""
+
+
+def other_acronym(value: str) -> bool:
+    """Whether a value is only capitals, and not one of those that say something of somebody.
+
+    Returns:
+        True for «AWS» and «CI GPU», False for «HIV».
+    """
+    words = re.findall(r"\w+", value)
+    return value.upper() == value and not any(w in _ACRONYMS for w in words)
+
+
+_A_MONTH = re.compile(r"(?:19|20)\d\d-\d\d")
+_SOFTWARE = re.compile(
+    r"\b(?:playwright|github|gitlab|openai|chatgpt|claude code|(?:claude|docker) desktop|codex"
+    r"|copilot|javascript|typescript|postgres(?:ql)?|kubernetes|terraform|chrome|chromium|firefox"
+    r"|linux|ubuntu|debian|windows|android|azure|docker|nginx|redis|sqlite|webpack|vite|excel"
+    r"|powerpoint|outlook|onedrive|sharepoint|notion|tailscale|wordpress|evokai)\b",
+    re.I,
+)
+"""The names of programs that are nobody's name: what holds one is not a name («Ran Playwright»)."""
+POLITE = frozenset(
+    "grazie ciao buongiorno buonasera salve saluti cordiali prego oggetto verbale allegato nota"
+    " thanks thank hello regards dear subject attachment note desktop laptop server admin root user"
+    " users group staff system".split()
+)
+"""Words written with a capital that the local model takes for a name."""
+
+
+def misread(text: str, start: int, end: int, kind: str) -> bool:
+    """Whether what the local model read as somebody's cannot be so, by its shape and its place.
+
+    For the texts of a coding tool, which are paths, lists of files, dates and names of things.
+
+    Args:
+        text: The text.
+        start: Where the value starts.
+        end: Where it ends.
+        kind: What the model read in it.
+
+    Returns:
+        True when the value is something else.
+    """
+    value = text[start:end].strip(" \t\r\n`\"'")
+    before = text[max(0, start - pii.AROUND) : start]
+    after = text[end : end + pii.AROUND]
+    if kind == "phone":
+        few = sum(c.isdigit() for c in value) < 6 or _A_MONTH.fullmatch(value)
+        return bool(few) or pii.of_a_program(before, value, after)
+    if kind in _CODES:
+        told = pii.somebodys(before)
+        return not told and (_AMOUNT.fullmatch(value) is not None or pii.in_a_name(before, after))
+    if kind == "person_name":
+        words = value.split()
+        twice = len(words) > 1 and len({w for w in words if not w.isdigit()}) == 1
+        return (
+            twice
+            or _SOFTWARE.search(value) is not None
+            or A_HANDLE.fullmatch(value) is not None
+            or value.casefold() in POLITE
+        )
+    if kind == "address":
+        if _ENDS_IN_A_YEAR.search(value):
+            return True
+        if _ROAD.search(value):
+            return False
+        whole = any(c.isdigit() for c in value) and any(c.isspace() for c in value)
+        return not whole or not _A_WORD.search(value)
+    if kind == "birth_date":
+        year = _A_YEAR.search(value)
+        near = _BIRTH.search(text, max(0, start - _BY), min(len(text), end + _BY))
+        return near is None and year is not None and int(year[0]) >= _RECENT
+    return False

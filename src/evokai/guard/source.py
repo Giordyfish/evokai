@@ -56,6 +56,9 @@ _EXPRESSION = (
     # self.password, settings.database.password
     rf"(?:(?:{_HOLDER})(?:\??\.[A-Za-z_]{{1,40}})?\??\.(?i:{_NAME})"
     # os.environ[...], process.env.DB_PASSWORD
+    # $(pass show db), properties.secretName, row.client_secret, and the class of a pattern: [^"]
+    r"|\$\(.*|\[\^.*"
+    r"|(?=[\w.]*(?:[a-z][A-Z]|[a-z]_[a-z]))[A-Za-z_]{1,40}(?:\??\.[A-Za-z_]{1,40}){1,6}"
     r"|os\.environ\[?|(?:process|import\.meta)\.env\.[A-Z][A-Z0-9_]{0,60}"
     # ${DB_PASSWORD}, {password}
     rf"|\$\{{[A-Z][A-Z0-9_]{{1,60}}\}}|\{{(?:self\.)?(?i:{_NAME})\}}"

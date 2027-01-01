@@ -1078,7 +1078,7 @@ class ProxyService:
                 texts, unread = body.texts, bool(body.unread)
                 if body.unread:
                     stops = checks.unread(policy, "unread_content", record, {"kinds": body.unread})
-                level = levels.open_(policy, own)
+                level = levels.open_(policy, own, chat=True)
                 if level is not None:
                     level.note(body.texts)
                 block = checks.text_checks(
@@ -1349,7 +1349,7 @@ class ProxyService:
         policy = self._policy(gw, person, provider, found.surface)
         known, own = self.svc.guard.known_secrets, person.own()
         parts = list(found.parts or ())
-        level = levels.open_(policy, own)
+        level = levels.open_(policy, own, chat=True)
         if level is not None:
             await level.learn(parts, self.svc.guard.detector)
             if level.unchecked:

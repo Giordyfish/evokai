@@ -358,7 +358,7 @@ class DataCalls:
                 known=guard.known_secrets,
                 own=person.own(),
             )
-            level = levels.open_(policy, person.own())
+            level = levels.open_(policy, person.own(), chat=True)
             events, record = checks.event_rows(
                 gw.id, person.label, app.provider or DATA, offer.name
             )

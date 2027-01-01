@@ -169,14 +169,8 @@ def _digits_valid(value: bytes) -> bool:
     raw = value.decode()
     digits = "".join(ch for ch in raw if ch.isdigit())
     if len(digits) == 11:
-        return pii.luhn_ok(digits)  # the rest with what comes before (_not_a_vat)
-    prefixed = raw[:2].upper() == "IT"
-    return bool(
-        13 <= len(digits) <= 19
-        and not prefixed
-        and pii.luhn_ok(digits)
-        and pii._CARD_PREFIX.match(digits)
-    )
+        return pii.luhn_ok(digits)  # the rest with what comes before (_not_of_somebody)
+    return pii.card_number(raw, "")
 
 
 def _digits_type(value: bytes) -> str:
@@ -190,15 +184,27 @@ _NOT_A_PHONE = re.compile(pii.NOT_A_PHONE.encode())
 def _not_a_phone(data: bytes, start: int, end: int) -> bool:
     if not _NOT_A_PHONE.match(data, start):
         return True
-    before = data[max(0, start - 24) : start].decode("latin-1")
-    return pii.run_number(before, data[start:end].decode("latin-1"))
+    before, after = _around(data, start, end)
+    return pii.of_a_program(before, data[start:end].decode("latin-1"), after)
 
 
-def _not_a_vat(data: bytes, start: int, end: int) -> bool:
+def _around(data: bytes, start: int, end: int) -> tuple[str, str]:
+    """The text on each side of a match, as much as the guard looks at.
+
+    Returns:
+        What is before it and what is after it.
+    """
+    before = data[max(0, start - 4 * pii.AROUND) : start].decode("utf-8", "replace")
+    after = data[end : end + 4 * pii.AROUND].decode("utf-8", "replace")
+    return before[-pii.AROUND :], after[: pii.AROUND]
+
+
+def _not_of_somebody(data: bytes, start: int, end: int) -> bool:
     value = data[start:end].decode("latin-1")
     if sum(c.isdigit() for c in value) != 11:
-        return False
-    return not pii.vat_number(data[max(0, start - 24) : start].decode("latin-1"), value)
+        return not pii.card_number(value, data[end : end + 3].decode("latin-1"))
+    before, after = _around(data, start, end)
+    return not pii.vat_number(before, value, after)
 
 
 def _landline_valid(value: bytes) -> bool:
@@ -257,7 +263,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _digits_end,
         cuts=b" ",
         valid=_digits_valid,
-        refused=_not_a_vat,
+        refused=_not_of_somebody,
     ),
     _Detector(
         "phone",

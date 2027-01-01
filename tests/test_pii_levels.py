@@ -910,5 +910,8 @@ def test_the_ids_of_a_coding_tool_are_not_customer_codes() -> None:
     ):
         assert not found(value, code=True)
         assert found(value, code=False)
-    for value in ("C-20418", "AB12345678", "77120045"):
+    for value in ("C-20418", "AB12345678"):
         assert found(value, code=True)
+    # Bare digits are a customer's only when a word near says so.
+    assert not found("77120045", code=True)
+    assert found("77120045", code=False)

@@ -51,14 +51,20 @@ _CF = re.compile(
 )
 _IBAN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}(?![A-Za-z0-9])", re.I)
 _DIGITS = re.compile(r"(?<![\w.,/-])(?:IT ?)?\d(?:[ -]?\d){10,18}(?![\w/-]|[.,]\d)", re.I)
-_NOBODY = re.compile(r"(?i)(?:do[-_.]?not|no)[-_.]?reply@")
+_NOBODY = re.compile(
+    r"(?i)(?:(?:do[-_.]?not|no)[-_.]?reply|git)@|\d*[+.-]+@"
+    r"|[^@]+@[\w.-]+\.(?:service|socket|timer|slice|scope|mount|target)\Z"
+)
+"""``noreply@``, the account every repository is cloned with, a unit of systemd, and a decorator
+after the sign or the number of its line, as a diff and a search write it."""
 _EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
 NOT_A_PHONE = (
     r"(?!(?<=\b(?:19|20)\d\d[-./])\d\d[-./]\d\d\b)"  # 2026-(01-31)
     r"(?!(?<=\b\d\d[-.])\d\d[-.](?:19|20)\d\d\b)"  # 31-(01-2026)
+    r"(?!(?<=\b(?:19|20)\d\d[-./]\d\d[-./])\d\d\b)"  # 2026-01-(31 12-30-05)
     r"(?<!\d\d:\d\d:)(?<!:\d\d\.)"  # 00:26:(04.504229), 00:26:04.(504229)
     r"(?!(?<=\b\d{4}/)\d{6}\.\d)"  # 1231/(132512.123456), a program's log
-    r"(?<!\b1\d{9}\.)(?<!\b0\.)"  # the fraction of a time in seconds, or of a number
+    r"(?<!\b1\d{9}\.)(?<!\d{4}\.)(?<!\b0\.)"  # the fraction of a time in seconds, or of a number
 )
 """Where a phone does not begin: the rest of a date, of a time or of a number."""
 _PHONE = re.compile(
@@ -91,6 +97,106 @@ def run_number(before: str, value: str) -> bool:
     return value.isdigit() and bool(_RUN.search(before))
 
 
+SOMEBODYS = re.compile(
+    r"\b(?:tel|t[eé]l[eé]f|phone|mobile|m[oó]vil|cell|handy|whatsapp|wa\.me|telegram|sms|fax|call|ring"
+    r"|dial|chiam|contatt|contact|appel|llam|anruf|ruf|zadzwo|numero di|number of|passport"
+    r"|passaport|patente|licen[cs]e|document|identit|tessera|badge|matricola|client|customer"
+    r"|utente|paziente|patient|conto|account|iban|ssn|social security|tax)",
+    re.I,
+)
+"""What says, near a number, that it is somebody's."""
+AROUND = 80
+"""How much of the text on each side of a number says what it is."""
+_CHAT_LINK = re.compile(r"wa\.me|whatsapp|t\.me|phone|tel", re.I)
+_BESIDE = 30
+"""How near a word must be to say that a number in a path or in a name is a phone."""
+_BREAK = r"\s\"'`,;:<>(){}|=\[\]"
+_LEFT = re.compile(rf"[^{_BREAK}]*\Z")
+_RIGHT = re.compile(rf"[^{_BREAK}]*")
+_IN_A_PATH = re.compile(r"[^\W\d_][^/\\]*[/\\]|[/\\][^/\\]*[^\W\d_]")
+_FILE = re.compile(
+    r"[\w.-]*\.(?:png|jpe?g|gif|webp|svg|heic|pdf|docx?|xlsx?|pptx?|csv|json|xml|html?|txt|log"
+    r"|patch|diff|zip|t?gz|tar|md|ya?ml|sql|db|mp[34]|mov|wav|bin|tmp|bak|py|[jt]sx?|lock)\b",
+    re.I,
+)
+_MEASURE = re.compile(
+    r"\s?(?:bytes?|[KMGT]i?B|ms|rows?|righe|lines?|texts?|tokens?|records?|events?)\b"
+)
+_COLUMN_BEFORE = re.compile(r"(?:^|\s)(\d[\d.,]*%?)[ \t]{2,}\Z")
+_COLUMN_AFTER = re.compile(r"[ \t]{2,}(\d[\d.,]*%?)(?:[ \t]{2,}(\d[\d.,]*%?))?(?=\s|\Z)")
+_LIKE_A_PHONE = re.compile(r"[03]\d{8,9}")
+_RANGE = re.compile(r"0(\d{2,3})-0(\d{2,3})")
+
+
+def in_a_name(before: str, after: str) -> bool:
+    """Whether what is between two texts is a piece of a path, of an address or of a file's name.
+
+    Args:
+        before: The text just before it.
+        after: The text just after it.
+
+    Returns:
+        True for the number in ``/tmp/run/3331234567/out`` and in ``copy-3331234567.png``.
+    """
+    left, right = _LEFT.search(before), _RIGHT.match(after)
+    a, b = left[0] if left else "", right[0] if right else ""
+    return bool(_IN_A_PATH.search(f"{a}0{b}") or _FILE.match(b))
+
+
+def _among_numbers(before: str, after: str) -> bool:
+    """Whether a number stands in a row of numbers, in columns, that are not all phones.
+
+    Returns:
+        True with two other numbers beside it, one of them of another shape.
+    """
+    left, right = _COLUMN_BEFORE.search(before), _COLUMN_AFTER.match(after)
+    beside = [m for m in (left and left[1], *(right.groups() if right else ())) if m]
+    return len(beside) > 1 and not all(_LIKE_A_PHONE.fullmatch(x) for x in beside)
+
+
+def somebodys(before: str) -> bool:
+    """Whether the words before a number say that it is somebody's.
+
+    The names of the folders of a path do not (``/var/cache/client_temp/``), a link to a chat does
+    (``wa.me/``).
+
+    Returns:
+        True when they do.
+    """
+    left = _LEFT.search(before)
+    path = left is not None and "/" in left[0] and not _CHAT_LINK.search(left[0])
+    return SOMEBODYS.search(before[: left.start()] if left and path else before) is not None
+
+
+def of_a_program(before: str, value: str, after: str) -> bool:
+    """Whether a number shaped like a phone is one of those a program writes.
+
+    Args:
+        before: The text just before it (``AROUND`` characters are enough).
+        value: The number as written.
+        after: The text just after it.
+
+    Returns:
+        True for the number of a run, a piece of a path or of a file's name, a size, a cell among
+        other numbers, a range (``0033-0034``); False when a word near says that it is a phone.
+    """
+    if run_number(before, value):
+        return True
+    if value.startswith("+") or somebodys(before[-_BESIDE:]):
+        return False
+    if (both := _RANGE.fullmatch(value)) and len(both[1]) == len(both[2]):
+        return True
+    if in_a_name(before, after) or before.endswith("sha256:"):
+        return True
+    if not value.isdigit():
+        return False
+    if re.search(r"\d-\Z", before) and re.match(r"-\d", after):
+        return True
+    if SOMEBODYS.search(before):
+        return False
+    return _among_numbers(before, after) or _MEASURE.match(after) is not None
+
+
 _OFFICES = frozenset({*range(1, 101), 120, 121, 888, 999})
 """The tax offices that gave a VAT number: its digits from the eighth to the tenth."""
 _VAT = re.compile(
@@ -101,15 +207,22 @@ _VAT = re.compile(
 """What introduces a VAT number, or the number another country gives to a taxpayer."""
 
 
-def vat_number(before: str, value: str) -> bool:
+_STATUS = re.compile(
+    r"\b(?:in_progress|completed|queued|success|failure|cancelled|skipped|pending|running)\b"
+)
+"""How the lists of a program's runs say how each one went."""
+
+
+def vat_number(before: str, value: str, after: str = "") -> bool:
     """Whether eleven digits are an Italian VAT number, and not the id of something.
 
     One number in ten passes the checksum: the id of a run or of a row does, by chance. A VAT
     number also names the office that gave it, or is introduced as one.
 
     Args:
-        before: The text just before it (24 characters are enough).
+        before: The text just before it (``AROUND`` characters are enough).
         value: The number as written, with its separators and «IT» if any.
+        after: The text just after it.
 
     Returns:
         True for a VAT number.
@@ -118,7 +231,41 @@ def vat_number(before: str, value: str) -> bool:
     if len(digits) != 11 or not luhn_ok(digits) or run_number(before, value):
         return False
     named = value[:2].upper() == "IT" or _VAT.search(before) is not None
-    return named or int(digits[7:10]) in _OFFICES
+    if named:
+        return True
+    row = before.rpartition("\n")[2] + "#" + after.partition("\n")[0]
+    return int(digits[7:10]) in _OFFICES and not ("\t" in row and _STATUS.search(row))
+
+
+_CARD_SIZES = (
+    (re.compile(r"4"), (16, 19)),
+    (re.compile(r"5[1-5]|2[2-7]"), (16,)),
+    (re.compile(r"3[47]"), (15,)),
+    (re.compile(r"3[068]"), (14, 16, 19)),
+    (re.compile(r"35|6011|65|62"), (16, 17, 18, 19)),
+)
+"""How many digits the cards of each network have."""
+_A_DAY = re.compile(r"(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)")
+_AN_HOUR = re.compile(r":\d\d")
+
+
+def card_number(value: str, after: str) -> bool:
+    """Whether a number is a payment card's.
+
+    Args:
+        value: The number as written.
+        after: The text just after it.
+
+    Returns:
+        True when its checksum holds, a network has cards so long that start so, and it is not a
+        size and a date of a list of files (``4096 2026-01-31 12:30``), which passes by chance.
+    """
+    digits = re.sub(r"\D", "", value)
+    if value[:2].upper() == "IT" or not luhn_ok(digits):
+        return False
+    if _A_DAY.search(value) or _AN_HOUR.match(after):
+        return False
+    return any(p.match(digits) and len(digits) in sizes for p, sizes in _CARD_SIZES)
 
 
 _DATE = re.compile(r"\d{2}([ .-])\d{2}\1\d{2}(?:\d{2})?")
@@ -175,7 +322,6 @@ _CF_EVEN = {
     **{str(d): d for d in range(10)},
     **{c: i for i, c in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ")},
 }
-_CARD_PREFIX = re.compile(r"^(?:4|5[1-5]|2[2-7]|3[47]|3[068]|35|6011|65|62)")
 _LABELS = {
     "codice_fiscale": "CODICE_FISCALE",
     "partita_iva": "PARTITA_IVA",
@@ -412,16 +558,10 @@ def _digit_spans(text: str) -> list[Span]:
     out = []
     for m in _DIGITS.finditer(text):
         raw = m.group(0)
-        digits = re.sub(r"\D", "", raw)
-        prefixed = raw[:2].upper() == "IT"
-        if vat_number(text[max(0, m.start() - 24) : m.start()], raw):
+        near = text[max(0, m.start() - AROUND) : m.start()], raw, text[m.end() : m.end() + AROUND]
+        if vat_number(*near):
             out.append(Span(m.start(), m.end(), "partita_iva", raw))
-        elif (
-            13 <= len(digits) <= 19
-            and not prefixed
-            and luhn_ok(digits)
-            and _CARD_PREFIX.match(digits)
-        ):
+        elif card_number(raw, text[m.end() : m.end() + 3]):
             out.append(Span(m.start(), m.end(), "card", raw))
     return out
 
@@ -653,7 +793,11 @@ def _ranked(
             for m in [*_PHONE.finditer(text), *_LANDLINE.finditer(text)]
             if not any(a <= m.start() and m.end() <= b for a, b in ids)
             and (m.re is _PHONE or _landline_ok(m.group(0)))
-            and not run_number(text[max(0, m.start() - 24) : m.start()], m.group(0))
+            and not of_a_program(
+                text[max(0, m.start() - AROUND) : m.start()],
+                m.group(0),
+                text[m.end() : m.end() + AROUND],
+            )
         ]
     return ranked
 
