@@ -207,7 +207,7 @@ _AMOUNT = re.compile(r"\d{1,3}(?:[.,]\d{3})+")
 A_HANDLE = re.compile(r"[a-z0-9]+(?:[-_/][a-z0-9]+)+")
 _ROAD = re.compile(
     r"\b(?:via|viale|v\.le|piazza|p\.zza|piazzale|corso|c\.so|largo|vicolo|strada|borgo|contrada"
-    r"|localit[àa]|lungomare|street|st|road|rd|avenue|ave|lane|ln|drive|dr|square|sq|court|ct|blvd"
+    r"|localit[àa]|lungomare|cascina|podere|villa|frazione|vico|salita|traversa|street|st|road|rd|avenue|ave|lane|ln|drive|dr|square|sq|court|ct|blvd"
     r"|boulevard|way|place|plaza|terrace|close|rue|all[ée]e|calle|avenida|rua|ul|platz|weg|hof)\b"
     r"|stra(?:ß|ss)e|straat|gata",
     re.I,
@@ -223,9 +223,12 @@ _RECENT = 2015
 _A_WORD = re.compile(r"[^\W\d_]{3}")
 _ACRONYMS = frozenset(
     "HIV AIDS HCV HBV HPV ADHD ADD DSA BES PTSD OCD TSO MS ALS SLA BPCO CGIL CISL UIL UGL USB COBAS"
-    " M5S PD FDI FI LGBT LGBTQ LGBTQIA BDSM IVG".split()
+    " M5S PD FDI FI LGBT LGBTQ LGBTQIA BDSM IVG COVID ASMA GAY TRANS EBREO EBREA SIDA TBC".split()
 )
 """The facts about somebody that are written in capitals alone."""
+
+
+_LONGEST_ACRONYM = 5
 
 
 def other_acronym(value: str) -> bool:
@@ -235,14 +238,15 @@ def other_acronym(value: str) -> bool:
         True for «AWS» and «CI GPU», False for «HIV».
     """
     words = re.findall(r"\w+", value)
-    return value.upper() == value and not any(w in _ACRONYMS for w in words)
+    short = all(len(w) <= _LONGEST_ACRONYM for w in words)  # «EPATITE C» is a word, in capitals
+    return short and value.upper() == value and not any(w in _ACRONYMS for w in words)
 
 
 _A_MONTH = re.compile(r"(?:19|20)\d\d-\d\d")
 _SOFTWARE = re.compile(
     r"\b(?:playwright|github|gitlab|openai|chatgpt|claude code|(?:claude|docker) desktop|codex"
     r"|copilot|javascript|typescript|postgres(?:ql)?|kubernetes|terraform|chrome|chromium|firefox"
-    r"|linux|ubuntu|debian|windows|android|azure|docker|nginx|redis|sqlite|webpack|vite|excel"
+    r"|linux|ubuntu|debian|windows|android|azure|docker|nginx|redis|sqlite|webpack|excel"
     r"|powerpoint|outlook|onedrive|sharepoint|notion|tailscale|wordpress|evokai)\b",
     re.I,
 )
@@ -277,10 +281,13 @@ def misread(text: str, start: int, end: int, kind: str) -> bool:
         return bool(few) or pii.of_a_program(before, value, after)
     if kind in _CODES:
         told = pii.somebodys(before)
-        return not told and (_AMOUNT.fullmatch(value) is not None or pii.in_a_name(before, after))
+        return not told and (
+            _AMOUNT.fullmatch(value) is not None or pii.in_a_name(before, value, after)
+        )
     if kind == "person_name":
         words = value.split()
         twice = len(words) > 1 and len({w for w in words if not w.isdigit()}) == 1
+        twice = twice and value.islower()  # «root root», not «Li Li»
         return (
             twice
             or _SOFTWARE.search(value) is not None
@@ -288,10 +295,10 @@ def misread(text: str, start: int, end: int, kind: str) -> bool:
             or value.casefold() in POLITE
         )
     if kind == "address":
-        if _ENDS_IN_A_YEAR.search(value):
-            return True
         if _ROAD.search(value):
             return False
+        if _ENDS_IN_A_YEAR.search(value):
+            return True
         whole = any(c.isdigit() for c in value) and any(c.isspace() for c in value)
         return not whole or not _A_WORD.search(value)
     if kind == "birth_date":

@@ -1,9 +1,10 @@
 """Who the person at this computer is, as Claude Code already tells its provider.
 
 Claude Code writes by itself, at the start of a conversation, the e-mail of the account it is signed
-in with and the name in Git's settings. The provider has that account, so hiding them protects
-nobody and announces something at every conversation. They are read here, from the files of Claude
-Code and of Git, and go as they are in Claude Code alone (``Own.hold``).
+in with and the name in Git's settings, whose e-mail goes with it in every commit. The provider has
+that account, so hiding them protects nobody and announces something at every conversation. They are
+read here, from the files of Claude Code and of Git, and go as they are in Claude Code alone
+(``Own.hold``).
 
 Git's settings are read from their file: on a Mac without Apple's tools the ``git`` command opens a
 window that asks to install them.
@@ -45,7 +46,7 @@ def _account(env: Mapping[str, str]) -> list[str]:
     path = (Path(folder) if folder else Path.home()) / ".claude.json"
     try:
         data = json.loads(_text(path))
-    except ValueError:
+    except (ValueError, RecursionError):
         return []
     said = data.get("oauthAccount") if isinstance(data, dict) else None
     if not isinstance(said, dict):

@@ -30,6 +30,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   - as a secret: an expression that fetches it (`secret=$(pass show db)`, `row.client_secret`);
   - as a fact about somebody or a birth: an acronym (`AWS`), an amount of memory, the date of a decision.
 - The address of a GitHub repository was hidden as somebody's user name: now only a person's page is.
+- **Some values went out as written.** At the *basic* level, a phone or an e-mail address right after an emoji (`📞333...`); at
+  *basic* and *light*, a payment card right after an hour (`10:22 4111...`). They are hidden now.
 
 ## [0.25.1] - 2027-01-01
 

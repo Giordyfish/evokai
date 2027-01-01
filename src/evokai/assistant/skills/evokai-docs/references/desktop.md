@@ -128,9 +128,9 @@ before the message, and are not read. How it works and its limits are in [Text i
 - **Never hide**: your company, a product, your own e-mail or phone number. It stays as written, also inside something a level
   would hide. A password or an access key is hidden all the same: only a yes about that one lets it go.
 
-Claude Code writes two values by itself in almost every conversation: the e-mail of the account it is signed in with, and the
-name in Git's settings. Its provider has that account already, so **in Claude Code** your own e-mail and full name go as they
-are, and nothing is announced about them. Evokai reads them from Claude Code's file (`.claude.json`) and from Git's, again every
+Claude Code writes by itself, in almost every conversation, the e-mail of the account it is signed in with and the name in Git's
+settings. Its provider has that account already, so **in Claude Code** they go as they are and nothing is announced about them:
+the e-mail and the full name of the account, and the name and the e-mail of Git. Evokai reads them from Claude Code's file (`.claude.json`) and from Git's, again every
 minute, and the page shows which they are. Everybody else's stay hidden, and so do yours in every other AI. Turn the switch off to
 hide them there too; a word you put in *Always hide* is hidden all the same.
 

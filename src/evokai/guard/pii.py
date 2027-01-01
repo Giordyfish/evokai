@@ -64,7 +64,8 @@ NOT_A_PHONE = (
     r"(?!(?<=\b(?:19|20)\d\d[-./]\d\d[-./])\d\d\b)"  # 2026-01-(31 12-30-05)
     r"(?<!\d\d:\d\d:)(?<!:\d\d\.)"  # 00:26:(04.504229), 00:26:04.(504229)
     r"(?!(?<=\b\d{4}/)\d{6}\.\d)"  # 1231/(132512.123456), a program's log
-    r"(?<!\b1\d{9}\.)(?<!\d{4}\.)(?<!\b0\.)"  # the fraction of a time in seconds, or of a number
+    r"(?!(?:(?<=\b1\d{9}\.)|(?<=\d{4}\.)|(?<=\b0\.))\d)"
+    # the fraction of a time in seconds, or of a number
 )
 """Where a phone does not begin: the rest of a date, of a time or of a number."""
 _PHONE = re.compile(
@@ -101,7 +102,9 @@ SOMEBODYS = re.compile(
     r"\b(?:tel|t[eé]l[eé]f|phone|mobile|m[oó]vil|cell|handy|whatsapp|wa\.me|telegram|sms|fax|call|ring"
     r"|dial|chiam|contatt|contact|appel|llam|anruf|ruf|zadzwo|numero di|number of|passport"
     r"|passaport|patente|licen[cs]e|document|identit|tessera|badge|matricola|client|customer"
-    r"|utente|paziente|patient|conto|account|iban|ssn|social security|tax)",
+    r"|utente|paziente|patient|conto|account|iban|ssn|social security|tax"
+    r"|(?:dni|nhs|cie|pesel|nif|nie)\b"
+    r"|acc(?:t|\.| no\b| n\b|\s?#))",
     re.I,
 )
 """What says, near a number, that it is somebody's."""
@@ -114,41 +117,58 @@ _BREAK = r"\s\"'`,;:<>(){}|=\[\]"
 _LEFT = re.compile(rf"[^{_BREAK}]*\Z")
 _RIGHT = re.compile(rf"[^{_BREAK}]*")
 _IN_A_PATH = re.compile(r"[^\W\d_][^/\\]*[/\\]|[/\\][^/\\]*[^\W\d_]")
+_OF_PEOPLE = re.compile(
+    r"(?:\A|[/\\])(?:clienti?|customers?|clients?|utent[ei]|users?|people|persone|contatt[oi]"
+    r"|contacts?|rubrica|pazienti?|patients?|tel|telefon[oi]|(?:tele)?phones?|mobile|cell\w*|fax"
+    r"|sms|call|whatsapp)[/\\]\Z",
+    re.I,
+)
+"""The folder of a path whose names may be the numbers of people (``/customers/``)."""
 _FILE = re.compile(
     r"[\w.-]*\.(?:png|jpe?g|gif|webp|svg|heic|pdf|docx?|xlsx?|pptx?|csv|json|xml|html?|txt|log"
     r"|patch|diff|zip|t?gz|tar|md|ya?ml|sql|db|mp[34]|mov|wav|bin|tmp|bak|py|[jt]sx?|lock)\b",
     re.I,
 )
-_MEASURE = re.compile(
-    r"\s?(?:bytes?|[KMGT]i?B|ms|rows?|righe|lines?|texts?|tokens?|records?|events?)\b"
-)
+_MEASURE = re.compile(r"[ \t]?(?:bytes?|[KMGT]i?B|ms|rows?|righe|tokens?|records?|events?)\b")
 _COLUMN_BEFORE = re.compile(r"(?:^|\s)(\d[\d.,]*%?)[ \t]{2,}\Z")
 _COLUMN_AFTER = re.compile(r"[ \t]{2,}(\d[\d.,]*%?)(?:[ \t]{2,}(\d[\d.,]*%?))?(?=\s|\Z)")
-_LIKE_A_PHONE = re.compile(r"[03]\d{8,9}")
+_LIKE_A_PHONE = re.compile(r"3[2-9]\d{8}|0\d{8,10}")
+"""An Italian number with all its digits: a size or an id is seldom so long and begins so."""
 _RANGE = re.compile(r"0(\d{2,3})-0(\d{2,3})")
 
 
-def in_a_name(before: str, after: str) -> bool:
+def in_a_name(before: str, value: str, after: str) -> bool:
     """Whether what is between two texts is a piece of a path, of an address or of a file's name.
 
     Args:
         before: The text just before it.
+        value: The number as written.
         after: The text just after it.
 
     Returns:
-        True for the number in ``/tmp/run/3331234567/out`` and in ``copy-3331234567.png``.
+        True for the number in ``/tmp/run/3331234567/out`` and in ``3331234567-a.png``.
     """
+    said = re.sub(r"\D", "", value)
     left, right = _LEFT.search(before), _RIGHT.match(after)
     a, b = left[0] if left else "", right[0] if right else ""
-    return bool(_IN_A_PATH.search(f"{a}0{b}") or _FILE.match(b))
+    if name := _FILE.match(b):
+        # A screenshot has a number too, seldom a whole one: «Rossi-333....pdf» is somebody's.
+        last = name[0].startswith(".") and name[0].count(".") == 1
+        return not (last and _LIKE_A_PHONE.fullmatch(said) and not re.search(r"\d", a))
+    # A slash or two also divide a name from its number: «Rossi/333...», «Rossi/333.../Milano».
+    path = f"{a}0{b}"
+    whole = path[0] in "/\\.~" or "://" in path or len(re.findall(r"[/\\]+", path)) > 2
+    return whole and not _OF_PEOPLE.search(a) and _IN_A_PATH.search(path) is not None
 
 
-def _among_numbers(before: str, after: str) -> bool:
+def _among_numbers(before: str, value: str, after: str) -> bool:
     """Whether a number stands in a row of numbers, in columns, that are not all phones.
 
     Returns:
         True with two other numbers beside it, one of them of another shape.
     """
+    if _LIKE_A_PHONE.fullmatch(value):
+        return False
     left, right = _COLUMN_BEFORE.search(before), _COLUMN_AFTER.match(after)
     beside = [m for m in (left and left[1], *(right.groups() if right else ())) if m]
     return len(beside) > 1 and not all(_LIKE_A_PHONE.fullmatch(x) for x in beside)
@@ -182,11 +202,11 @@ def of_a_program(before: str, value: str, after: str) -> bool:
     """
     if run_number(before, value):
         return True
-    if value.startswith("+") or somebodys(before[-_BESIDE:]):
-        return False
     if (both := _RANGE.fullmatch(value)) and len(both[1]) == len(both[2]):
-        return True
-    if in_a_name(before, after) or before.endswith("sha256:"):
+        return not somebodys(before[-_BESIDE:])
+    if value.startswith(("+", "00")) or somebodys(before[-_BESIDE:]):
+        return False
+    if in_a_name(before, value, after) or before.endswith("sha256:"):
         return True
     if not value.isdigit():
         return False
@@ -194,7 +214,7 @@ def of_a_program(before: str, value: str, after: str) -> bool:
         return True
     if SOMEBODYS.search(before):
         return False
-    return _among_numbers(before, after) or _MEASURE.match(after) is not None
+    return _among_numbers(before, value, after) or _MEASURE.match(after) is not None
 
 
 _OFFICES = frozenset({*range(1, 101), 120, 121, 888, 999})
@@ -207,10 +227,11 @@ _VAT = re.compile(
 """What introduces a VAT number, or the number another country gives to a taxpayer."""
 
 
-_STATUS = re.compile(
-    r"\b(?:in_progress|completed|queued|success|failure|cancelled|skipped|pending|running)\b"
+_STARTED_BY = re.compile(
+    r"\t(?:push|pull_request(?:_target)?|workflow_[a-z]+|schedule|merge_group|dynamic)\t"
+    r"|\A(?:in_progress|queued)\t"
 )
-"""How the lists of a program's runs say how each one went."""
+"""What started each of a program's runs, in their list."""
 
 
 def vat_number(before: str, value: str, after: str = "") -> bool:
@@ -234,7 +255,7 @@ def vat_number(before: str, value: str, after: str = "") -> bool:
     if named:
         return True
     row = before.rpartition("\n")[2] + "#" + after.partition("\n")[0]
-    return int(digits[7:10]) in _OFFICES and not ("\t" in row and _STATUS.search(row))
+    return int(digits[7:10]) in _OFFICES and not ("\t" in row and _STARTED_BY.search(row))
 
 
 _CARD_SIZES = (
@@ -246,15 +267,13 @@ _CARD_SIZES = (
 )
 """How many digits the cards of each network have."""
 _A_DAY = re.compile(r"(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)")
-_AN_HOUR = re.compile(r":\d\d")
 
 
-def card_number(value: str, after: str) -> bool:
+def card_number(value: str) -> bool:
     """Whether a number is a payment card's.
 
     Args:
         value: The number as written.
-        after: The text just after it.
 
     Returns:
         True when its checksum holds, a network has cards so long that start so, and it is not a
@@ -263,7 +282,7 @@ def card_number(value: str, after: str) -> bool:
     digits = re.sub(r"\D", "", value)
     if value[:2].upper() == "IT" or not luhn_ok(digits):
         return False
-    if _A_DAY.search(value) or _AN_HOUR.match(after):
+    if _A_DAY.search(value):
         return False
     return any(p.match(digits) and len(digits) in sizes for p, sizes in _CARD_SIZES)
 
@@ -555,15 +574,34 @@ def _labels(identifiers: Sequence[Identifier]) -> dict[str, str]:
 
 
 def _digit_spans(text: str) -> list[Span]:
-    out = []
-    for m in _DIGITS.finditer(text):
-        raw = m.group(0)
-        near = text[max(0, m.start() - AROUND) : m.start()], raw, text[m.end() : m.end() + AROUND]
-        if vat_number(*near):
-            out.append(Span(m.start(), m.end(), "partita_iva", raw))
-        elif card_number(raw, text[m.end() : m.end() + 3]):
-            out.append(Span(m.start(), m.end(), "card", raw))
+    out: list[Span] = []
+    at = 0
+    while m := _DIGITS.search(text, at):
+        start, at = m.start(), m.end()
+        if found := _first_number(text, start, at):
+            out.append(found)
+            at = found.end
+        elif gap := m.group(0).find(" ", 1) + 1:
+            at = start + gap  # «10:22 4111 ...»: the number may begin after an hour
     return out
+
+
+def _first_number(text: str, start: int, end: int) -> Span | None:
+    """The VAT number or the card at the start of a run of digits, which may hold more after it.
+
+    Returns:
+        The whole run when it is one, else the longest part of it that ends before a space
+        («4111 1111 1111 1111 3 rows»).
+    """
+    while end > start:
+        raw = text[start:end]
+        if vat_number(text[max(0, start - AROUND) : start], raw, text[end : end + AROUND]):
+            return Span(start, end, "partita_iva", raw)
+        if card_number(raw):
+            return Span(start, end, "card", raw)
+        cut = raw.rfind(" ")
+        end = start + cut if cut > 0 else start
+    return None
 
 
 _IBAN_COUNTRIES = (

@@ -140,10 +140,13 @@ def _coords_ok(value: str) -> bool:
 
 
 _BY_MEANS = re.compile(
-    r"(?-i:via)\s+(?:(?-i:[A-Z][A-Z0-9]+\b)|(?:the|proxy|https?|api|ssh|tcp|udp|rest|port|porta|docker"
+    r"(?-i:via)\s+(?:(?-i:(?:HTTPS?|API|REST|SSH|S?FTP|TCP|UDP|DNS|SQL|SMTP|IMAP|MCP|CLI|VPN|LAN|USB|GPU"
+    r"|CPU|NFS|SSE|RPC|GRPC|CDN|NAT|PR|CI|SSO|OIDC|SAML|LDAP|JSON|CSV|XML|PDF|PAC|ENV|NVENC)\b"
+    r"|[A-Z][A-Z0-9]*(?:_[A-Z0-9_]*|\d[A-Z0-9]*)\b)"
+    r"|ports?\s*\d|porta\s*\d|(?:the|proxy|https?|api|ssh|tcp|udp|rest|docker"
     r"|curl|cli|gateway|tunnel|vpn|script|hook|cron|socket|stdin|stdout|mcp|npm|uv|pip|git|gh|lan"
     r"|wifi|usb|pr|issue|sql|task|job|batch|step|phase|wave|round|test|tests|patch|release)\b"
-    r"|[^\n]*[a-z][^\S\n]*\n)"
+    r"|(?:[^\n]*\s)?[a-z][\w'’-]*[^\S\n]*\n)"
 )
 """«via HTTP 200», «via proxy 443»: by means of it. A street is not cut by a line end before its
 number either."""
@@ -153,7 +156,8 @@ _NOT_A_ROAD = re.compile(
     re.I,
 )
 _YEAR = re.compile(r"(?:19|20)\d{2}\Z")
-_VERSION = re.compile(r"\d\.\d")
+_VERSION = re.compile(r"\d(?:\.\d{1,3})+(?!\d)")
+"""«2027.1.3»; not a number and the postcode after it («12.20121 Milano»)."""
 
 
 _GLUED = re.compile(r"[^\W\d]\d{1,4}\w?\Z")
@@ -714,6 +718,12 @@ def _telling(kind: str, name: str) -> bool:
 _MEMBER = re.compile(r"\s*[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+\s*[\])};,]*\s*")
 _SENTENCE = 6
 """Words from which what follows «Password:» is a sentence about it."""
+_SMALL = re.compile(
+    r"\b(?:the|is|are|in|of|to|for|and|on|at|your|our|you|it|see|ask|with|from|by|è|il|la|lo|nel"
+    r"|nella|del|della|di|da|per|con|si|tuo|tua|suo|una?|le|al|alla|non|se|che|sul|sulla)\b",
+    re.I,
+)
+"""The small words of a sentence: a passphrase of six words has none, or one."""
 
 
 def _not_a_value(kind: str, line: str) -> bool:
@@ -729,12 +739,22 @@ def _not_a_value(kind: str, line: str) -> bool:
     return (
         kind == "credential"
         and len(words) >= _SENTENCE
+        and len(_SMALL.findall(line)) > 1
         and not any(
             (any(c.isdigit() for c in w) and any(c.isalpha() for c in w))
             or re.search(r"\w[^\w'’.-]\w", w)
             for w in words
         )
     )
+
+
+_TECHNICAL = (
+    r"(?:TOKEN|KEY|SECRET|PASSWORD|URL|URI|HOST|PORT|ID|DIR|PATH|HOME|ENV|API|VERSION|MODE|DB|CONFIG"
+    r"|TIMEOUT|DSN|BUCKET|REGION|DEBUG)"
+)
+_SETTING = re.compile(rf"_(?:[A-Z0-9]+_)*{_TECHNICAL}(?![A-Za-z0-9])")
+_VARIABLE = re.compile(rf"(?<![A-Za-z0-9])(?:[A-Z0-9]+_)*{_TECHNICAL}_(?:[A-Z0-9]+_)*[A-Z]+\Z")
+"""A variable in capitals around a name: ``ROSA_TOKEN`` and ``API_ROSA``, not ``CV_ROSSI``."""
 
 
 def _read(view: View) -> str:
@@ -1321,7 +1341,7 @@ class Extras:
                 continue
             if self.code and not self.chat and context.of_nobody(part.text, start, b, kind, hits):
                 continue
-            if self.code and context.misread(part.text, start, b, kind):
+            if self.code and not self.chat and context.misread(part.text, start, b, kind):
                 continue
             # The key of «user=olivia@...» is not in the value.
             a = max(start, part.text.rfind("=", start, b) + 1) if kind == "email" else start
@@ -1383,10 +1403,9 @@ class Extras:
             and for a piece of a variable in capitals (``ROSA_TOKEN``).
         """
         value = s.value
-        if value.isupper() and "_" in (
-            text[max(0, s.start - 1) : s.start],
-            text[s.end : s.end + 1],
-        ):
+        if value.isupper() and _VARIABLE.search(text, max(0, s.start - 60), s.end):
+            return True
+        if value.isupper() and _SETTING.match(text, s.end):
             return True
         return context.A_HANDLE.fullmatch(value) is not None and not self._keep.isdisjoint(
             _words(value)

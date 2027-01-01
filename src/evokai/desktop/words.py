@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from evokai import policies
@@ -45,6 +45,7 @@ class Own:
     desk: Any
     yours: tuple[str, ...] = ()
     """What Claude Code's provider knows of the person, as last read."""
+    _one: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def kept(self) -> Words:
         """The words as the person wrote them.
@@ -63,6 +64,10 @@ class Own:
 
     async def hold(self, gw: m.Application) -> None:
         """Give the words that hold now to the guard."""
+        async with self._one:  # an older call never ends after a newer one
+            await self._hold(gw)
+
+    async def _hold(self, gw: m.Application) -> None:
         await self._adopt(gw)
         words = self.kept()
         if self.desk.company.rules is not None:

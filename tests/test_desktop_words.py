@@ -424,9 +424,48 @@ async def test_in_a_company_it_decides_about_them(
     await desk.put("/words/yours", {"on": True}, 409)
 
 
-@pytest.mark.parametrize("text", ["", "[]", "{", '{"oauthAccount": 3}', "[user]\n name", "\x00"])
+async def test_an_older_reading_never_ends_after_a_newer_one(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    git: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _signed_in(desk, git, ME, "Ada Byron", "")
+    desktop = desk.app.state.desktop
+    waits = [0.3, 0.0]
+
+    def slow() -> tuple[str, ...]:
+        time.sleep(waits.pop(0))
+        return (ME,)
+
+    monkeypatch.setattr(words.yourself, "known", slow)
+    gw = await desktop._gateway()
+    first = asyncio.create_task(desktop.words.hold(gw))
+    await asyncio.sleep(0.05)
+    desktop.words._write(["Aurora"], [])
+    await desktop.words.hold(gw)
+    await first
+    assert desktop.svc.guard.words_in["claude_code"].hide == ("Aurora",)
+
+
+@pytest.mark.parametrize(
+    "text", ["", "[" * 200_000, "[]", "{", '{"oauthAccount": 3}', "[user]\n name", "\x00"]
+)
 def test_files_that_say_nothing(tmp_path: Path, text: str) -> None:
     for name in (".claude.json", "git"):
         (tmp_path / name).write_text(text)
     env = {"CLAUDE_CONFIG_DIR": str(tmp_path), "GIT_CONFIG_GLOBAL": str(tmp_path / "git")}
     assert yourself.known(env) == ()
+
+
+@pytest.mark.parametrize("level", ["basic", "light"])
+async def test_what_stands_beside_a_value_does_not_let_it_out(desk: Desk, level: str) -> None:  # ruff: ignore[redefined-while-unused]
+    card = " ".join(["4111"] + ["1111"] * 3)
+    await desk.put("/hide", {"level": level})
+    for before, value, after in (
+        ("\U0001f4de", "333" + "1234567", ""),
+        ("\u2709\ufe0f", ME, ""),
+        ("10:22 ", card, ""),
+        ("", card, " 3 rows"),
+    ):
+        await desk.ask(f"{level} {before}{value}{after}")
+        assert value not in desk.sent[-1].content.decode(), before or after

@@ -47,7 +47,7 @@ def read_as(text: str, value: str, kind: str, *, chat: bool = False) -> bool:
     [
         f"/srv/run/{MOBILE}/out",
         f"cat C:\\work\\{MOBILE}\\log",
-        f"copy-{MOBILE}.png",
+        f"copy-{MOBILE}-2.png",
         f"@acme/cache-npm-1.2.3-{MOBILE}.patch",
         f"/var/cache/nginx/client_temp/{MOBILE}, server: x",
         f"sha256:{MOBILE}",
@@ -208,7 +208,8 @@ def test_the_id_of_a_run_in_a_list_is_not_a_vat_number() -> None:
     vat = next(start + str(d) for d in range(10) if pii.luhn_ok(start + str(d)))
     for text, found in (
         (f"in_progress\t\tCI\tmain\t{vat}\t4m", False),
-        (f"{vat}\tRelease\tcompleted", False),
+        (f"completed\tsuccess\tFix\tCI\tmain\tpush\t{vat}\t4m", False),
+        (f"Acme Ltd\t{vat}\tcompleted", True),
         (f"Acme Ltd\t{vat}", True),
         (vat, True),
     ):
@@ -261,3 +262,122 @@ def test_a_chat_opens_its_level_as_a_chat() -> None:
         level = levels.open_(policy, chat=chat)
         assert level is not None
         assert level.extras.chat is chat
+
+
+CARD_SPACED = f"{CARD[:4]} {CARD[4:8]} {CARD[8:12]} {CARD[12:]}"
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        # In a table of people, whatever the other columns hold.
+        (f"1  Rossi  {MOBILE}  35  1200", MOBILE),
+        (f"12  {MOBILE}  45  20121", MOBILE),
+        # One slash, or two, divide a name from its number.
+        (f"Rossi/{MOBILE}", MOBILE),
+        (f"Rossi/{MOBILE}/Milano", MOBILE),
+        (f"Cell/{MOBILE}", MOBILE),
+        (f"Fax/{DESK}", DESK),
+        (f"{MOBILE}/ufficio", MOBILE),
+        (f"/clienti/{MOBILE}", MOBILE),
+        (f"https://crm.acme.com/customers/{MOBILE}/card", MOBILE),
+        (f"Rossi-{MOBILE}.pdf", MOBILE),
+        # The words of a sentence are not units.
+        (f"{MOBILE} text me", MOBILE),
+        (f"{MOBILE} lines open 9-18", MOBILE),
+        (f"{MOBILE}\nrows of seats", MOBILE),
+        (f"10  0039{MOBILE}  45  50", f"0039{MOBILE}"),
+        (f"floor 2024.+39 {MOBILE}", f"+39 {MOBILE}"),
+        (f"\U0001f4de{MOBILE}", MOBILE),
+        (f"{MOBILE}\u2026", MOBILE),
+        # A card with more digits around it.
+        (f"{CARD}:123", CARD),
+        (f"{CARD}:12/27", CARD),
+        (f"{CARD}:12:27:123", CARD),
+        (f"10:22 {CARD_SPACED}", CARD_SPACED),
+        (f"{CARD_SPACED} 3 rows", CARD_SPACED),
+    ],
+)
+def test_in_doubt_it_is_somebodys(text: str, value: str) -> None:
+    assert [text[s.start : s.end] for s in pii.find(text)] == [value]
+    assert sum(scan.find_pii(text).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "postgres://ada:pa<ss>w0rd" + "@db.acme.com/shop",
+        'postgres://ada:pa"ss]w0rd' + "@db.acme.com/shop",
+        "password=" + "correctHorse.batteryStaple",
+        "api_key=" + "abCdEf.ghIjKl.mnOpQr",
+        "password=" + "$(Tr0ub4dor&3xyz",
+        "password=" + "[^Tr0ub4dor3xyz",
+    ],
+)
+def test_a_password_is_not_an_expression(text: str) -> None:
+    assert secrets.find(text, ())
+    assert scan.find_secrets(text)
+
+
+@pytest.mark.parametrize(
+    "street",
+    [
+        "via XX Settembre 10",
+        "via IV Novembre 5",
+        "via ROMA 12",
+        "via porta romana 12",
+        "via Roma\n12",
+        "Via Roma 12",
+    ],
+)
+@pytest.mark.parametrize("chat", [True, False])
+def test_a_street_in_capitals_or_with_a_numeral_is_one(street: str, chat: bool) -> None:
+    assert hidden(f"abito in {street}", extras("light", chat=chat)) == [street]
+
+
+def test_a_street_and_the_postcode_after_a_full_stop() -> None:
+    assert any("Via Roma 12" in x for x in hidden("Via Roma 12.20121 Milano", extras("light")))
+
+
+def test_a_passphrase_of_six_words_is_no_sentence() -> None:
+    words = "correct horse battery staple purple lamp"
+    assert hidden(f"Password: {words}", extras("light")) == [words]
+    said = "Password: it is kept in the vault of your team"
+    assert hidden(said, extras("light")) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "kind"),
+    [
+        ("call Li Li today", "Li Li", "person_name"),
+        ("written by Maria Vite", "Maria Vite", "person_name"),
+        ("lives in Corso Francia 2015", "Corso Francia 2015", "address"),
+        ("lives at Cascina Rossa", "Cascina Rossa", "address"),
+        ("has EPATITE C", "EPATITE C", "sensitive"),
+        ("had COVID-19", "COVID-19", "sensitive"),
+        ("NHS number 4857773456", "4857773456", "identity_document"),
+        ("DNI 48577734", "48577734", "identity_document"),
+    ],
+)
+def test_what_a_coding_tool_still_hides(text: str, value: str, kind: str) -> None:
+    assert read_as(text, value, kind)
+
+
+@pytest.mark.parametrize(
+    ("text", "value", "kind"),
+    [
+        ("ask mario-rossi about it", "mario-rossi", "person_name"),
+        ("he wrote Grazie", "Grazie", "person_name"),
+        ("the baby, 2026-12-08", "2026-12-08", "birth_date"),
+        ("she moved to Milano", "Milano", "address"),
+    ],
+)
+def test_in_a_chat_what_the_model_reads_is_believed(text: str, value: str, kind: str) -> None:
+    assert read_as(text, value, kind, chat=True)
+
+
+def test_a_name_in_the_name_of_a_file_in_capitals() -> None:
+    e = extras()
+    text = "Rosa Bianchi wrote it"
+    e.model_found(text, View(text), [(0, 12, "person_name")])
+    assert hidden("open CV_BIANCHI.pdf", e) == hidden("open CV BIANCHI.pdf", e) != []
