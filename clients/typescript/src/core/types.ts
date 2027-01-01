@@ -1315,6 +1315,8 @@ export interface DesktopProtection {
   }
   /** The person's own words: always to hide, whatever the level, and never to hide. */
   words: { hide: string[]; never: string[] }
+  /** The person's own e-mail and name, which Claude Code's provider has already: whether they go as they are in Claude Code. */
+  yours: { on: boolean; values: string[] }
   /** The reading of pictures, and the download of what reads them. */
   pictures: { on: boolean; ready: boolean; downloading: boolean; done: number; size: number; error: string }
   /** Whether the person is asked what to do with their message, and when. */

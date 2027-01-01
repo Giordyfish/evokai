@@ -1930,6 +1930,8 @@ class Guard:
         """What reads the text of pictures (``pii.model.pictures``)."""
         self.words: Words | None = None
         """The words of the person whose computer this is (Evokai Desktop only)."""
+        self.words_in: dict[str, Words] = {}
+        """The same for one tool, where it has others."""
         self.shared: SharedState = shared or MemoryState()
         self.clock: Callable[[], float] = time.time
         """The wall clock that rate windows are cut on, a minute each (tests pin it)."""

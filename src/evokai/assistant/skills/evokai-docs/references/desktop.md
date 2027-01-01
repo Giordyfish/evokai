@@ -128,6 +128,12 @@ before the message, and are not read. How it works and its limits are in [Text i
 - **Never hide**: your company, a product, your own e-mail or phone number. It stays as written, also inside something a level
   would hide. A password or an access key is hidden all the same: only a yes about that one lets it go.
 
+Claude Code writes two values by itself in almost every conversation: the e-mail of the account it is signed in with, and the
+name in Git's settings. Its provider has that account already, so **in Claude Code** your own e-mail and full name go as they
+are, and nothing is announced about them. Evokai reads them from Claude Code's file (`.claude.json`) and from Git's, again every
+minute, and the page shows which they are. Everybody else's stay hidden, and so do yours in every other AI. Turn the switch off to
+hide them there too; a word you put in *Always hide* is hidden all the same.
+
 The values you chose to send as they are, or to hide without being asked, are under
 [*When Evokai asks you*](#when-a-control-stops-a-message).
 
@@ -135,7 +141,7 @@ A word needs at least three letters or digits, and there is room for 200 in each
 computer's keys, readable by your account only: they are not in the gateway's policy, in its versions or in any log, and the
 record only counts how many times a word was hidden. They are looked for in the [files](#files) you give too, and in pictures
 only when [their text is read](#text-in-pictures).
-In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
+In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list and the switch for your own e-mail and name wait until you leave,
 and your words to hide still hold: the company does not learn that you have any.
 
 ### Check it yourself

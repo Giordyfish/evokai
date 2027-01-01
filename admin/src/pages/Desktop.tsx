@@ -167,7 +167,7 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           <RulesPanels v={v} busy={busy} put={put} />
         )}
         <PicturesPanel p={v.pictures} by={c?.name ?? null} busy={busy === 'pictures'} put={(on) => put('/pictures', { on }, 'pictures')} />
-        <WordsPanel words={v.words} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} />
+        <WordsPanel words={v.words} yours={v.yours} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} leave={(on) => put('/words/yours', { on }, 'words')} />
         <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(when) => void put('/decide', { when }, 'decide')} set={(decide) => set({ ...v, decide })} />
         <TryIt level={v.hide} words={v.words} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
       </div>

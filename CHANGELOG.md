@@ -8,6 +8,13 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **Evokai Desktop no longer hides you from Claude Code.** It writes the e-mail of your account and your name in Git by itself in
+  almost every conversation, so almost every one began with a notice about data its provider already has. In Claude Code alone
+  they now go as they are, yours and nobody else's; a switch under *Your words* hides them again, and with a company its
+  rules decide. See [Your words](docs/desktop.md#your-words).
+
 ### Fixed
 
 - **Much of what programs write was taken for somebody's data.** Measured on real conversations of a coding tool, read again
