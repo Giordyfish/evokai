@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import copy
 import datetime as dt
 import functools
@@ -32,6 +33,7 @@ import secrets
 import socket
 import sys
 import threading
+import time
 from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -39,9 +41,21 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from evokai.db import models as m
+from evokai.desktop import files as chat_files
 from evokai.desktop import profile
 from evokai.desktop.kept import Kept
-from evokai.gateway import chat_formats, checks, force, masking, rules, typed, wire
+from evokai.gateway import (
+    chat_answers,
+    chat_formats,
+    checks,
+    force,
+    marks,
+    masking,
+    rules,
+    typed,
+    uploads,
+    wire,
+)
 from evokai.gateway.ai_services import Blocks
 from evokai.gateway.chatgpt_stream import QUIET, ChatGPTEvents, GuestLines, Turns
 from evokai.gateway.proxy import ca, catalogue
@@ -56,6 +70,7 @@ from evokai.gateway.proxy.adapters import (
     Rewrite,
     Verdict,
     anything,
+    claude,
     openai,
 )
 from evokai.gateway.proxy.catalogue import Host
@@ -63,6 +78,7 @@ from evokai.gateway.proxy.engine import Engine
 from evokai.gateway.proxy.service import Decision, Pending, ProxyService, Stream, Who
 from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.gateway.service import GatewayPerson
+from evokai.gateway.tools import tool_of
 
 log = logging.getLogger("evokai.desktop")
 
@@ -74,20 +90,26 @@ HOSTS: dict[str, tuple[Host, ...]] = {
         Host("claudeusercontent.com", wildcard=True),
         Host("api.anthropic.com"),
     ),
-    "chatgpt": (Host("chatgpt.com"), Host(openai.CHATGPT_SOCKET)),
+    "chatgpt": (
+        Host("chatgpt.com"),
+        Host(openai.CHATGPT_SOCKET),
+        Host(uploads.STORAGE, wildcard=True),
+    ),
     "copilot": tuple(
         h for h in catalogue.INTERCEPTED[catalogue.GITHUB] if h.name not in catalogue.IDENTITY_ONLY
     ),
     "m365_copilot": catalogue.INTERCEPTED[catalogue.MICROSOFT],
-    "gemini": catalogue.INTERCEPTED[catalogue.GOOGLE],
+    "gemini": (*catalogue.INTERCEPTED[catalogue.GOOGLE], Host(chat_files.GOOGLE_FILES)),
     "le_chat": catalogue.INTERCEPTED[catalogue.MISTRAL],
-    "grok": catalogue.INTERCEPTED[catalogue.XAI],
+    "grok": (*catalogue.INTERCEPTED[catalogue.XAI], Host(chat_files.GROK_FILES)),
     "cursor": catalogue.INTERCEPTED[catalogue.CURSOR],
     "windsurf": catalogue.INTERCEPTED[catalogue.WINDSURF],
     "amp": catalogue.INTERCEPTED[catalogue.AMP],
     "kiro": catalogue.INTERCEPTED[catalogue.KIRO],
 }
 """Each chat tool's hosts. Not the ones that only name an account: there is one person here."""
+DOMAINS = (*catalogue.NAME_CONSTRAINTS, uploads.STORAGE, chat_files.GOOGLE_FILES)
+"""What this computer's certificate can sign for."""
 MAX_VALUES = 50_000
 MAX_SENT = 5000
 """Texts sent with something hidden that are remembered, as they were sent."""
@@ -103,6 +125,7 @@ CHAT_FORMATS = (
     chat_formats.CLAUDE_CHAT,
     chat_formats.CHATGPT,
     chat_formats.CHATGPT_GUEST,
+    chat_formats.ELSEWHERE,
     wire.ANY,
 )
 
@@ -113,6 +136,19 @@ _CONVERSATIONS = {
     ),
 }
 """Where a chat app writes and reads again what the person typed."""
+
+
+_CLAUDE_TALK = re.compile(r"^/api/organizations/[^/]+/chat_conversations/([^/]+)/completion$")
+_stopped: contextvars.ContextVar[bool] = contextvars.ContextVar("evokai_stopped", default=False)
+"""Whether the message being decided was refused: its files may have gone with it."""
+_went: contextvars.ContextVar[Callable[[], None]] = contextvars.ContextVar(
+    "evokai_went", default=lambda: None
+)
+"""What to do once the message being decided has gone: remember what was said of its files."""
+_talk: contextvars.ContextVar[tuple[str, str]] = contextvars.ContextVar(
+    "evokai_talk", default=("", "")
+)
+"""The site of the message being read, and its conversation where the address names it."""
 
 
 def conversation(host: str, path: str) -> bool:
@@ -146,6 +182,7 @@ _CHECK = {
 
 
 def _digest(text: str) -> str:
+    text = marks.without_note(text)
     return hashlib.sha256(text.strip().encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
 
@@ -168,6 +205,11 @@ class Values(dict[str, str]):
         self.mine: dict[str, None] = {}
         """The texts sent with something hidden, to the apps whose format nobody publishes: their
         digests."""
+        self.marked: dict[str, str] = {}
+        """What was written at the top of an answer, by its id: a page reads it again from the
+        site, which does not have it."""
+        self.due: dict[str, str] = {}
+        """What the next answer of a page has to say, where the site numbers it only later."""
         if kept is not None:
             values, sent = kept.read()
             self.update(values)
@@ -195,7 +237,7 @@ class Values(dict[str, str]):
         Returns:
             Their words, covered, in place of the request sent instead (else the text as it is).
         """
-        return unasked(text, self.unsent.get, escape=escape)
+        return unasked(marks.without_note(text), self.unsent.get, escape=escape)
 
     def wrote(self, text: str) -> str | None:
         """A message sent, when its conversation is opened again: what is hidden stays covered.
@@ -230,6 +272,12 @@ class Values(dict[str, str]):
             del self.unsent[next(iter(self.unsent))]
         return ref
 
+    def answered(self, message: str, mark: str) -> None:
+        """Remember the mark an answer carried."""
+        self.marked[message] = mark
+        while len(self.marked) > MAX_UNSENT:
+            del self.marked[next(iter(self.marked))]
+
     def remember(self, values: dict[str, str]) -> None:
         """Keep a request's placeholders."""
         new = {t: v for t, v in values.items() if self.get(t) != v}
@@ -254,15 +302,43 @@ class Values(dict[str, str]):
         return text
 
 
+class _Storage(anything.Anything):
+    """ChatGPT's storage: its page sends a file there, alone and without saying who it is."""
+
+    name = "storage"
+    provider = catalogue.OPENAI
+
+    def inspect(self, req: Request) -> Inspection | None:
+        """Nothing beside the files, which are read before.
+
+        Returns:
+            None.
+        """
+        del req
+        return None
+
+
+STORAGE = _Storage()
+
+
 class OnePerson(ProxyService):
     """The proxy's decisions for the one person of this computer."""
 
     def __init__(self, svc: Any, person: GatewayPerson, kept: Kept | None = None) -> None:
         """Wire the proxy to the person's gateway (called on the service's loop)."""
         super().__init__(svc)
+        self.longest = 16 * 1024**3
         self.home = asyncio.get_running_loop()
         self.person = person
         self.values = Values(kept)
+        self.announced = uploads.Announced()
+        """The names of the files the next requests send."""
+        self.repeated: dict[str, frozenset[str]] = {}
+        """What the person said of the files inside messages (``Checker.decided``)."""
+        self.hid_file: set[str] = set()
+        """The sites a file went to with something hidden, whose AI was not told yet."""
+        self.explained: dict[str, None] = {}
+        """The conversations whose AI knows what a placeholder is."""
         self.turns = Turns(self.values, self._shown)
         """The answers ChatGPT sends on its WebSocket."""
         self.reload: Callable[[], None] = lambda: None
@@ -345,6 +421,8 @@ class OnePerson(ProxyService):
         Returns:
             The adapter, or None (the request goes on as it is).
         """
+        if host.lower().endswith("." + uploads.STORAGE):
+            return STORAGE if method in ("PUT", "POST", "PATCH") else None
         found = super().adapter(method, host, path)
         writes = found is not None and (
             (found.mask and not conversation(host, path))
@@ -399,6 +477,13 @@ class OnePerson(ProxyService):
             The transform, or None.
         """
         kind, restore = pending.restore or ("", None)
+        # Gemini's page opens a conversation again with a request like any other of its own.
+        page = kind == wire.ANY and pending.surface == "gemini" and not pending.record
+        if restore is not None and (page or kind == chat_formats.ELSEWHERE):
+            if not wire.Answer.reads(content_type, encoding):
+                return None
+            shown = chat_answers.Shown(self.values)
+            return chat_answers.Elsewhere(shown, content_type, encoding, inner)
         if restore is not None and kind == chat_formats.CHATGPT_GUEST:
             if status < 400 and "ndjson" in content_type and encoding.lower() in ("", "identity"):
                 return GuestLines(restore)
@@ -489,7 +574,158 @@ class OnePerson(ProxyService):
         """
         return await self._at_home(super().stream(head, adapter))
 
+    async def _files(
+        self, req: Request, adapter: Adapter
+    ) -> tuple[Request, uploads.Back | None] | Decision:
+        """The files a request sends: each is hidden, or the person says what to do with it.
+
+        Returns:
+            The decision when nothing is left to read. Otherwise the request without its files,
+            and what puts those that go back in it (None when it has none).
+        """
+        upload = await asyncio.to_thread(uploads.find, req, self.announced)
+        if upload is None:
+            return req, None
+        files = await self._chosen(req, adapter, upload)
+        if isinstance(files, Answer):
+            return Decision(files, adapter=adapter.name)
+        if files is None and not upload.size:
+            return req, None
+        files = upload.files if files is None else files
+        if upload.size:
+            try:
+                files = [replace(files[0], data=uploads.padded(files[0].data, upload.size))]
+            except ValueError:
+                log.warning("file_longer_than_said", extra={"adapter": adapter.name})
+                said = self.texts(None).get("file_changed")
+                return Decision(adapter.failed(req, said), adapter=adapter.name)
+        if upload.only:
+            if all(new is old for new, old in zip(files, upload.files, strict=True)):
+                return Decision(None, adapter=adapter.name)
+            body = await asyncio.to_thread(upload.write, files)
+            return Decision(Rewrite(body), adapter=adapter.name)
+        body, back = await asyncio.to_thread(upload.without, files)
+        return replace(req, body=body, _json=None, _parsed=False), back
+
+    async def _chosen(
+        self, req: Request, adapter: Adapter, upload: uploads.Upload, length: int = 0
+    ) -> list[uploads.File] | Answer | None:
+        """What goes of the files of a request.
+
+        Returns:
+            Them, the refusal when one must not go, or None when no policy is about them.
+        """
+        who = await self._who(None, None)
+        if who.gw is None or who.person is None:
+            return None
+        provider, surface = _place(req.host)
+        checker = chat_files.Checker(
+            self.gws,
+            who.gw,
+            who.person,
+            self._policy(who.gw, who.person, provider, surface),
+            tool_of(provider, surface),
+            provider,
+            surface,
+            self.values.remember,
+            self.repeated,
+            # A message has the files of the ones before too.
+            repeats=not upload.only and not chat_files.takes(req.method, req.path),
+            talk=_talk_of(req),
+        )
+        files = await checker.files(upload)
+        if files is not None:
+            if checker.repeats:
+                _went.set(checker.gone)  # the message may still be cancelled: see _decide
+            else:
+                checker.gone()
+        if checker.events:
+            self.gws._later(self.svc.guard.store_events(checker.events))
+        if checker.values:
+            self.hid_file.add(_site(req.host))
+        if files is not None:
+            return files
+        control = checker.stopped or "input.unread"
+        self.refused(control, adapter.name)
+        self.gws._later(
+            self.gws._record(
+                who.gw,
+                who.person,
+                provider,
+                "",
+                "blocked",
+                403,
+                length or len(req.body),
+                time.monotonic(),
+                control=control,
+                surface=surface,
+            )
+        )
+        return adapter.failed(req, self.texts(who.gw).get("cancelled"))
+
+    async def too_long(self, req: Request, adapter: Adapter, length: int) -> Answer | None:
+        """A file too long to be read goes only with the person's yes; anything else does not.
+
+        Args:
+            req: The request, without its body.
+            adapter: Its adapter.
+            length: How long its body is.
+
+        Returns:
+            The refusal, or None when it goes as it is.
+        """
+        file = None
+        if adapter.mask or adapter.hides in CHAT_FORMATS:
+            file = uploads.too_long(req, length, self.announced)
+            if file is None and chat_files.takes(req.method, req.path):
+                # The form of an upload: its name is inside, and is not read either.
+                file = uploads.File("", b"", False, session=secrets.token_hex(8), long_for=length)
+        if file is None:
+            return self.too_large(adapter, req)
+        upload = uploads.Upload([file], lambda _: b"")
+        chosen = await self._at_home(self._chosen(req, adapter, upload, length))
+        return chosen if isinstance(chosen, Answer) else None
+
     async def _decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
+        # A coding tool's requests repeat the whole conversation: the gateway reads their files.
+        chat = adapter.mask or adapter.hides in CHAT_FORMATS
+        if unreadable or not chat:
+            return await self._message(req, adapter, unreadable)
+        said = self.announced.note(req, self.max_body)
+        if said is not None:
+            req = replace(req, body=said.body, _json=None, _parsed=False)
+        _went.set(lambda: None)
+        told = await self._files(req, adapter)
+        if isinstance(told, Decision):
+            return told
+        rest, back = told
+        _stopped.set(False)
+        decision = await self._message(rest, adapter)
+        if not isinstance(decision.verdict, Answer) and not _stopped.get():
+            _went.get()()
+        if back is not None and not isinstance(decision.verdict, Answer):
+            now = decision.verdict or Rewrite(rest.body)
+            try:
+                body = await asyncio.to_thread(back, now.body, whole=not _stopped.get())
+            except ValueError:
+                log.warning("file_out_of_place", extra={"adapter": adapter.name})
+                said = self.texts(None).get("file_changed")
+                return Decision(adapter.failed(req, said), adapter=adapter.name)
+            decision.verdict = replace(now, body=body)
+        if said is not None and not isinstance(decision.verdict, Answer):
+            now = decision.verdict or said
+            decision.verdict = replace(now, headers={**now.headers, **said.headers})
+        return decision
+
+    @staticmethod
+    def refused(reason: str, adapter: str = "") -> None:
+        """The same, remembered while the message is being decided."""
+        _stopped.set(True)
+        ProxyService.refused(reason, adapter)
+
+    async def _message(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
+        named = _CLAUDE_TALK.match(req.path) if req.host == "claude.ai" else None
+        _talk.set((_site(req.host), named[1] if named else ""))
         decision = await super().decide(req, adapter, unreadable)
         pending = decision.pending
         if adapter.hides == chat_formats.CHATGPT and conversation(req.host, req.path):
@@ -504,14 +740,27 @@ class OnePerson(ProxyService):
             restore = pending.restore[1]
             self.values.remember(restore.values)
             restore.values = self.values
-            self.values.lock = restore.lock
+            if kind != wire.ANY:  # it says nothing of the locks
+                self.values.lock = restore.lock
         elif self.values or kind == wire.ANY:
             # A generic answer may begin before the request ends: what it hides comes later.
             pending.restore = (kind, masking.Restore(self.values))
+        if pending.restore is not None and isinstance(adapter, claude.Rpc | anything.Gemini):
+            self._marks(pending.restore[1], *adapter.answers(req))
         if pending.restore is not None and decision.verdict is None:
             # Nothing hidden now, but the answer may repeat what an earlier message hid.
             decision.verdict = Rewrite(req.body, {"accept-encoding": "identity"})
         return decision
+
+    def _marks(self, restore: masking.Restore, answer: str, page: str) -> None:
+        """The answer comes on another request: the mark waits there for it."""
+        mark = restore.take_notice() if answer or page else ""
+        if mark and answer:
+            self.values.answered(answer, mark)
+        elif mark:
+            self.values.due[page] = mark
+            while len(self.values.due) > MAX_UNSENT:
+                del self.values.due[next(iter(self.values.due))]
 
     async def _masked(
         self, kind: str, found: Any, checked: checks.Checked
@@ -524,9 +773,41 @@ class OnePerson(ProxyService):
         masked = await super()._masked(kind, found, checked)
         # In an editor the same words may come back in the code.
         chat = checked.tool in typed.CHATS
-        if masked is not None and masked.values and kind == wire.ANY and chat:
-            self.values.sent(found.data["texts"])
-        return masked
+        if masked is not None and masked.values and chat:
+            if kind == wire.ANY:
+                self.values.sent(found.data["texts"])
+            elif kind == chat_formats.ELSEWHERE and found.data["prompt"]:
+                self.values.sent([found.data["prompt"]])
+        return self._explained(kind, found, masked) if chat and not checked.block else masked
+
+    def _explained(
+        self, kind: str, found: Inspection, masked: masking.Masked | None
+    ) -> masking.Masked | None:
+        """Tell the AI of a chat what the placeholders are, once in each conversation.
+
+        Returns:
+            The masked request.
+        """
+        if found.count or not isinstance(found.data, dict):
+            return masked
+        site, talk = _talk.get()
+        files, talk = site in self.hid_file, talk or str(found.data.get("conversation_id") or "")
+        if not files and (masked is None or not masked.values):
+            return masked
+        if talk and talk in self.explained:
+            return masked
+        at = _message_of(kind, found.data, files=files)
+        if at is None:
+            return masked
+        holder, key = at
+        holder[key] = f"{holder[key]}\n\n{marks.NOTE}"
+        self.hid_file.discard(site)
+        if talk:
+            self.explained[talk] = None
+            while len(self.explained) > MAX_UNSENT:
+                del self.explained[next(iter(self.explained))]
+        body = uploads.dumped(found.data)
+        return replace(masked, body=body) if masked else masking.Masked(body, {}, {})
 
     async def _covered(self, found: Inspection, checked: checks.Checked) -> str | None:
         """What the person wrote in a message that does not go, with its data covered.
@@ -635,21 +916,34 @@ class OnePerson(ProxyService):
         Returns:
             True for them.
         """
-        del method
+        if chat_files.takes(method, path):
+            return True
+        if len(self.values) and chat_files.gives(method, host, path):
+            return True
         if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
+            return True
+        if _elsewhere(host, path):
             return True
         # A message that did not go is told from its words, also after Evokai was started again.
         return conversation(host, path) or (
             bool(self.values) and catalogue.provider_of(host) in catalogue.GENERIC
         )
 
-    def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:
+    def reread(
+        self, content_type: str, encoding: str, host: str = "", path: str = "", query: str = ""
+    ) -> Any:
         """The transform of a saved conversation, or of an answer that goes on.
 
         Returns:
             It, or None for anything but text.
         """
         enc = encoding.strip().lower()
+        file = chat_files.gives("GET", host, path)
+        if file and chat_files.Returned.reads(content_type, enc):
+            return chat_files.Returned(self.values, enc)
+        if _elsewhere(host, path) and wire.Answer.reads(content_type, encoding):
+            shown = chat_answers.Shown(self.values, anything.session_of(query))
+            return chat_answers.Elsewhere(shown, content_type, encoding)
         if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
             return _Address(self._socket, enc) if enc in ("", "identity", "gzip") else None
         resumed = host == openai.CHATGPT and openai.RESUME.match(path)
@@ -670,6 +964,65 @@ class OnePerson(ProxyService):
         )
 
 
+def _message_of(kind: str, data: dict[str, Any], *, files: bool) -> tuple[Any, Any] | None:
+    """Where the message the person wrote is in a chat's request.
+
+    Args:
+        kind: The request's format.
+        data: The parsed request, with its values hidden.
+        files: Whether they gave a file: the message may hold no placeholder.
+
+    Returns:
+        Its holder and its key, or None when nothing tells it from the rest.
+    """
+    if isinstance(data.get("prompt"), str):
+        return data, "prompt"
+    if kind == chat_formats.CHATGPT:
+        try:
+            parts = data["messages"][-1]["content"]["parts"]
+        except (KeyError, IndexError, TypeError):
+            return None
+        at = [i for i, p in enumerate(parts) if isinstance(p, str)]
+        return (parts, at[-1]) if at else None
+    texts = data.get("texts") if kind == wire.ANY else None
+    if not isinstance(texts, list):
+        return None
+    hidden = [i for i, t in enumerate(texts) if masking.TOKEN.search(t)]
+    if hidden:
+        return texts, max(hidden, key=lambda i: len(texts[i]))
+    said = [i for i, t in enumerate(texts) if len(t.split()) > 1 and not t.startswith("Mozilla/")]
+    return (texts, said[0]) if files and len(said) == 1 else None
+
+
+def _elsewhere(host: str, path: str) -> bool:
+    """Whether an answer may be drawn from here with no message in the same request.
+
+    Returns:
+        True for claude.ai's conversations and for Gemini's page.
+    """
+    if host == claude.HOST:
+        return chat_answers.CLAUDE_PATH.match(path) is not None
+    return host in (chat_answers.GEMINI_HOST, "gemini.google.com")
+
+
+def _site(host: str) -> str:
+    return "/".join(_place(host))
+
+
+def _place(host: str) -> tuple[str, str]:
+    """The provider and the surface of a chat's host, for its rules.
+
+    Returns:
+        Them.
+    """
+    if any(h.matches(host) for h in HOSTS["chatgpt"]):
+        return catalogue.OPENAI, "chatgpt"
+    provider = catalogue.provider_of(host) or catalogue.ANTHROPIC
+    if provider == catalogue.ANTHROPIC:
+        return provider, "web_chat"
+    return provider, anything.surface_of(host)
+
+
 def _written(found: Inspection) -> str:
     """What the person wrote in the message of a chat, without its files.
 
@@ -684,6 +1037,27 @@ def _written(found: Inspection) -> str:
     except (KeyError, IndexError, TypeError):
         return found.text
     return "\n".join(p for p in parts if isinstance(p, str))
+
+
+_IN_PATH = re.compile(r"(?i)/(?:conversations?|chats?|c|threads?|sessions?)/([\w-]{8,})")
+
+
+def _talk_of(req: Request) -> str:
+    """The conversation a message with files is added to, wherever its site says it.
+
+    Returns:
+        Its id, or an empty text for a new one.
+    """
+    if (found := _IN_PATH.search(req.path)) is not None:
+        return found[1]
+    try:
+        body = req.json()
+    except (FormatUnknown, AttributeError):
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    keys = ("conversation_id", "conversationId", "chat_id", "chatId", "threadId", "thread_id")
+    return next((body[k] for k in keys if isinstance(body.get(k), str)), "")
 
 
 def _conversation_of(req: Request) -> str:
@@ -756,7 +1130,7 @@ class Certificate:
             It.
         """
         self.folder.mkdir(parents=True, exist_ok=True)
-        _, root, key, cert = ca.make("Evokai Desktop")
+        _, root, key, cert = ca.make("Evokai Desktop", DOMAINS)
         self.delete()
         ca._write(self.folder / "key.pem", ca._pem_key(key), secret=True)
         ca._write(self.folder / "chain.pem", ca._pem(cert) + ca._pem(root))

@@ -97,7 +97,7 @@ describe('the memory view', () => {
     expect(groups.map((g) => g.querySelector('h3')!.textContent)).toEqual(['How you like answers', 'About your work', 'Past conversations'])
     expect(texts([...groups[0]!.querySelectorAll<HTMLElement>('[part~="memory-text"]')])).toEqual(['Prefers short answers with a table', 'Answers in Italian'])
     const metas = texts($$('[part~="memory-meta"]'))
-    expect(metas[0]).toBe('Nov 3')
+    expect(metas[0]).toBe(memoryDate('2026-11-03T10:00:00Z', 'en-US')) // with the year, when it is not this year
     expect(metas.filter((x) => x?.includes('edited by you'))).toHaveLength(1)
     expect(el.shadowRoot!.innerHTML).not.toMatch(/[€$]|usd|cost/i)
   })

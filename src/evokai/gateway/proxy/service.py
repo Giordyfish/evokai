@@ -286,6 +286,9 @@ class ProxyService:
         self.frames = frames if frames is not None else ws
         self.book = IdentityBook(svc.db, by_address=s.proxy_address_identity == "on")
         self.max_body = int(s.proxy_max_body_mb) * 1024 * 1024
+        self.longest = 0
+        """The longest body that passes at all, when it is not a few times ``max_body``: on a
+        person's own computer a long film goes, unread, when they said so."""
         self.locale = s.proxy_locale
         self.contact = s.proxy_contact
         self.settings = Settings(
@@ -759,6 +762,20 @@ class ProxyService:
         self.refused("too_large", adapter.name)
         return adapter.failed(req, self.texts(None).get("too_large", mb=self.max_body // 1048576))
 
+    async def too_long(self, req: Request, adapter: Adapter, length: int) -> Answer | None:
+        """Decide on a request that says it is longer than what is read, before it arrives.
+
+        Args:
+            req: The request, without its body.
+            adapter: Its adapter.
+            length: How long its body is.
+
+        Returns:
+            The refusal, or None when it goes unread: here never.
+        """
+        log.info("proxy_request_too_long", extra={"adapter": adapter.name, "length": length})
+        return self.too_large(adapter, req)
+
     async def decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
         """Check a request an adapter handles.
 
@@ -1190,12 +1207,15 @@ class ProxyService:
         """
         return False
 
-    def reread(self, content_type: str, encoding: str, host: str = "", path: str = "") -> Any:  # ruff: ignore[unused-method-parameter] (as above)
+    def reread(
+        self, content_type: str, encoding: str, host: str = "", path: str = "", query: str = ""
+    ) -> Any:
         """What puts the values back in such an answer (``feed`` and ``finish``).
 
         Returns:
             The transform, or None.
         """
+        del content_type, encoding, host, path, query
         return None
 
     async def refuse(

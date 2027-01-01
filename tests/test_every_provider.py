@@ -27,7 +27,7 @@ from tests import proxy_fixtures as fx
 from tests.conftest import Env
 from tests.proxy_harness import client_ssl, proxy_ca, serve_h2_echo
 from tests.test_desktop_chats import Pc, computer, pc  # ruff: ignore[unused-import] (fixtures)
-from tests.test_desktop_service import desk  # ruff: ignore[unused-import] (a fixture)
+from tests.test_desktop_service import _window, desk  # ruff: ignore[unused-import] (a fixture)
 from tests.test_gateway_proxy import GW, OP, _gate, req
 from tests.test_gateway_wire import field
 
@@ -235,15 +235,23 @@ async def test_cursor_answers_before_its_request_ends(pc: Pc, tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("mode", ["off", "monitor", "enforce"])
-async def test_a_picture_follows_the_control(pc: Pc, mode: str) -> None:  # ruff: ignore[redefined-while-unused]
+async def test_a_picture_goes_only_with_a_yes(
+    pc: Pc,  # ruff: ignore[redefined-while-unused]
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+) -> None:
+    asked = _window(pc.desk, monkeypatch, *[{"answer": "send" if mode == "monitor" else "stop"}])
     if mode != "monitor":  # the default
         await pc.desk.put("/rules/all", {"controls": {"input.unread": mode}})
+    if mode == "off":  # files have a choice of their own
+        await pc.desk.put("/decide/files", {"files": "off"})
     png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4).decode()
     body = {"message": "What is this?", "fileAttachments": [{"content": png}]}
     url = "https://grok.com/rest/app-chat/conversations/new"
     async with pc.app() as app:
         r = await app.post(url, json=body)
     assert (r.status_code, len(pc.up.seen)) == ((403, 0) if mode == "enforce" else (200, 1))
+    assert len([e for e, _ in asked if e == "decide"]) == (mode != "off")
     if mode != "enforce":
         assert json.loads(pc.up.seen[-1].body) == body
     seen = await _activity(pc, lambda x: x["totals"]["requests"] and (mode == "off" or x["recent"]))

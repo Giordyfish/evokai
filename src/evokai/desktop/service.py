@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import re
+import secrets
 import secrets as random
 import time
 from dataclasses import dataclass, field, replace
@@ -31,6 +32,7 @@ from evokai.desktop import ask, elsewhere, profile, repair, system
 from evokai.desktop.ask import Asking
 from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
 from evokai.desktop.company import Company
+from evokai.desktop.files import InRequests
 from evokai.desktop.judge import Judge
 from evokai.desktop.kept import Kept
 from evokai.desktop.more_tools import Noting
@@ -136,6 +138,7 @@ class Desktop:
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
     _pac: str = NOTHING
+    _run: str = field(default_factory=lambda: secrets.token_hex(8))
     _networked: bool = False
     """Whether the computer's network settings are Evokai's."""
     _key: str = ""
@@ -153,6 +156,7 @@ class Desktop:
         self.asking = Asking(self.window.say, lambda: self.window.there)
         self.svc.gateway.asker = self.asking.ask
         self.svc.gateway.unblock = Unblocking(self).ask
+        self.svc.gateway.files = InRequests(self.svc.gateway, lambda _: None)
 
     @property
     def model(self) -> Path:
@@ -538,8 +542,10 @@ class Desktop:
             self._pac = catalogue.pac(
                 read, address, services=blocks.domains, refuser=self.others.refuser.address
             )
-            # With its content the address changes, and the apps read the PAC again.
-            version = hashlib.sha256(self._pac.encode()).hexdigest()[:8]
+            # With its content the address changes, and the apps read the PAC again. So it does at
+            # every start: an app that found nobody here, while the service was down, would go on
+            # without it for hours.
+            version = hashlib.sha256(f"{self._run}{self._pac}".encode()).hexdigest()[:8]
             self._networked = True
             try:
                 await asyncio.to_thread(network.set, f"{self.base}{system.PATH_MARK}?v={version}")
@@ -752,9 +758,17 @@ class Desktop:
     async def decide(self, when: force.When) -> None:
         """Choose when Evokai asks what to do with a message."""
         self.company.deciding()
-        gw = await self._gateway()
         said = {"never": False, "stopped": True}.get(when, force.HIDING)
-        settings = {**(gw.gateway or {}), force.ASKS: said}
+        await self._set(**{force.ASKS: said})
+
+    async def decide_files(self, files: force.Files) -> None:
+        """Choose what is done with the files given to an AI."""
+        self.company.deciding()
+        await self._set(**{force.FILES: files})
+
+    async def _set(self, **said: Any) -> None:
+        gw = await self._gateway()
+        settings = {**(gw.gateway or {}), **said}
         await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
         self.svc.gateway.forget(gw.id)
 
@@ -780,10 +794,10 @@ class Desktop:
         """What the person decides on, for the Protection page.
 
         Returns:
-            on, when (``force.when``), controls (those they may decide on), window (without one
-            nobody is asked), mascot (``ask.MASCOTS``), waits (a question stays until it is
-            answered), sent (what goes as it is from now on: name and when it was chosen), hidden
-            (what goes hidden without asking, the same way).
+            on, when (``force.when``), files (``force.files``), controls (those they may decide
+            on), window (without one nobody is asked), mascot (``ask.MASCOTS``), waits (a question
+            stays until it is answered), sent (what goes as it is from now on: name and when it
+            was chosen), hidden (what goes hidden without asking, the same way).
         """
         gw = await self._gateway()
         policy = self.svc.guard.policy(gw)
@@ -791,6 +805,7 @@ class Desktop:
         return {
             "on": bool(may) and force.asks(gw.gateway),
             "when": force.when(gw.gateway),
+            "files": force.files(gw.gateway),
             "controls": list(may),
             "window": self.window.there,
             "mascot": self.asking.mascot,

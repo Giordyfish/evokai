@@ -79,12 +79,17 @@ pub fn open(app: &AppHandle, m: &Value) {
     let added = |it: &Value| it["added"] == true;
     let rows = rows + usize::from(m["items"].as_array().is_some_and(|x| x.iter().any(added) && !x.iter().all(added)));
     // The title names the topics: it takes more lines, three at most (decide.css).
-    let title = 30 + m["detail"].as_str().map_or(0, |x| x.chars().count());
+    let long = |key: &str| m[key].as_str().map_or(0, |x| x.chars().count());
+    let title = 30 + long("detail") + long("file");
+    // A file has a note below: what of it nobody can read.
+    let parts = m["unread"].as_object().map_or(0, serde_json::Map::len);
+    let note = if long("file") > 0 && parts > 0 { 32.0 + 20.0 * parts.min(3) as f64 } else { 0.0 };
     // Five of them and a piece of the next one: the others scroll (decide.css).
     let swap = if rows > 0 { 30.0 + (41.0 * rows as f64).min(228.0) } else { 0.0 };
     let height = 290.0
         + 25.0 * title.div_ceil(34).min(3) as f64
         + swap
+        + note
         + if m["lasting"] == true { 36.0 } else { 0.0 }
         - if m["mascot"] == "hidden" { 58.0 } else { 0.0 }
         - if m["seconds"] == 0 { 19.0 } else { 0.0 };

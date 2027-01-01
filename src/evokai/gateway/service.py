@@ -72,6 +72,7 @@ from evokai.gateway.relay import (
     openai_login,
 )
 from evokai.gateway.stages import STAGES
+from evokai.gateway.uploads import InRequest
 from evokai.guard.words import KIND
 from evokai.i18n import locale_of
 from evokai.identity.models import GatewayPerson
@@ -211,6 +212,9 @@ class GatewayService:
         """The answers being streamed, which end with the key they were asked with."""
         self.choices = force.Choices(svc)
         """What people chose for the values that stopped a message of theirs."""
+        self.files: Callable[[InRequest, dict[str, Any], str], Awaitable[set[int]]] | None = None
+        """What reads and hides the documents inside a request (Evokai Desktop). None: they go as
+        ``input.unread`` says."""
         self.asker: Callable[[force.Question], Awaitable[force.Reply]] | None = None
         """Who asks the person about a message a control would stop, while it waits (Evokai
         Desktop's window). None: the refusal has a link instead."""
@@ -641,6 +645,12 @@ class GatewayService:
             masked = await masking.mask(
                 kind, body, found.mask, found.level, self.svc.guard.detector
             )
+        if found.file_values and not masked.unchecked:
+            masked = dataclasses.replace(
+                masked,
+                values={**found.file_values, **masked.values},
+                kinds={**found.file_kinds, **masked.kinds},
+            )
         tell = tell and bool(masked.values) and not found.structured
         told = tell and instructions.explain(kind, body)
         if told or (found.changed and masked.body is None and not masked.unchecked):
@@ -1043,9 +1053,26 @@ class GatewayService:
             return out.block is not None
 
         read, limited = body, False
+        done: set[int] = set()
+        if self.files is not None and kind in masking.FORMATS and isinstance(body, dict):
+            asks = InRequest(
+                gw,
+                person,
+                policy,
+                tool,
+                provider,
+                surface or "",
+                count,
+                turn=turn or checks.turn_of(view),
+            )
+            if done := await self.files(asks, body, kind):
+                read = pictures.without(body, done)
+                out.changed = asks.changed
+                out.file_values, out.file_kinds = asks.values, asks.kinds
+                events += asks.events
         if kind in masking.FORMATS and isinstance(body, dict) and pictures.wanted(policy, body):
             if count:
-                out.changed = await pictures.blank(policy, body)
+                out.changed = await pictures.blank(policy, body) or out.changed
             else:
                 # Reading takes this service's own processor: the limits come first.
                 if await over():
@@ -1062,8 +1089,9 @@ class GatewayService:
                     who=f"{gw.id}:{person.key_id}",
                     own=person.own(),
                     let=let,
+                    done=done,
                 )
-                read, out.changed = looked.view, looked.changed
+                read, out.changed = looked.view, looked.changed or out.changed
                 if looked.held:
                     out.events += events
                     out.block = checks.PICTURE
@@ -1338,7 +1366,7 @@ class GatewayService:
         names = [it.token for it in hidden]
         if self.asker is not None and force.when(gw.gateway) == force.HIDING:
             may = force.allowed(gw.gateway, policy.floors)
-            if self._undecided(held, names, may) and self.typed.waits(
+            if self.undecided(held, names, may) and self.typed.waits(
                 person.key_id, text, now=shown
             ):
                 if shown:
@@ -1534,7 +1562,12 @@ class GatewayService:
         return held
 
     @staticmethod
-    def _undecided(known: Mapping[str, Any], names: list[str], may: tuple[str, ...]) -> set[str]:
+    def undecided(known: Mapping[str, Any], names: list[str], may: tuple[str, ...]) -> set[str]:
+        """The values the person has not chosen about yet, and may.
+
+        Returns:
+            Their placeholders.
+        """
         return {
             n
             for n in names
@@ -1580,9 +1613,7 @@ class GatewayService:
             )
             if it.value in wrote or (it.value in beside and it.token not in here)
         ]
-        new = self._undecided(
-            await self._held(person, talk, where), [it.token for it in found], may
-        )
+        new = self.undecided(await self._held(person, talk, where), [it.token for it in found], may)
         items = tuple(it for it in found if it.token in new)
         items = tuple(sorted(items, key=lambda it: it.value not in wrote))
         if not items:
@@ -1629,6 +1660,8 @@ class GatewayService:
         finally:
             self.typed.answered(person.key_id, written, cancelled=cancelled)
         send = question.names if reply.do == "send" else reply.clear
+        if question.file and not reply.always:
+            return reply  # it was about that file: a message with the same value is asked about
         if reply.do != "stop" and reply.seen:
             self.typed.decide(person.key_id, talk, {n: n in send for n in question.names})
         if send:

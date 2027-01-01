@@ -42,7 +42,7 @@ sessions already open: the tools read their settings when they start. From then 
 - **Activity** shows how many requests went through, how many values of which kind were hidden, and which actions were
   stopped. Only counts are
   kept, never a text; you can delete them, and they go away by themselves after a while.
-- **Program** is where updates, starting with the computer and your company are.
+- **Settings** is where updates, starting with the computer and your company are.
 - **My agents** turns on the rest of Evokai, if you want to build agents of your own.
 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
@@ -111,8 +111,9 @@ included. What reads them is downloaded once (18 MB). Until it is here, and for 
 says what happens.
 
 Text recognition misses text: small, blurred or handwritten writing may go as it is, and faces and signatures are never
-covered. The pictures you add to a chat in the browser or in an editor are sent on their own, before the message, and are
-not read. How it works and its limits are in [Text in pictures](security.md#text-in-pictures).
+covered. A picture you add to a chat in the browser is read too, and what is found is covered without asking; one that
+cannot be read follows [your choice about files](#files). The pictures you add to a chat in an editor are sent on their own,
+before the message, and are not read. How it works and its limits are in [Text in pictures](security.md#text-in-pictures).
 
 ### Your words
 
@@ -132,7 +133,7 @@ The values you chose to send as they are, or to hide without being asked, are un
 
 A word needs at least three letters or digits, and there is room for 200 in each list. The lists are in the same file as this
 computer's keys, readable by your account only: they are not in the gateway's policy, in its versions or in any log, and the
-record only counts how many times a word was hidden. They are not looked for in files a tool sends as they are, and in pictures
+record only counts how many times a word was hidden. They are looked for in the [files](#files) you give too, and in pictures
 only when [their text is read](#text-in-pictures).
 In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
 and your words to hide still hold: the company does not learn that you have any.
@@ -285,11 +286,13 @@ back. Reopen the apps afterwards.
 
 What to know:
 
-- **what Evokai cannot read** (pictures, files, voice, a message in a shape nobody knows) follows *Unread requests*, among
+- **the files you give a chat are read before they leave**, and the window asks about them: see [*Files*](#files);
+- **what Evokai cannot read** (voice, a message in a shape nobody knows) follows *Unread requests*, among
   the other controls: with `monitor`, the default, it goes on and you see it in the record; with `enforce` it is not sent;
-- only the formats of Claude and ChatGPT are known in detail. For the others, and when an app changes its format, Evokai
-  opens the parts of a message, finds the texts and hides your data in them. It is a preview: tried with the transports
-  these apps are known to use, not with real accounts, plans, apps and versions;
+- only the formats of Claude, ChatGPT and Gemini are known in detail, and were tried on their sites with real accounts at
+  the end of December 2026. For the others, and when an app changes its format, Evokai opens the parts of a message, finds
+  the texts and hides your data in them. That is a preview: tried with the transports these apps are known to use, not with
+  real accounts, plans, apps and versions;
 - the file with the values that come back is encrypted with a key kept in the same folder: it protects a copy of the file
   alone, not from a program that runs as you. Of the latest 50,000 values, the oldest go first;
 - ChatGPT may send an answer over a second connection (a WebSocket) instead of the one that carried the question. Evokai
@@ -309,7 +312,11 @@ What to know:
 - an editor that sends a conversation as one long stream sees its connection close when a message is stopped: the reason is
   in the record;
 - only what concerns your account, such as an invitation or a payment, goes as you wrote it. Copilot on a company's own
-  GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen;
+  GitHub address (`*.ghe.com`), and files an app uploads to a storage site that is not one of the AI sites, are not seen:
+  Microsoft 365 Copilot keeps its files on OneDrive and SharePoint;
+- the first time a message or a file goes hidden, Evokai adds a few lines in English at the end of your message, which
+  tell the AI what the placeholders are: a chat has no other place for them. The page does not show them. You see them where
+  Evokai is not, as on your phone or while it is closed;
 - the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
 - a program that sends all it does through Evokai, as the Claude Code inside Claude Desktop, reaches every other site
@@ -324,7 +331,46 @@ What to know:
   certificates of the whole computer. An administrator can add it there: copy
   `~/.local/share/evokai-desktop/certificate/root.crt` to `/usr/local/share/ca-certificates/evokai-desktop.crt` and run
   `sudo update-ca-certificates` (Debian, Ubuntu), or run `sudo trust anchor` with that file (Fedora, Arch);
-- after an update that adds AI sites the certificate is made again, and the system may ask you to accept it.
+- after an update that adds AI sites the certificate is made again, and the system may ask you to accept it. Then reopen the
+  browser and the apps: they keep the old one until they are closed.
+
+### Files
+
+You can give an AI a file with data in it: Evokai opens it on this computer, hides the data **inside the file**, and the file
+goes out with the same look and the same name (a value in its name is hidden too). It works for the chats, and for the
+documents a coding tool sends whole.
+
+| Files | What Evokai does |
+| --- | --- |
+| Word, Excel, PowerPoint, OpenDocument (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`), EPUB | changes the texts in place, with notes, comments, headers and the author's name |
+| PDF | changes the words on the page, the links, the comments, the properties and the form fields, which are then drawn on the page |
+| Text, CSV, Markdown, JSON, HTML, XML, code and the like | changes the text |
+| Pictures | reads them when [*Text in pictures*](#text-in-pictures) is on; otherwise it cannot read them |
+| Scans, recordings, old Office files (`.doc`, `.xls`, `.ppt`), files with a password, archives | cannot read them |
+
+*Files you give to an AI*, on the *Protection* page under *When Evokai asks you*, says what happens:
+
+| Choice | A file with data in it | A file Evokai cannot read or change |
+| --- | --- | --- |
+| *Ask for each one* (at first) | a window asks: you choose what to hide, value by value | a window asks |
+| *Hide without asking* | goes hidden | a window asks |
+| *Do not check* | goes as it is | goes as it is |
+
+It is a choice of its own: it holds whatever you chose for messages, and for *Unread requests*. Where a company decides, its
+rules hold instead.
+
+- **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages, pages whose words are
+  only drawn, or other files inside: the window says which. No answer means no. The yes is for that file, on that site, that
+  time.
+- **A file the AI makes** has your values back when you download it, in the same formats. A value cut in two by the
+  file's own layout may stay a placeholder, and so do the values in a preview the site draws somewhere else: Gemini shows a
+  table through Google Drive.
+- Claude keeps in the draft a file you said no to, and tries again each time you open a new chat: take it out of the draft
+  and the question stops.
+- In a coding tool the question comes once for each file. If you say no, the AI finds a line in its place that says so,
+  and the work goes on; with your next message about that file you are asked again.
+- Hidden words in a PDF are written with the nearest common font. When Evokai cannot change a PDF safely, it says so and
+  asks, as for a file it cannot read.
 
 ### When an app goes elsewhere
 
@@ -388,7 +434,7 @@ This is not legal advice. A company should read its own contract.
 
 The program looks for a new version every six hours, by reading one public file that says nothing about you. When there
 is one it tells you and waits: **Update now** or **Not now**. Tick *From now on, install new versions by themselves*
-(or choose it in **Program**) and it installs them in a quiet moment: no tool used for ten minutes, the window out of
+(or choose it in **Settings**) and it installs them in a quiet moment: no tool used for ten minutes, the window out of
 sight. A version is accepted only with Evokai's signature. Your data is copied before the new version touches it: if
 the new version does not start twice, Evokai goes back to the one before, with your data as it was, and does not try
 that version again.

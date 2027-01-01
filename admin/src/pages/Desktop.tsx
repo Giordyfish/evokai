@@ -332,6 +332,7 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
 }
 
 const WHEN = ['never', 'stopped', 'hiding'] as const
+const FILES = ['ask', 'hide', 'off'] as const
 const MASCOT = ['on', 'still', 'hidden'] as const
 
 /** When Evokai asks what to do with a message, and what it does not ask about any more. */
@@ -350,9 +351,12 @@ function DecidePanel({ d, by, busy, onChange, set }: { d: DesktopProtection['dec
         <>
           <Seg options={WHEN} value={d.when} disabled={busy} label={t('dk.decide')} labels={Object.fromEntries(WHEN.map((x) => [x, t(`dk.decide.${x}`)]))} onChange={onChange} />
           <p class="hint">{t(d.window ? `dk.decide.${d.when}.hint` : 'dk.decide.noWindow')}</p>
+          <h3 class="dksent">{t('dk.files')}</h3>
+          <Seg options={FILES} value={d.files} label={t('dk.files')} labels={Object.fromEntries(FILES.map((x) => [x, t(`dk.files.${x}`)]))} onChange={(files) => send('/decide/files', { files })} />
+          <p class="hint">{t(`dk.files.${d.files}.hint`)}</p>
         </>
       )}
-      {d.window && (by ? d.on : d.when !== 'never') ? (
+      {d.window && (by ? d.on : d.when !== 'never' || d.files !== 'off') ? (
         <>
           <div class="dkswitch">
             <Switch on={!d.waits} aria={t('dk.window.timer')} onChange={(on) => send('/decide/window', { waits: !on })} />

@@ -68,10 +68,14 @@ const paragraphs = (text: string): string[] =>
 const KEPT_AS_IS =
   /(`{3,}|~{3,})[\s\S]*?(?:\1|$)|(?:^|\n)(?: {4}|\t)[^\n]*|(?<!`)(`+)(?!`)[^\n]*?(?<!`)\2(?!`)|\]\([^)\n]*\)|<[^>\n]*>/g
 
+/** Evokai's own line already has a lock before each value: the one drawn takes its place. */
+const unlocked = (parts: readonly Piece[]): Piece[] =>
+  parts.map((p, i) => (!p.item && parts[i + 1]?.item ? { text: p.text.replace(/🔒[\u2060\s]*$/u, '') } : p))
+
 /** Values in the rest of an answer, as markdown code: outside the code it already has, where a mark would become part of it. */
 const inAnswer = (text: string, items: readonly Item[]): string => {
   const drawn = (part: string) =>
-    pieces(part, items)
+    unlocked(pieces(part, items))
       .map(p => (p.item && !p.text.includes('\n') ? `${ICON.hidden} \`${p.text}\`` : p.text))
       .join('')
   let out = ''
@@ -93,11 +97,15 @@ export const register: Register = on => {
   const known = new Map<string, Marks>()
   const hidden = new Map<string, Item>()
   let isInteractive = false
+  let settledAt = 0
 
   const remember = (text: string, marks: Marks) => {
     known.delete(text)
     known.set(text, marks)
-    for (const item of marks.items) if (item.how === 'hidden') hidden.set(item.value, item)
+    for (const item of marks.items) {
+      if (item.how === 'hidden') hidden.set(item.value, item)
+      else hidden.delete(item.value) // sent as it is: no lock in the answer
+    }
     for (const map of [known, hidden]) while (map.size > KEPT) map.delete(map.keys().next().value!)
     return marks
   }
@@ -109,15 +117,16 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     // Before the message goes: the answer then does not say again what the message already shows.
-    if (isInteractive && !e.isMeta && !e.command) remember(e.text, await ask($, e.text, true))
+    if (isInteractive && !e.isMeta && !e.command) {
+      remember(e.text, { ...NONE, wait: true }) // it is drawn at once: nothing is known yet
+      const marks = remember(e.text, await ask($, e.text, true))
+      if (marks.line && !marks.wait) await update($, turns, n => n + 1)
+    }
     return next(e)
   })
 
   on('turn.complete', async ($, e, next) => {
-    const waiting = [...known].filter(([, marks]) => marks.wait)
-    // Evokai says how each one ended; one it has not decided yet (a message in the queue) keeps waiting.
-    for (const [text] of waiting) remember(text, await ask($, text, false))
-    if (waiting.length) await update($, turns, n => n + 1)
+    if (await settle($, known, remember)) await update($, turns, n => n + 1)
     return next(e)
   })
 
@@ -126,7 +135,11 @@ export const register: Register = on => {
     if (origin.kind === 'task-notification' || !text.trim()) return next(e)
     await read($, turns)
     // A message of a conversation opened again: nobody knows any more whether it was stopped.
-    const marks = known.get(text) ?? remember(text, await askAgain($, text))
+    let marks = known.get(text)
+    if (!marks) {
+      const again = await askAgain($, text)
+      marks = known.get(text) ?? remember(text, again)
+    }
     if (!marks.line || marks.wait) return next(e)
     const { Box, Text } = $.ui.resolve(e)
     const isPlain = e.surface === 'terminal' && text.length <= LONGEST
@@ -153,7 +166,12 @@ export const register: Register = on => {
     )
   })
 
-  on('ui.render', { component: 'AssistantMessage' }, ($, e, next) => {
+  on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
+    // Its message was decided, or there would be no answer. One in the queue still waits: it is not asked at every word.
+    if (Date.now() - settledAt > 1500 && [...known.values()].some(marks => marks.wait)) {
+      settledAt = Date.now()
+      await settle($, known, remember)
+    }
     const items = [...hidden.values()].filter(item => e.props.text.includes(item.value))
     if (!items.length) return next(e)
     const parts = paragraphs(e.props.text)
@@ -168,7 +186,7 @@ export const register: Register = on => {
           {parts.map(part =>
             isDrawn(part) ? (
               <Text>
-                {pieces(part, items).map(p =>
+                {unlocked(pieces(part, items)).map(p =>
                   p.item ? (
                     <Text color={VIOLET}>
                       {`${ICON.hidden} `}
@@ -206,6 +224,13 @@ async function ask($: EngineInterface, text: string, shown: boolean): Promise<Ma
   } catch {
     return NONE
   }
+}
+
+/** Evokai says how each message ended; one it has not decided yet (in the queue) keeps waiting. */
+async function settle($: EngineInterface, known: Map<string, Marks>, remember: (text: string, marks: Marks) => Marks): Promise<number> {
+  const waiting = [...known].filter(([, marks]) => marks.wait)
+  for (const [text] of waiting) remember(text, await ask($, text, false))
+  return waiting.length
 }
 
 async function askAgain($: EngineInterface, text: string): Promise<Marks> {

@@ -10,6 +10,7 @@ import sqlalchemy as sa
 from pydantic_ai.messages import ModelRequest, SystemPromptPart, ToolReturnPart
 from pydantic_ai.toolsets import FunctionToolset
 
+from evokai import capabilities as caps
 from evokai.capabilities import harness
 from evokai.capabilities.catalog import ENTRIES
 from evokai.db import models as m
@@ -491,12 +492,8 @@ def test_cache_bust_marks_are_shared_across_the_turns_of_a_process() -> None:
 
 # every capability an agent can turn on by itself, in a real turn
 
-ALONE = [
-    e
-    for e in ENTRIES
-    if e.group in {"evokai", "context", "safety", "flow", "data"}
-    and not (e.credentials or e.host or e.extra or e.wiring or e.inert)
-]
+ALONE = [e for e in ENTRIES if not (e.credentials or e.host or e.inert) and caps.installed(e.id)]
+"""One that still waits for its wiring is left out of the run, and the answer comes all the same."""
 
 
 @pytest.mark.parametrize("entry", ALONE, ids=lambda e: e.id)

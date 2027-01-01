@@ -16,7 +16,7 @@ import zlib
 from typing import Any
 
 from evokai.gateway import defined, marks
-from evokai.gateway.chatgpt_stream import ChatGPTEvents, without_plain
+from evokai.gateway.chatgpt_stream import ChatGPTEvents, saved, without_plain
 from evokai.gateway.masking import (
     FORMATS,
     MAX_JSON,
@@ -38,6 +38,8 @@ from evokai.gateway.masking import (
 CLAUDE_CHAT = "claude_chat"
 CHATGPT = "chatgpt"
 CHATGPT_GUEST = "chatgpt_guest"
+ELSEWHERE = "answer_elsewhere"
+"""A message whose answer comes on another request (``evokai.gateway.chat_answers``)."""
 COMPLETIONS = "completions"
 
 
@@ -309,6 +311,7 @@ FORMATS.update({
     CLAUDE_CHAT: Format(_claude_texts, ClaudeChatEvents, _any),
     CHATGPT: Format(_chatgpt_texts, ChatGPTEvents, _any),
     CHATGPT_GUEST: Format(_guest_texts, ChatGPTEvents, _any),
+    ELSEWHERE: Format(_guest_texts, ChatGPTEvents, _any),
     COMPLETIONS: Format(_completions_texts, CompletionsEvents, _completion),
 })
 
@@ -380,7 +383,8 @@ class Reread:
         Returns:
             Its JSON (unchanged when nothing was hidden, or in another shape).
         """
-        if not TOKEN.search(text):
+        marked = getattr(self.values, "marked", {})
+        if not TOKEN.search(text) and not any(i in text for i in marked):
             return text
         try:
             data = json.loads(text)
@@ -395,6 +399,8 @@ class Reread:
             new = restore_said(holder[key], self.values, marks.Locks())
             found = found or new != holder[key]
             holder[key] = new
+        for message in _of_chatgpt(data, "assistant"):
+            found = saved(message, self.values, lock=self.lock) or found
         return json.dumps(data) if found else text
 
 
@@ -416,6 +422,31 @@ def _answers(data: Any) -> list[tuple[Any, Any]]:
     return _messages(data, "assistant", "assistant")
 
 
+def _of_chatgpt(data: Any, role: str) -> list[dict[str, Any]]:
+    """The messages of a role in ChatGPT's conversation: a tree, or (since 12/2026) a list.
+
+    Returns:
+        Them, without those meant for a tool.
+    """
+    if not isinstance(data, dict):
+        return []
+    tree, flat = data.get("mapping"), data.get("messages")
+    found = (
+        [n.get("message") for n in tree.values() if isinstance(n, dict)]
+        if isinstance(tree, dict)
+        else []
+    )
+    found += flat if isinstance(flat, list) else []
+    return [
+        m
+        for m in found
+        if isinstance(m, dict)
+        and isinstance(author := m.get("author"), dict)
+        and author.get("role") == role
+        and m.get("recipient", "all") == "all"
+    ]
+
+
 def _messages(data: Any, sender: str, role: str) -> list[tuple[Any, Any]]:
     out: list[tuple[Any, Any]] = []
     if not isinstance(data, dict):
@@ -425,15 +456,8 @@ def _messages(data: Any, sender: str, role: str) -> list[tuple[Any, Any]]:
             content = m.get("content")
             texts = [p for p in content or [] if isinstance(p, dict)] if content else []
             out += [(h, "text") for h in (m, *texts) if isinstance(h.get("text"), str)]
-    mapping = data.get("mapping")
-    for node in mapping.values() if isinstance(mapping, dict) else ():
-        m = node.get("message") if isinstance(node, dict) else None
-        if (
-            isinstance(m, dict)
-            and (m.get("author") or {}).get("role") == role
-            and m.get("recipient", "all") == "all"
-        ):
-            parts = (m.get("content") or {}).get("parts")
-            if isinstance(parts, list):
-                out += [(parts, i) for i, p in enumerate(parts) if isinstance(p, str)]
+    for m in _of_chatgpt(data, role):
+        parts = (m.get("content") or {}).get("parts")
+        if isinstance(parts, list):
+            out += [(parts, i) for i, p in enumerate(parts) if isinstance(p, str)]
     return out

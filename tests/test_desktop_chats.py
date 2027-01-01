@@ -179,7 +179,7 @@ async def test_claude_never_sees_the_data_and_the_person_does(pc: Pc) -> None:
         assert shown.replace("\u2060", "") == f"Write to 🔒 {token}"
         pc.up.answers[CHAT + "/completion"] = _claude
         await app.post(url + "/completion", json=fx.chat_body(shown))
-        assert json.loads(pc.up.seen[-1].body)["prompt"] == sent
+        assert json.loads(pc.up.seen[-1].body)["prompt"] == marks.without_note(sent)
         await app.post(url + "/title", json={"message_content": f"about {MAIL}"})
         assert MAIL.encode() not in pc.up.seen[-1].body
     seen = await pc.desk.get("/activity?days=7")
@@ -217,7 +217,7 @@ async def test_what_concerns_the_account_goes_as_it_is(pc: Pc) -> None:
 
 async def test_chatgpt_gets_placeholders_and_the_answer_its_values(pc: Pc) -> None:
     def answer(body: bytes) -> Response:
-        said = json.loads(body)["messages"][-1]["content"]["parts"][0]
+        said = marks.without_note(json.loads(body)["messages"][-1]["content"]["parts"][0])
         path = "/message/content/parts/0"
         first, rest = said[:12], said[12:]
         events = [
@@ -741,3 +741,13 @@ async def test_the_proxy_never_calls_itself(pc: Pc) -> None:
         said = await asyncio.wait_for(reader.read(), 5)
         assert said.startswith((b"HTTP/1.1 4", b"HTTP/1.1 5")), said[:80]
         writer.close()
+
+
+async def test_the_address_of_the_chats_changes_at_every_start(pc: Pc) -> None:
+    desktop = pc.desk.app.state.desktop
+    first = pc.computer.url
+    await desktop.apply()
+    assert first is not None and pc.computer.url == first
+    desktop._run = "another start"
+    await desktop.apply()
+    assert pc.computer.url != first

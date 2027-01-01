@@ -9,7 +9,7 @@
     <script src="decide.js" defer></script>
   </head>
   <body>
-    <main role="alertdialog" aria-labelledby="title" aria-describedby="line">
+    <main role="alertdialog" aria-labelledby="title" aria-describedby="note line">
       <div id="wizard"><img id="mage" width="112" height="112" alt="Evokai" draggable="false" /></div>
       <p id="where"></p>
       <section>
@@ -18,6 +18,7 @@
           <p class="head" aria-hidden="true"><span id="wrote"></span><span id="reads"></span></p>
           <ul id="items"></ul>
         </div>
+        <p id="note" hidden></p>
         <p id="line"></p>
         <label id="lasting" hidden><input type="checkbox" id="always" /> <span id="alwaysText"></span></label>
         <div id="answers">

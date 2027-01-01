@@ -39,6 +39,8 @@ pub struct Inner {
     pub locked: bool,
     /// Quitting or installing: the service's end is not a crash.
     pub leaving: bool,
+    /// Opened again while it was quitting: it starts anew once it is out.
+    pub again: bool,
 }
 
 pub struct Program(Mutex<Inner>);
@@ -62,6 +64,7 @@ impl Program {
             policy: None,
             locked: false,
             leaving: false,
+            again: false,
         }))
     }
 
@@ -109,13 +112,51 @@ pub fn stop_engine(app: &AppHandle) {
 }
 
 pub fn quit(app: &AppHandle) {
-    app.state::<Program>().lock().leaving = true;
+    {
+        let program = app.state::<Program>();
+        let mut inner = program.lock();
+        if inner.leaving {
+            return;
+        }
+        inner.leaving = true;
+    }
     window::hide(app);
+    tray::refresh(app);
     let app = app.clone();
     std::thread::spawn(move || {
         stop_engine(&app);
+        let (again, home) = {
+            let program = app.state::<Program>();
+            let inner = program.lock();
+            (inner.again, inner.home.clone())
+        };
+        if again {
+            let _ = std::fs::write(home.join(SHOW), "");
+            app.restart();
+        }
         app.exit(0);
     });
+}
+
+/// In Evokai's folder: the person opened it, so the next start has its window whatever started this one.
+const SHOW: &str = "show-window";
+
+/// Whether the person is waiting for the window of this start.
+pub fn awaited(home: &Path) -> bool {
+    std::fs::remove_file(home.join(SHOW)).is_ok()
+}
+
+/// The person opens Evokai, and it runs already. While it quits, the window it still has is not for them.
+pub fn open(app: &AppHandle) {
+    {
+        let program = app.state::<Program>();
+        let mut inner = program.lock();
+        if inner.leaving {
+            inner.again = true;
+            return;
+        }
+    }
+    window::show(app);
 }
 
 /// Which service to run now: this version's, or the one before when this one does not start.

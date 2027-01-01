@@ -8,6 +8,38 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.25.0] - 2027-01-01
+
+### Added
+
+- **Files in the chats are protected.** Evokai Desktop reads a file before it leaves (PDF, Word, Excel, PowerPoint,
+  OpenDocument, EPUB, CSV, text and code), asks in its window, and hides the data inside the file, which keeps its look. A
+  file it cannot read, or one with pictures and scans inside, goes only with your yes. It covers Claude, ChatGPT, Gemini,
+  Le Chat and Grok, and the documents that coding tools send whole.
+- **A choice for files of their own**, on the *Protection* page: ask for each one, hide without asking, or do not check.
+- **Files the AI makes come back with your values**, in the same formats, when you download them from a chat.
+- **The AI of a chat is told what a placeholder is**, with a few lines at the end of the message that the page does not show.
+  Coding tools had it already.
+- **Claude, ChatGPT and Gemini as their sites are now**: messages, the mark, the lock, chats opened again and cancelled
+  messages were tried on the three sites with real accounts, and follow the formats they use since December 2026.
+
+### Changed
+
+- **The Program page of Evokai Desktop is now called *Settings***.
+
+### Fixed
+
+- **Evokai Desktop opened again while it was still quitting showed the window that was going away.** It now ends first, says
+  *Closing…* beside the clock, and then starts by itself with a new window.
+- **Claude Code at times did not mark a message** although its data was hidden, and drew the lock on a value you had chosen to
+  send as it is.
+- **The same message sent twice to Gemini was not asked about the second time**, and two files with the same data shared one
+  answer.
+- **A choice made for a file held for the messages after it** for ten minutes. Now it is about that file, unless you say
+  *always*.
+- **What the sites of ChatGPT and Gemini send by themselves was counted as requests**, ChatGPT's under Codex.
+- The `researcher` capability made an agent's answer fail where the agent has no sandbox: it now says that it needs one.
+
 ## [0.24.1] - 2026-12-31
 
 ### Added
