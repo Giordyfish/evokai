@@ -12,7 +12,9 @@ import io
 import json
 import threading
 import zipfile
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -831,3 +833,61 @@ def test_only_an_answer_that_may_go_on_is_not_waited_for() -> None:
         it = files.Returned({}, "")
         it.expects("", kind)
         assert it.may_wait == waits
+
+
+@pytest.mark.parametrize("when", ["never", "stopped"])
+async def test_files_are_asked_about_whatever_was_chosen_for_messages(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "hide"}, {"answer": "stop"})
+    view = await pc.desk.put("/decide", {"when": when})
+    assert view["decide"]["files"] == "ask"
+    async with pc.app() as app:
+        assert (await SITES["claude"](app, "a.md", FILES["offer.md"])).status_code == 200
+        assert MAIL.encode() not in pc.up.seen[-1].body
+        assert (await SITES["claude"](app, "id.png", PNG)).status_code == 403
+    assert len(_asked(said)) == 2
+
+
+async def test_files_go_hidden_without_a_question(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "stop"})
+    assert (await pc.desk.put("/decide/files", {"files": "hide"}))["files"] == "hide"
+    async with pc.app() as app:
+        for name, data in FILES.items():
+            assert (await SITES["claude"](app, name, data)).status_code == 200
+            assert MAIL not in _texts(name, _arrived(pc, "claude"))
+        assert not _asked(said)
+        assert (await SITES["claude"](app, "id.png", PNG)).status_code == 403
+    assert len(_asked(said)) == 1
+
+
+async def test_files_are_left_alone(pc: Pc, monkeypatch: pytest.MonkeyPatch) -> None:
+    said = _window(pc.desk, monkeypatch)
+    await pc.desk.put("/decide/files", {"files": "off"})
+    talk = "https://grok.com/rest/app-chat/conversations/0f3a6c1e-77aa/responses"
+    async with pc.app() as app:
+        for name, data in {**FILES, "id.png": PNG}.items():
+            for site in ("claude", "chatgpt"):
+                assert (await SITES[site](app, name, data)).status_code == 200
+                assert _arrived(pc, site).startswith(data[:200])
+        sent = await app.post(talk, json=_message(f"write to {BOB}"))
+        assert sent.status_code == 200
+    body = pc.up.seen[-1].body
+    assert base64.b64encode(FILES["offer.md"]) in body
+    assert BOB.encode() not in body
+    assert not [q for q in _asked(said) if q["file"]]
+
+
+async def test_a_picture_given_to_a_chat_is_covered_when_pictures_are_read(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "stop"})
+    covered = b"\x89PNG\r\n\x1a\n" + b"\x01" * 90
+
+    show = AsyncMock(return_value=SimpleNamespace(data=covered, unread="", held=False))
+    monkeypatch.setattr(pc.desk.app.state.desktop.svc.guard.pictures, "show", show)
+    monkeypatch.setattr(files.attached, "on", lambda _: True)
+    async with pc.app() as app:
+        assert (await SITES["claude"](app, "card.png", PNG)).status_code == 200
+    assert _arrived(pc, "claude") == covered
+    assert not _asked(said)

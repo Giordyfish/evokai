@@ -1313,6 +1313,8 @@ export interface DesktopProtection {
     on: boolean
     /** Never, when a control stops it (or its tool is blocked), or also before something in it is hidden. */
     when: 'never' | 'stopped' | 'hiding'
+    /** What is done with files: the person is asked about each, their data is hidden without asking, or nobody looks at them. */
+    files: 'ask' | 'hide' | 'off'
     controls: PeopleDecide[]
     /** Without Evokai Desktop's window nobody can be asked. */
     window: boolean

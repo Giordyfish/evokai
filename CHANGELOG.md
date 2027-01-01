@@ -14,6 +14,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   OpenDocument, EPUB, CSV, text and code), asks in its window, and hides the data inside the file, which keeps its look. A
   file it cannot read, or one with pictures and scans inside, goes only with your yes. It covers Claude, ChatGPT, Gemini,
   Le Chat and Grok, and the documents that coding tools send whole.
+- **A choice for files of their own**, on the *Protection* page: ask for each one, hide without asking, or do not check.
 - **Files the AI makes come back with your values**, in the same formats, when you download them from a chat.
 - **The AI of a chat is told what a placeholder is**, with a few lines at the end of the message that the page does not show.
   Coding tools had it already.

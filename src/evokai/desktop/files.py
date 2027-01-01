@@ -187,7 +187,7 @@ class Checker:
             The files to send, or None when one must not go: then none does.
         """
         plan = self.plan
-        if plan is None and not self._asks_unread():
+        if self.skips or (plan is None and not self._asks_unread()):
             return upload.files
         out: list[File] = []
         for file in upload.files:
@@ -225,8 +225,18 @@ class Checker:
         while len(self.decided) > KEEP:
             del self.decided[next(iter(self.decided))]
 
+    @property
+    def skips(self) -> bool:
+        """Whether the person wants their files left alone.
+
+        Returns:
+            True when they do.
+        """
+        return force.files(self.gw.gateway) == "off"
+
     def _asks_unread(self) -> bool:
-        return bool(self.policy.on(UNREAD))
+        # On a person's own computer files have a choice of their own (``force.files``).
+        return bool((self.gw.gateway or {}).get("personal") or self.policy.on(UNREAD))
 
     async def _one(self, it: Read, plan: masking.Plan | None) -> File | None:
         if it.why == "picture" and (seen := await self._picture(it.file)) is not None:
@@ -324,7 +334,7 @@ class Checker:
         # The person's own words are always hidden, and so is what a rule of the company's keeps:
         # nobody asks about them.
         asked = tuple(i for i in items if i.token in new and i.kind != KIND)
-        if not asked or not force.asks(settings):
+        if not asked or force.files(settings) == "hide":
             return send if not unread or await self._unread(it) else None
         question = force.Question(
             force.HIDING,
@@ -362,7 +372,7 @@ class Checker:
             return False
         settings = self.gw.gateway
         name = force.name_of(UNREAD, f"{self.tool}:{self._name(it.file)}")
-        if UNREAD not in force.allowed(settings, self.policy.floors) or not force.asks(settings):
+        if UNREAD not in force.allowed(settings, self.policy.floors):
             stops = bool(items) or self.policy.enforced(UNREAD)
             self.record(UNREAD, "unread_file", "blocked" if stops else "logged", {"kinds": unread})
             return not stops
@@ -544,7 +554,7 @@ class InRequests:
                     self.remember,
                     quiet=quiet,
                 )
-                if checker.plan is None and not asked.policy.on(UNREAD):
+                if checker.skips or (checker.plan is None and not checker._asks_unread()):
                     continue
                 scope = attached.scope_of(asked.policy, asked.person.own(), asked.policy.words)
                 decided = await self.kept.one(checker, it.file, scope, asked.turn)

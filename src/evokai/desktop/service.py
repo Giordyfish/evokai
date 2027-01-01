@@ -758,9 +758,17 @@ class Desktop:
     async def decide(self, when: force.When) -> None:
         """Choose when Evokai asks what to do with a message."""
         self.company.deciding()
-        gw = await self._gateway()
         said = {"never": False, "stopped": True}.get(when, force.HIDING)
-        settings = {**(gw.gateway or {}), force.ASKS: said}
+        await self._set(**{force.ASKS: said})
+
+    async def decide_files(self, files: force.Files) -> None:
+        """Choose what is done with the files given to an AI."""
+        self.company.deciding()
+        await self._set(**{force.FILES: files})
+
+    async def _set(self, **said: Any) -> None:
+        gw = await self._gateway()
+        settings = {**(gw.gateway or {}), **said}
         await self.svc.store.applications.update(gw.id, by=BY, gateway=settings)
         self.svc.gateway.forget(gw.id)
 
@@ -786,10 +794,10 @@ class Desktop:
         """What the person decides on, for the Protection page.
 
         Returns:
-            on, when (``force.when``), controls (those they may decide on), window (without one
-            nobody is asked), mascot (``ask.MASCOTS``), waits (a question stays until it is
-            answered), sent (what goes as it is from now on: name and when it was chosen), hidden
-            (what goes hidden without asking, the same way).
+            on, when (``force.when``), files (``force.files``), controls (those they may decide
+            on), window (without one nobody is asked), mascot (``ask.MASCOTS``), waits (a question
+            stays until it is answered), sent (what goes as it is from now on: name and when it
+            was chosen), hidden (what goes hidden without asking, the same way).
         """
         gw = await self._gateway()
         policy = self.svc.guard.policy(gw)
@@ -797,6 +805,7 @@ class Desktop:
         return {
             "on": bool(may) and force.asks(gw.gateway),
             "when": force.when(gw.gateway),
+            "files": force.files(gw.gateway),
             "controls": list(may),
             "window": self.window.there,
             "mascot": self.asking.mascot,

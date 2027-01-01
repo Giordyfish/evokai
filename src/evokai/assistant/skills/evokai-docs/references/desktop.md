@@ -111,8 +111,9 @@ included. What reads them is downloaded once (18 MB). Until it is here, and for 
 says what happens.
 
 Text recognition misses text: small, blurred or handwritten writing may go as it is, and faces and signatures are never
-covered. The pictures you add to a chat in the browser or in an editor are sent on their own, before the message, and are
-not read. How it works and its limits are in [Text in pictures](security.md#text-in-pictures).
+covered. A picture you add to a chat in the browser is read too, and what is found is covered without asking; one that
+cannot be read follows [your choice about files](#files). The pictures you add to a chat in an editor are sent on their own,
+before the message, and are not read. How it works and its limits are in [Text in pictures](security.md#text-in-pictures).
 
 ### Your words
 
@@ -347,10 +348,20 @@ documents a coding tool sends whole.
 | Pictures | reads them when [*Text in pictures*](#text-in-pictures) is on; otherwise it cannot read them |
 | Scans, recordings, old Office files (`.doc`, `.xls`, `.ppt`), files with a password, archives | cannot read them |
 
-- **The window always asks**, for a file with data in it as for a message: you choose what to hide, value by value.
+*Files you give to an AI*, on the *Protection* page under *When Evokai asks you*, says what happens:
+
+| Choice | A file with data in it | A file Evokai cannot read or change |
+| --- | --- | --- |
+| *Ask for each one* (at first) | a window asks: you choose what to hide, value by value | a window asks |
+| *Hide without asking* | goes hidden | a window asks |
+| *Do not check* | goes as it is | goes as it is |
+
+It is a choice of its own: it holds whatever you chose for messages, and for *Unread requests*. Where a company decides, its
+rules hold instead.
+
 - **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages, pages whose words are
   only drawn, or other files inside: the window says which. No answer means no. The yes is for that file, on that site, that
-  time. *Unread requests* set to `off` stops the question.
+  time.
 - **A file the AI makes** has your values back when you download it, in the same formats. A value cut in two by the
   file's own layout may stay a placeholder, and so do the values in a preview the site draws somewhere else: Gemini shows a
   table through Google Drive.
