@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.25.1] - 2027-01-01
+
 ### Added
 
 - **The files you give to Microsoft 365 Copilot can be checked too.** Its page puts them in your OneDrive at work, where
@@ -31,6 +33,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **In a pause, a program that keeps the proxy it was started with could reach a service the company blocks.** A pause never
   opens what the company blocks, for any program.
 - **ChatGPT refused a picture with something covered in it** (*Text in pictures* on): it said *Upload failed*.
+- When a file could not go with its data hidden, the site showed a code (`file_changed`) in place of Evokai's message.
 
 ## [0.25.0] - 2027-01-01
 
