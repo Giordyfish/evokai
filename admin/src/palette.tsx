@@ -38,7 +38,7 @@ function pages(apps: ConsoleApplication[], me: ConsoleMe): Row[] {
     where,
   })
   return [
-    ...(me.desktop ? [page(t('page.protection'), '#/protection'), page(t('page.activity'), '#/activity'), page(t('page.data'), '#/data'), page(t('page.program'), '#/program')] : []),
+    ...(me.desktop ? [page(t('page.protection'), '#/protection'), page(t('page.activity'), '#/activity'), page(t('page.data'), '#/data'), page(`${t('admin.computer')}: ${t('page.program')}`, '#/program')] : []),
     ...(moduleOn(me, 'applications')
       ? [page(t('page.applications'), '#/apps'), page(t('page.playground'), '#/playground'), page(t('page.usage'), '#/usage')]
       : []),

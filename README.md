@@ -233,7 +233,7 @@ curl -fsSL https://github.com/Giordyfish/evokai/releases/latest/download/install
 irm https://github.com/Giordyfish/evokai/releases/latest/download/install.ps1 | iex            # Windows
 ```
 
-<p align="center"><img src="docs/assets/screenshot-desktop.png" alt="Evokai Desktop, the Protection page: Claude Code and Codex connected, each with Protect, Let through and Block" width="860" /></p>
+<p align="center"><img src="docs/assets/screenshot-desktop.png" alt="Evokai Desktop, the Protection page: your AIs, each with Protect, Let through and Block" width="860" /></p>
 
 Installers to download are on the [releases page](https://github.com/Giordyfish/evokai/releases/latest). What it hides, what it
 cannot find and how a company decides its rules: [the guide](docs/desktop.md). Preview.

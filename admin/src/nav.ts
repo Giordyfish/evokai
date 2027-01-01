@@ -45,23 +45,24 @@ export const tabLabel = (tab: Tab): string => t(`tab.${tab}`)
 /** The sections with their labels, in the current language. */
 export const tabs = (): Array<[Tab, string]> => TAB_ORDER.map((k) => [k, tabLabel(k)])
 
-export type AdminView = 'health' | 'usage' | 'access' | 'policy' | 'modules' | 'assistant'
+export type AdminView = 'health' | 'usage' | 'access' | 'policy' | 'modules' | 'assistant' | 'program' | 'preferences'
 
 export const adminLabel = (v: AdminView): string =>
-  t(({ health: 'page.health', usage: 'page.usage', access: 'page.access', policy: 'page.systemPolicy', modules: 'page.modules', assistant: 'page.assistant' } as Record<AdminView, TextKey>)[v])
+  t(({ health: 'page.health', usage: 'page.usage', access: 'page.access', policy: 'page.systemPolicy', modules: 'page.modules', assistant: 'page.assistant', program: 'page.program', preferences: 'page.preferences' } as Record<AdminView, TextKey>)[v])
 
 /** The administration pages this login may open, in groups. */
-export function adminPages(me: ConsoleMe): Array<{ id: 'server' | 'rules'; views: AdminView[] }> {
+export function adminPages(me: ConsoleMe): Array<{ id: 'server' | 'rules' | 'computer'; views: AdminView[] }> {
   const apps = moduleOn(me, 'applications')
-  // One person's computer: no other people, no policy above theirs.
-  if (me.desktop) return [{ id: 'server', views: ['health', ...(apps ? (['usage', 'assistant'] as AdminView[]) : []), 'modules'] }]
+  // One person's computer: no other people, no policy above theirs, and every setting in one place.
+  if (me.desktop) return [{ id: 'computer', views: ['program', 'preferences', 'modules', 'health', ...(apps ? (['usage', 'assistant'] as AdminView[]) : [])] }]
   const server: AdminView[] = ['health', ...(apps ? (['usage', 'assistant'] as AdminView[]) : [])]
   const rules: AdminView[] = me.deploymentOwner ? ['access', 'policy', 'modules'] : []
   return [{ id: 'server' as const, views: server }, ...(rules.length ? [{ id: 'rules' as const, views: rules }] : [])]
 }
 
 const ADMIN: string[] = ['health', 'usage', 'access', 'policy', 'modules', 'assistant']
-export const isAdmin = (view: string): view is AdminView => ADMIN.includes(view)
+/** Whether a page is listed with the administration; on one person's computer, with the settings. */
+export const isAdmin = (view: string, desktop = false): view is AdminView => ADMIN.includes(view) || (desktop && (view === 'program' || view === 'preferences'))
 
 /** Pages that keep their list beside the item: opening another item does not load the page again. */
 export const LISTED: ReadonlySet<Tab> = new Set<Tab>(['conversations', 'questions', 'traces', 'workflows', 'evals', 'knowledge', 'mcp', 'skills', 'prompts'])

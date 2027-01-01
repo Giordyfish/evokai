@@ -73,7 +73,7 @@ function Section(p: { id: string; heading: TextKey; sub?: TextKey; children: Com
   )
 }
 
-function SaveStatus() {
+function SaveStatus({ here }: { here: boolean }) {
   const s = useSaveState()
   if (s.s === 'saving') return <Tag>{t('prefs.saving')}</Tag>
   if (s.s === 'error')
@@ -90,7 +90,7 @@ function SaveStatus() {
   if (s.s === 'local') return <Tag>{t('prefs.local')}</Tag>
   return (
     <Tag tone="ok" dot title={s.at ? dateTime(s.at) : undefined}>
-      {t('prefs.saved')}
+      {t(here ? 'prefs.savedHere' : 'prefs.saved')}
     </Tag>
   )
 }
@@ -377,18 +377,19 @@ export function Preferences({ q }: { q: URLSearchParams }) {
     <>
       <Hero
         title={t('page.preferences')}
-        sub={t('prefs.sub')}
+        sub={t(desktop ? 'prefs.subHere' : 'prefs.sub')}
         actions={
           <>
-            <SaveStatus />
+            <SaveStatus here={!!desktop} />
             <Btn kind="ghost" onClick={() => void reset()}>
               {t('prefs.reset')}
             </Btn>
           </>
         }
       />
-      <div class="prefs">
-        <nav class="secnav" aria-label={t('prefs.sections')}>
+      <div class={desktop ? 'prefs one' : 'prefs'}>
+        {/* The settings of the computer already list the sections of the page beside it. */}
+        {desktop ? null : <nav class="secnav" aria-label={t('prefs.sections')}>
           {sections.map(([k, l]) => (
             <a
               key={k}
@@ -401,7 +402,7 @@ export function Preferences({ q }: { q: URLSearchParams }) {
               {t(l)}
             </a>
           ))}
-        </nav>
+        </nav>}
         <div class="grid">
           {desktop ? null : <Account />}
           <Language p={p} />

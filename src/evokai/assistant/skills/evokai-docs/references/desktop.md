@@ -29,7 +29,7 @@ and the terminal command says so.
 
 It needs about 730 MB on disk and 300 MB of memory, more while the window is open; the `strong` level adds about 0.8 GB of memory and a download.
 
-![The Protection page: Claude Code and Codex connected, each with Protect, Let through and Block](assets/screenshot-desktop.png)
+![The Protection page: your AIs, each with Protect, Let through and Block](assets/screenshot-desktop.png)
 
 ## What it does
 
@@ -37,12 +37,15 @@ When it starts it finds the coding tools on the computer (Claude Code, Codex, Ge
 connects them by itself. Close and reopen the
 sessions already open: the tools read their settings when they start. From then on:
 
-- **Protection** shows whether your data is protected, each tool with *Protect*, *Let through* or *Block*, what is
-  hidden, and a box where you can try a sentence and see what an AI would read.
+- **Protection** shows whether your data is protected, in four tabs: *Your AIs*, each with *Protect*, *Let through* or
+  *Block*; *What to hide*, with a box where you can try a sentence and see what an AI would read, your words and the
+  text in pictures; *Windows and marks*, when Evokai asks you and what it writes in the answers; *Controls*, what an AI
+  may read, do and answer. Under *What to hide* and *Controls*, *They hold for* gives one AI rules of its own.
 - **Activity** shows how many requests went through, how many values of which kind were hidden, and which actions were
   stopped. Only counts are
   kept, never a text; you can delete them, and they go away by themselves after a while.
-- **Settings** is where updates, starting with the computer and your company are.
+- **Settings**, at the bottom of the menu, has the rest: updates, starting with the computer and your company under
+  *General*, then appearance and language, the modules and the status.
 - **My agents** turns on the rest of Evokai, if you want to build agents of your own.
 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
@@ -253,14 +256,14 @@ change your mind, what you already chose still holds.
 
 ### Other controls and your instructions
 
-*Protection* also has the controls Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
+*Controls*, the last tab of *Protection*, has what Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
 forbidden commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers,
 how much text at once, and the requests Evokai cannot read. Each one is `off`, `monitor` (it records, and lets through) or
 `enforce` (it steps in), and they are off until you choose them, except the limits and the unread requests, which only
 record. *Your instructions* are added to every conversation.
 
-*Rules for* chooses who a rule is for: every tool, or one of them, which follows the others except for what you change
-there. What each control does, and what it cannot see, is in
+*They hold for* chooses who a rule is for: all the AIs, or one of them, which follows the others except for what you change
+there. *What to hide* has the same choice. What each control does, and what it cannot see, is in
 [What a tool reads, does and answers](gateway.md#what-a-tool-reads-does-and-answers).
 
 ### The supervisor
@@ -544,7 +547,7 @@ closed for a server added in the meantime: it is taken out at the next start.
 ### The company's skills
 
 A company can offer [skills](gateway.md#the-companys-skills) to its people's coding tools: folders with a `SKILL.md`, which
-tell an AI agent how to do something. They are on the **Protection** page, under the company's rules.
+tell an AI agent how to do something. They are on the **Protection** page, under *Your AIs*.
 
 - By default each one waits for your **yes**. You read every file first; what it can run is told apart: programs in the
   folder, commands a tool runs by itself when it opens the skill, permissions and hooks the skill gives itself. A new version

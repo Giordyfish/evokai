@@ -151,7 +151,7 @@ function page(route: Route, app: ConsoleApplication | null, me: ConsoleMe): Comp
     case 'assistant':
       return <Assistant />
     case 'protection':
-      return me.desktop ? <DesktopProtectionPage /> : <NotFound />
+      return me.desktop ? <DesktopProtectionPage q={route.q} /> : <NotFound />
     case 'activity':
       return me.desktop ? <DesktopActivityPage /> : <NotFound />
     case 'data':
@@ -303,7 +303,7 @@ export function Shell({ route }: { route: Route }) {
     const n = id === 'agents' ? counts.agents : id === 'workflows' ? counts.workflows : null
     return n ? <span class="ct">{n}</span> : null
   }
-  const admin = isAdmin(route.view)
+  const admin = isAdmin(route.view, c.me.desktop)
 
   const signOut = () => whenLeaving(() => void signOutNow())
   const signOutNow = async () => {
@@ -400,7 +400,6 @@ export function Shell({ route }: { route: Route }) {
             {c.me.desktop ? nav('#/activity', t('page.activity'), 'usage', route.view === 'activity') : null}
             {c.me.desktop ? nav('#/data', t('page.data'), 'knowledge', route.view === 'data') : null}
             {c.me.desktop && !navApp ? nav('#/apps', t('page.myAgents'), 'agents', route.view === 'apps' || route.view === 'setup') : null}
-            {c.me.desktop && !navApp ? nav('#/program', t('page.program'), 'general', route.view === 'program') : null}
             {navApp
               ? AREAS.map((a) => [
                   nav(appHref(navApp.slug, a.tabs[0]), areaLabel(a.id), AREA_ICON[a.id], route.view === 'app' && area?.id === a.id, badge(a.id)),
@@ -413,11 +412,13 @@ export function Shell({ route }: { route: Route }) {
             {appsOn && !navApp && !c.me.desktop ? nav('#/apps', t('page.applications'), 'apps', route.view === 'apps' || route.view === 'setup') : null}
             {appsOn && !navApp ? nav('#/playground', t('page.playground'), 'play', route.view === 'playground') : null}
             {gatewayOn && !c.me.desktop ? nav('#/gateways', t('page.gateways'), 'connections', route.view === 'gateways' || route.view === 'proxy' || route.view === 'ai-use') : null}
-            {nav('#/health', t(c.me.desktop ? 'admin.computer' : 'admin.title'), 'admin', admin, updateMark)}
+            {c.me.desktop ? null : nav('#/health', t('admin.title'), 'admin', admin, updateMark)}
           </nav>
           <div class="foot">
             <div class="look navs">
-              {nav('#/preferences', t('page.preferences'), 'settings', route.view === 'preferences')}
+              {c.me.desktop
+                ? nav('#/program', t(navApp ? 'admin.computerOf' : 'admin.computer'), 'settings', admin, updateMark)
+                : nav('#/preferences', t('page.preferences'), 'settings', route.view === 'preferences')}
               <Tip label={themeTo} side={rail ? 'right' : 'top'}>
                 <button class="btn ic sm ghost" type="button" aria-label={themeTo} onClick={() => toggleTheme()}>
                   <Icon name={dark ? 'sun' : 'moon'} />
@@ -573,8 +574,8 @@ function Crumbs({ route, app, gatewayPages, desktop }: { route: Route; app: Cons
       ...(gatewayPages ? [{ label: t('page.proxy'), href: '#/proxy', on: route.view === 'proxy' }] : []),
     ]
   } else if (route.view === 'setup') path.push([t('page.applications'), '#/apps'], [t('page.setup')])
-  else if (isAdmin(route.view)) path.push([t(desktop ? 'admin.computer' : 'admin.title')])
-  else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences'), protection: t('page.protection'), activity: t('page.activity'), data: t('page.data'), program: t('page.program') } as Record<string, string>)[route.view] ?? t('page.notFound')])
+  else if (isAdmin(route.view, desktop)) path.push([t(desktop ? 'admin.computer' : 'admin.title')])
+  else path.push([({ apps: t('page.applications'), playground: t('page.playground'), preferences: t('page.preferences'), protection: t('page.protection'), activity: t('page.activity'), data: t('page.data') } as Record<string, string>)[route.view] ?? t('page.notFound')])
   return (
     <>
       <nav class="crumbs" aria-label={t('shell.breadcrumb')}>

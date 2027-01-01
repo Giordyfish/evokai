@@ -419,6 +419,9 @@ span.chip{cursor:default}
 .sheet.page h2{margin:0}
 :is(.sheet,main).page .panel:not(.flat,.disclaimer){background:none;box-shadow:none;padding:22px 0 0;border-top:1px solid var(--hair);border-radius:0}
 :is(.sheet,main).page .panel>h3{font-size:16px}
+main.page>.tabs+.grid>.panel:first-child{border-top:0;padding-top:0}
+main.page .dkfolds .panel.dkfold{padding:14px 0}
+main.page .dkfolds>.hint{margin:0 0 14px}
 :is(.sheet,main).page .panel.flat>h3{padding:16px 18px 2px}
 :is(.sheet,main).page .grid{gap:26px 32px}
 :is(.sheet,main).page .grid.g3{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
