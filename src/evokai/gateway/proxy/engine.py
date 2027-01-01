@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from cryptography import x509
 from mitmproxy import certs, http, options
 from mitmproxy.addons import core, disable_h2c, errorcheck, next_layer, proxyserver, tlsconfig
 from mitmproxy.addons import dns_resolver as dns_addon
@@ -53,6 +54,7 @@ from evokai.gateway.proxy.adapters import claude as claude_adapters
 from evokai.gateway.proxy.adapters import copilot as copilot_adapters
 from evokai.gateway.proxy.adapters import openai as openai_adapters
 from evokai.gateway.proxy.ca import Authority
+from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.proxy.service import WS_STATUS, Pending, ProxyService
 from evokai.gateway.relay import elapsed_ms
 from evokai.observability import telemetry
@@ -77,6 +79,8 @@ WS_RESTORE = "evokai_ws_restore"
 WS_JOINER = "evokai_ws_joiner"
 """What puts the values back in a generic WebSocket's messages."""
 WS_LATE = "evokai_ws_late"
+WS_ASKED = "evokai_ws_asked"
+"""The last message of the app that is decided aside: the ones after it wait for it."""
 STOPPED = "evokai_stopped"
 JOIN_SECONDS = 1.0
 """How long a message waits for the rest of a placeholder before it goes on as it is."""
@@ -113,10 +117,26 @@ class _Open:
 class _Certificates(tlsconfig.TlsConfig):
     """mitmproxy's TLS addon, with our intermediate instead of a CA in a config directory."""
 
-    def __init__(self, store: certs.CertStore) -> None:
+    def __init__(
+        self, store: certs.CertStore, apart: Callable[[str], certs.CertStore | None]
+    ) -> None:
+        """Serve the leaves of a store.
+
+        Args:
+            store: It.
+            apart: The store of a host that has an intermediate of its own (None: it has not).
+        """
         super().__init__()
         self._store = store
+        self._apart = apart
         self.certstore = store
+
+    def get_cert(self, conn_context: Any) -> certs.CertStoreEntry:
+        other = self._apart(conn_context.client.sni or "")
+        if other is None:
+            return super().get_cert(conn_context)
+        name = x509.DNSName(conn_context.client.sni)
+        return other.get_cert(conn_context.client.sni, [name], None, None)
 
     def configure(self, updated: Any) -> None:
         super().configure(set(updated) - _CERT_OPTIONS)
@@ -219,6 +239,8 @@ class EvokaiAddon:
         self.overrides = overrides or {}
         self.inject: Callable[[http.HTTPFlow, bytes], None] | None = None
         """Sends a message to the app on a WebSocket (set by the engine)."""
+        self.send: Callable[[http.HTTPFlow, bytes, bool], None] | None = None
+        """Sends a message to the server on a WebSocket: what it is, and whether it is a text."""
         self.hang_up: Callable[[http.HTTPFlow], None] | None = None
         """Closes the connection to a request's provider: the app sees its request fail."""
         self.port: Callable[[], int] = int
@@ -260,6 +282,10 @@ class EvokaiAddon:
             return
         data.ignore_connection = True
 
+    def tls_failed_client(self, data: Any) -> None:
+        """A program did not take the certificate of a host that is read."""
+        self.proxy.distrusted(data.context.client.sni or "", str(data.conn.error or ""))
+
     async def server_connect(self, data: Any) -> None:
         """Never connect to this proxy itself; elsewhere for an overridden host (tests only)."""
         if data.server.address is None:
@@ -292,8 +318,14 @@ class EvokaiAddon:
             if self.proxy.connect(r.host, 443) == "tunnel":
                 r.stream = True
                 return
+        if tls and self._unread_now(host):
+            r.stream = True  # opened before a pause: what it sends now passes unread
+            return
         if role != "intercept" or not tls:
             flow.response = _refused(host, blocked=action == sites.BLOCK)
+            return
+        if self.proxy.leaves(_request(flow)):
+            r.stream = True
             return
         path = r.path.partition("?")[0]
         log.debug("proxy_request", extra={"method": r.method, "host": host, "path": path})
@@ -336,6 +368,16 @@ class EvokaiAddon:
                 flow.response = _response(refusal)
             return
         r.stream = False
+
+    def _unread_now(self, host: str) -> bool:
+        """Whether a connection opened here is to a host that is not read any more.
+
+        The port is not asked about: a host that is read is not let go on another one.
+
+        Returns:
+            True in a pause of Evokai Desktop, for what is not blocked.
+        """
+        return self.proxy.lets_go and self.proxy.connect(host, 443) == "tunnel"
 
     async def _stream(self, flow: http.HTTPFlow, adapter: Any, head: Request) -> None:
         """A request that is a stream of messages, read one by one.
@@ -606,6 +648,8 @@ class EvokaiAddon:
         adapter = self.proxy.frame_adapter(flow.request.host, flow.request.path.partition("?")[0])
         if adapter is None:
             return
+        if msg.from_client and self._unread_now(flow.request.host.lower()):
+            return  # opened before a pause
         if not msg.from_client:
             content = msg.content
             restore: masking.SocketRestore | None = flow.metadata.get(WS_RESTORE)
@@ -619,13 +663,54 @@ class EvokaiAddon:
                 self._joined(flow, msg, joiner)
             self._server_message(flow, adapter, content)
             return
+        content = msg.content
+        if adapter.alive(content):
+            return
+        before: asyncio.Task[None] | None = flow.metadata.get(WS_ASKED)
+        if before is not None and before.done():
+            before = None
+        if self.proxy.asks and (before is not None or adapter.typed(content)):
+            # Nothing else passes on a connection while a message is waited for here, not even what
+            # keeps it alive, and the person may take a minute: it goes on by itself afterwards.
+            msg.drop()
+            aside = self._aside(flow, adapter, content, before, text=msg.is_text)
+            flow.metadata[WS_ASKED] = asyncio.ensure_future(aside)
+            return
+        new = await self._checked(flow, adapter, content)
+        if new is None:
+            msg.drop()
+        elif new is not content:
+            msg.content = new
+
+    async def _aside(
+        self,
+        flow: http.HTTPFlow,
+        adapter: Any,
+        content: bytes,
+        before: asyncio.Task[None] | None,
+        *,
+        text: bool,
+    ) -> None:
+        """A message the person may be asked about, and the ones after it, in their order."""
+        if before is not None:
+            await asyncio.wait({before})
+        new = await self._checked(flow, adapter, content)
+        ended = flow.websocket is None or flow.websocket.timestamp_end is not None
+        if new is not None and self.send is not None and not ended:
+            self.send(flow, new, text)
+
+    async def _checked(self, flow: http.HTTPFlow, adapter: Any, content: bytes) -> bytes | None:
+        """A message of the app, as it goes.
+
+        Returns:
+            It, or None when it does not go.
+        """
         try:
-            verdict = await self.proxy.frame(_request(flow), adapter, msg.content)
+            verdict = await self.proxy.frame(_request(flow), adapter, content)
         except Exception as e:
             log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
             self.proxy.refused("error", adapter.name)
-            msg.drop()
-            return
+            return None
         if verdict.drop or verdict.replace is not None or verdict.pending is not None:
             outcome = (
                 "answered"
@@ -635,10 +720,6 @@ class EvokaiAddon:
                 else "forwarded"
             )
             telemetry.record("proxy_verdicts", 1, adapter=adapter.name, outcome=outcome)
-        if verdict.drop:
-            msg.drop()
-        elif verdict.replace is not None:
-            msg.content = verdict.replace
         if verdict.restore is not None:
             restore = flow.metadata.get(WS_RESTORE)
             if restore is None:
@@ -653,6 +734,9 @@ class EvokaiAddon:
             )
             if CUT not in flow.metadata:
                 self._hold(flow, verdict.pending.person.key_id)
+        if verdict.drop:
+            return None
+        return content if verdict.replace is None else verdict.replace
 
     def _joiner(self, flow: http.HTTPFlow, adapter: Any) -> wire.Joiner | None:
         if WS_JOINER not in flow.metadata:
@@ -749,9 +833,20 @@ class Engine:
         self.started = asyncio.Event()
         self.drain_seconds = drain_seconds
         self.exits = exits
+        self.apart: tuple[Host, Authority] | None = None
+        """Hosts with an intermediate of their own, and it: it may change while this runs."""
+        self._store: tuple[Authority, certs.CertStore] | None = None
         self.draining = False
         self._drain: asyncio.Task[None] | None = None
         self._tmp = tempfile.TemporaryDirectory(prefix="evokai-proxy-")
+
+    def _store_apart(self, host: str) -> certs.CertStore | None:
+        apart = self.apart
+        if apart is None or not apart[0].matches(host):
+            return None
+        if self._store is None or self._store[0] is not apart[1]:
+            self._store = (apart[1], certstore(apart[1], Path(self._tmp.name)))
+        return self._store[1]
 
     async def run(self) -> None:
         """Serve until ``stop``."""
@@ -770,6 +865,9 @@ class Engine:
         def inject(flow: http.HTTPFlow, message: bytes) -> None:
             server.inject_websocket(flow, True, message)
 
+        def send(flow: http.HTTPFlow, message: bytes, text: bool) -> None:
+            server.inject_websocket(flow, False, message, text)
+
         def hang_up(flow: http.HTTPFlow) -> None:
             # mitmproxy cannot kill a request whose body is passing (its issue 4711).
             handler = server.connections.get(flow.client_conn.id)
@@ -778,6 +876,7 @@ class Engine:
                 io.writer.close()
 
         addon.inject = inject
+        addon.send = send
         addon.hang_up = hang_up
         addon.port = lambda: self.port
         master.addons.add(
@@ -785,7 +884,7 @@ class Engine:
             server,
             dns_addon.DnsResolver(),
             next_layer.NextLayer(),
-            _Certificates(certstore(self.authority, workdir)),
+            _Certificates(certstore(self.authority, workdir), self._store_apart),
             disable_h2c.DisableH2C(),
             addon,
         )

@@ -244,14 +244,15 @@ async def test_a_block_by_name_holds_on_the_hosts_the_chats_do_not_read(desk: De
     await desk.put("/ais", {"services": names})
     not_read = (
         "api.openai.com platform.openai.com api.mistral.ai console.mistral.ai api.x.ai"
-        " copilot.com cursorapi.com grok.x.ai"
+        " cursorapi.com grok.x.ai"
     ).split()
     before = await pac(desk)
     await desk.put("/chats", {"on": True})
     after = await pac(desk)
     for host in not_read:
         assert (gets(before, host), gets(after, host)) == ("refused", "refused"), host
-    assert gets(after, "copilot.microsoft.com") == gets(after, "grok.com") == "read"
+    for host in ("copilot.microsoft.com", "copilot.com", "www.copilot.com", "grok.com"):
+        assert gets(after, host) == "read", host
 
 
 @pytest.mark.usefixtures("computer")
@@ -307,6 +308,10 @@ async def test_a_pause_does_not_open_what_a_company_blocks(
     assert gets(text, "deepseek.com") == "refused"
     assert gets(text, "deepl.com") == gets(text, "claude.ai") == "direct"
     assert view["ais"]["read"] == [] and view["chats"]["running"] is False
+    # Nor does it for an app that keeps the chats' proxy it was started with.
+    proxy = desk.app.state.desktop.chats.proxy
+    assert proxy.connect("chat.deepseek.com", 443) is None
+    assert proxy.connect("claude.ai", 443) == proxy.connect("deepl.com", 443) == "tunnel"
     await desk.put("/pause", {"paused": False})
     assert gets(await pac(desk), "deepl.com") == "refused"
 

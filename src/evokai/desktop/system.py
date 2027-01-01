@@ -28,6 +28,8 @@ from evokai.desktop.tools import ClaudeCode, ToolError
 log = logging.getLogger("evokai.desktop")
 
 NAME = "Evokai Desktop"
+ONEDRIVE, ONEDRIVE_NAME = "certificate-onedrive", "Evokai OneDrive"
+"""The folder of the certificate for OneDrive alone, and the name it goes by in a store."""
 PATH_MARK = "/v1/desktop/proxy.pac"
 """How a PAC address is recognised as Evokai's, also after a crash."""
 
@@ -367,6 +369,15 @@ def network(platform: str = sys.platform) -> Any:
 # The certificate
 
 
+def _named(root: Path) -> str:
+    """The name of a certificate in a store: Evokai has one for the AIs, and one for OneDrive.
+
+    Returns:
+        It. It comes from the folder: a damaged file must not be taken for the other one.
+    """
+    return ONEDRIVE_NAME if root.parent.name == ONEDRIVE else NAME
+
+
 class EditorsEnv:
     """The certificate for the programs of a Linux session that read no store of the person's.
 
@@ -455,9 +466,12 @@ class NssStores:
 
     def add(self, root: Path) -> None:
         """Trust the certificate for web sites."""
+        name = _named(root)
         for store in self.stores():
-            _run("certutil", "-D", "-d", f"sql:{store}", "-n", NAME)
-            _must("certutil", "-A", "-d", f"sql:{store}", "-t", "C,,", "-n", NAME, "-i", str(root))
+            _run("certutil", "-D", "-d", f"sql:{store}", "-n", name)
+            _must("certutil", "-A", "-d", f"sql:{store}", "-t", "C,,", "-n", name, "-i", str(root))
+        if name != NAME:
+            return  # the programs that read no store of the person's have one place, for the AIs
         EditorsEnv().add(root)
         try:
             if not ClaudeCode().trust(root, _backups(root)):
@@ -467,11 +481,13 @@ class NssStores:
 
     def remove(self, root: Path) -> None:
         """Trust it no more."""
-        EditorsEnv().remove()
-        with contextlib.suppress(ToolError, OSError):
-            ClaudeCode().distrust(root, _backups(root))
+        name = _named(root)
+        if name == NAME:
+            EditorsEnv().remove()
+            with contextlib.suppress(ToolError, OSError):
+                ClaudeCode().distrust(root, _backups(root))
         for store in self.stores():
-            _run("certutil", "-D", "-d", f"sql:{store}", "-n", NAME)
+            _run("certutil", "-D", "-d", f"sql:{store}", "-n", name)
 
 
 def _backups(root: Path) -> Path:
@@ -511,9 +527,10 @@ class Keychain:
 
     def remove(self, root: Path) -> None:
         """Trust it no more."""
+        name = _named(root)
         if root.is_file():
             _run(self.TOOL, "remove-trusted-cert", str(root), timeout=300)
-        _run(self.TOOL, "delete-certificate", "-c", f"{NAME} gateway proxy root CA")
+        _run(self.TOOL, "delete-certificate", "-c", f"{name} gateway proxy root CA")
 
 
 class RootStore:

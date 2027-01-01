@@ -28,9 +28,9 @@ from evokai.core.errors import BadRequest, Conflict
 from evokai.core.security import GATEWAY_KIND, generate_gateway_key, parse_gateway_key
 from evokai.db import models as m
 from evokai.db.repositories import GATEWAY
-from evokai.desktop import ask, elsewhere, profile, repair, system
+from evokai.desktop import ask, copilot_files, elsewhere, profile, repair, system
 from evokai.desktop.ask import Asking
-from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats
+from evokai.desktop.chats import NOTHING, PORT, Certificate, Chats, onedrive_certificate
 from evokai.desktop.company import Company
 from evokai.desktop.files import InRequests
 from evokai.desktop.judge import Judge
@@ -63,6 +63,8 @@ log = logging.getLogger("evokai.desktop")
 
 SLUG = "desktop"
 SETTING = "desktop"
+ONEDRIVE = "copilot_files"
+"""The choice to read the files given to Microsoft 365 Copilot (``copilot_files``)."""
 ELSEWHERE = "claude_elsewhere"
 """Kept with the port: True while a setting sends Claude Desktop elsewhere, then when it ended."""
 Choice = Literal["protect", "pass", "block"]
@@ -126,6 +128,9 @@ class Desktop:
     chats_problem: str = ""
     """Why the chats are not protected though they should be (``system.NotPossible.code``)."""
     chats_detail: str = ""
+    onedrive_problem: str = ""
+    """Why the files given to Microsoft 365 Copilot are not read though they should be."""
+    onedrive_detail: str = ""
     company: Company = field(init=False)
     others: Others = field(init=False)
     """The AI services blocked."""
@@ -518,6 +523,7 @@ class Desktop:
         """
         tools = [t for t in CHATS if self._choice(state, t) != "pass"]
         self.chats_problem = self.chats_detail = ""
+        self.onedrive_problem = self.onedrive_detail = ""
         self.others.problem = self.others.detail = ""
         network = None
         wanted = self.others.readable(tools)
@@ -527,9 +533,11 @@ class Desktop:
                 network = await self._network()
                 await self._chats_on(gw)
                 read = wanted
+                if await self._onedrive(state):
+                    read = (*wanted, copilot_files.HOST)
             except (system.NotPossible, OSError) as e:
                 self._chats_failed(e)
-        blocks = self.others.blocks(state, paused=paused)
+        blocks = refused = self.others.blocks(state, paused=paused)
         if blocks:
             try:
                 network = network or await self._network()
@@ -558,7 +566,77 @@ class Desktop:
         self.others.read = [h.entry for h in read]
         if read:
             await self._bypass("claude")  # what holds now is remembered
-        await self._network_off(chats=not read, blocks=not blocks)
+        await self._network_off(chats=not read, blocks=not blocks, refused=refused)
+        engine = self.chats.engine if self.chats is not None else None
+        if engine is not None and copilot_files.HOST not in read:
+            engine.apart = None  # only now: until here its connections still came
+        if not self._onedrive_chosen(state) and not (paused and state.get(ONEDRIVE)):
+            await asyncio.to_thread(_forget, onedrive_certificate(self.home))
+
+    def _onedrive_chosen(self, state: dict[str, Any]) -> bool:
+        """Whether the files given to Microsoft 365 Copilot are to be read.
+
+        Returns:
+            True when they are, and Copilot itself is.
+        """
+        tool = copilot_files.TOOL
+        chosen = bool(state.get("chats") and state.get(ONEDRIVE))
+        return chosen and self._choice(state, tool) != "pass" and not self.others.refuses(tool)
+
+    async def _onedrive(self, state: dict[str, Any]) -> bool:
+        """Get ready to read the files given to Microsoft 365 Copilot, when that was chosen.
+
+        Returns:
+            Whether the connections to OneDrive come here. Without it the chats go on all the same.
+        """
+        engine = self.chats.engine if self.chats is not None else None
+        if engine is None or not self._onedrive_chosen(state):
+            return False
+        certificate = onedrive_certificate(self.home)
+        try:
+            authority = certificate.load()
+            if authority is not None and engine.apart and engine.apart[1].cert == authority.cert:
+                return True  # in use already: the system is not asked at each choice
+            if authority is None:
+                if certificate.root.is_file():
+                    await asyncio.to_thread(system.trust().remove, certificate.root)
+                authority = certificate.make()
+            await asyncio.to_thread(system.trust().add, certificate.root)
+        except (system.NotPossible, OSError) as e:
+            self.onedrive_problem, self.onedrive_detail = getattr(e, "code", "refused"), str(e)
+            log.warning("onedrive_not_read", extra={"reason": self.onedrive_problem})
+            return False
+        engine.apart = (copilot_files.HOST, authority)
+        return True
+
+    async def read_onedrive(self, *, on: bool) -> None:
+        """Read the files given to Microsoft 365 Copilot, or leave them alone.
+
+        Args:
+            on: Read them. Off takes away the certificate that is only for this.
+
+        Raises:
+            Conflict: The chats are not read, or they are in a pause.
+        """
+        if on and (self.chats is None or not self.chats.reading):
+            raise Conflict("The chats are not read now.", code="chats_off")
+        if self.chats is not None and self.chats.proxy is not None:
+            self.chats.proxy.untrusted = 0.0
+        await self._save(**{ONEDRIVE: on})
+        await self.apply()
+        if on and self.onedrive_problem:
+            await self._save(**{ONEDRIVE: False})
+            await asyncio.to_thread(_forget, onedrive_certificate(self.home))
+
+    def _untrusted(self) -> float | None:
+        """When a program last refused the certificate for OneDrive, if it was lately.
+
+        Returns:
+            The time, or None.
+        """
+        proxy = self.chats.proxy if self.chats is not None else None
+        at = proxy.untrusted if proxy is not None else 0.0
+        return at if at > time.time() - copilot_files.REFUSED_SECONDS else None
 
     @staticmethod
     async def _network() -> Any:
@@ -604,8 +682,17 @@ class Desktop:
             extra={"reason": self.chats_problem, "error": self.chats_detail[:200]},
         )
 
-    async def _network_off(self, *, chats: bool = True, blocks: bool = True) -> None:
-        """Stop what is not wanted: the network settings first, no app is left without an answer."""
+    async def _network_off(
+        self, *, chats: bool = True, blocks: bool = True, refused: Blocks | None = None
+    ) -> None:
+        """Stop what is not wanted: the network settings first, no app is left without an answer.
+
+        Args:
+            chats: Whether no chat is read any more.
+            blocks: Whether no service is blocked any more.
+            refused: What an app that still comes to the chats' proxy may not reach: in a pause,
+                what the company blocks.
+        """
         if chats and blocks:
             self._pac = NOTHING
             if self._networked:
@@ -617,7 +704,7 @@ class Desktop:
         if chats and self.chats is not None and self.chats.running:
             # It stays, and opens nothing: the Claude Code inside Claude Desktop keeps the proxy
             # it was started with, and would lose its connection.
-            self.chats.serve((), Blocks())
+            self.chats.serve((), refused or Blocks())
         if blocks:
             await self.others.stop()
 
@@ -625,12 +712,13 @@ class Desktop:
         """Turn the chats' protection on or off; off also takes the certificate away."""
         if self.company.desktop.chats != "choice":
             self.company.deciding()
-        await self._save(chats=on)
+        # What is turned on again later is asked again: it needs a certificate of its own.
+        await self._save(**({"chats": on} if on else {"chats": on, ONEDRIVE: False}))
         await self.apply()
         if on:
             if not self.chats_problem:
                 return
-            await self._save(chats=False)
+            await self._save(**{"chats": False, ONEDRIVE: False})
         async with self._lock:
             await asyncio.to_thread(forget_certificate, self.home)
 
@@ -1146,9 +1234,9 @@ class Desktop:
 
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
-            problem, keeps, tools), ais (the AI services blocked: ``Others.view``), hide, rules,
-            words (hide, never), pictures, decide, company (who decides instead of the person, if
-            any).
+            problem, keeps, onedrive, tools), ais (the AI services blocked: ``Others.view``), hide,
+            rules, words (hide, never), pictures, decide, company (who decides instead of the
+            person, if any).
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -1181,6 +1269,16 @@ class Desktop:
                 "problem": self.chats_problem,
                 "detail": self.chats_detail,
                 "keeps": state.get("keep_values") is not False,
+                "onedrive": {
+                    "on": bool(state.get(ONEDRIVE)),
+                    "running": self.chats is not None
+                    and self.chats.reading
+                    and self.chats.engine is not None
+                    and self.chats.engine.apart is not None,
+                    "problem": self.onedrive_problem,
+                    "detail": self.onedrive_detail,
+                    "refusedAt": self._untrusted(),
+                },
                 "tools": [
                     {
                         "id": t,
@@ -1341,8 +1439,12 @@ def getpass_name() -> str:
 
 
 def forget_certificate(home: Path) -> None:
-    """Take the chats' certificate out of the person's store, and delete it."""
-    certificate = Certificate(home / "certificate")
+    """Take the chats' certificates out of the person's store, and delete them."""
+    _forget(Certificate(home / "certificate"))
+    _forget(onedrive_certificate(home))
+
+
+def _forget(certificate: Certificate) -> None:
     if not certificate.root.is_file():
         return
     try:

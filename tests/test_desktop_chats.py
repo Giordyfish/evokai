@@ -13,9 +13,10 @@ import json
 import re
 import shutil
 import subprocess  # ruff: ignore[suspicious-subprocess-import] (certutil on a throwaway store)
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -27,7 +28,8 @@ from evokai.desktop.command import restore
 from evokai.desktop.kept import FILE
 from evokai.desktop.tools import ClaudeCode
 from evokai.gateway import chat_formats, marks, masking
-from evokai.gateway.proxy.adapters import Inspection
+from evokai.gateway.proxy.adapters import Frame, Inspection, Request
+from evokai.gateway.proxy.engine import WS_ASKED, EvokaiAddon
 from evokai.gateway.proxy.service import ProxyService
 from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.identity.models import GatewayPerson
@@ -45,9 +47,14 @@ class Computer:
     """The settings Evokai changes on a person's computer."""
 
     url: str | None = None
-    trusted: list[str] = field(default_factory=list)
+    roots: dict[str, str] = field(default_factory=dict)
+    """The certificates trusted, by their file."""
     problem: str = ""
     """Raised by the network (``other_proxy``) or the store (``nss_tools``, ``refused``)."""
+
+    @property
+    def trusted(self) -> list[str]:
+        return list(self.roots.values())
 
     def check(self) -> None:
         if self.problem == "other_proxy":
@@ -63,11 +70,10 @@ class Computer:
     def add(self, root: Path) -> None:
         if self.problem:
             raise system.NotPossible(self.problem)
-        self.trusted = [root.read_text()]
+        self.roots[str(root)] = root.read_text()
 
     def remove(self, root: Path) -> None:
-        del root
-        self.trusted = []
+        self.roots.pop(str(root), None)
 
 
 @dataclass
@@ -318,6 +324,69 @@ async def test_the_window_asks_about_a_chat_too(pc: Pc, monkeypatch: pytest.Monk
     assert asked()[2:] == ["gateway.tool"]
 
 
+def _invoked(text: str) -> bytes:
+    """What Microsoft 365 Copilot sends when the person writes."""
+    message = {"author": "user", "text": text, "messageType": "Chat", "requestId": "r-1"}
+    said = {"arguments": [{"source": "officeweb", "message": message}], "invocationId": "0"}
+    return (json.dumps({**said, "target": "chat", "type": 4}) + "\x1e" + '{"type":1}\x1e').encode()
+
+
+def _sent(text: str) -> bytes:
+    """What Copilot sends when the person writes."""
+    content = [{"type": "text", "text": text}]
+    return json.dumps({"event": "send", "conversationId": "c-1", "content": content}).encode()
+
+
+@pytest.mark.parametrize(
+    ("host", "path", "message"),
+    [
+        ("substrate.office.com", "/m365Copilot/Chathub/o@t", _invoked),
+        ("copilot.com", "/c/api/chat", _sent),
+        ("copilot.microsoft.com", "/c/api/chat", _sent),
+    ],
+)
+async def test_the_window_asks_about_copilot_too(
+    pc: Pc,
+    monkeypatch: pytest.MonkeyPatch,
+    host: str,
+    path: str,
+    message: Callable[[str], bytes],
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"}, {"answer": "stop"}, {"answer": "hide"})
+    asked = lambda: [v["items"][0]["text"] for e, v in said if e == "decide"]  # ruff: ignore[lambda-assignment]
+    await pc.desk.put("/decide", {"when": "hiding"})
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    up = Request("GET", host, path, [("upgrade", "websocket")], client="127.0.0.1")
+    adapter = proxy.frame_adapter(host, path)
+    other, third = ("bob" + "@" + "acme-widgets.com", "eve" + "@" + "acme-widgets.com")
+    # What the page says by itself goes hidden: nobody is asked.
+    quiet = await proxy.frame(up, adapter, json.dumps({"event": "options", "user": MAIL}).encode())
+    assert quiet.replace is not None and MAIL.encode() not in quiet.replace and not said
+    went = await proxy.frame(up, adapter, message(f"Write to {MAIL}"))
+    assert not went.drop and went.replace is None
+    stopped = await proxy.frame(up, adapter, message(f"Write to {other}"))
+    assert stopped.drop
+    if host == "substrate.office.com":
+        # Its page waits for an answer: it is what Evokai says of it.
+        answer, end = (json.loads(r.removesuffix(b"\x1e")) for r in stopped.reply)
+        assert "cancelled" in answer["item"]["messages"][0]["text"]
+        assert [(r["type"], r["invocationId"]) for r in (answer, end)] == [(2, "0"), (3, "0")]
+        assert answer["item"]["requestId"] == "r-1"
+    hidden = await proxy.frame(up, adapter, message(f"Write to {third}"))
+    assert hidden.replace is not None and third.encode() not in hidden.replace
+    assert asked() == [MAIL, other, third]
+
+
+async def test_what_the_page_of_copilot_posts_is_not_asked_about(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = _window(pc.desk, monkeypatch, {"answer": "send"})
+    await pc.desk.put("/decide", {"when": "hiding"})
+    async with pc.app() as app:
+        await app.post("https://copilot.cloud.microsoft/chat", json={"user": MAIL})
+    assert MAIL.encode() not in pc.up.seen[-1].body and not said
+
+
 async def test_a_message_that_does_not_go_stays_as_it_was_written(
     pc: Pc, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -504,6 +573,116 @@ async def test_a_pause_puts_the_network_back_and_keeps_the_certificate(pc: Pc) -
     assert not list((pc.desk.home / "certificate").iterdir())
     await pc.desk.put("/chats", {"on": True})  # and on again, with a new one
     assert pc.computer.trusted not in ([], [root])
+
+
+async def test_a_connection_opened_before_a_pause_goes_on(pc: Pc) -> None:
+    pc.up.answers[CHAT + "/completion"] = _claude
+    url = "https://claude.ai" + CHAT + "/completion"
+    async with pc.app() as app:
+        await app.post(url, json=fx.chat_body("hello there"))  # it stays open
+        await pc.desk.put("/pause", {"paused": True, "minutes": 5})
+        r = await app.post(url, json=fx.chat_body(f"Write to {MAIL}"))
+        assert r.status_code == 200 and MAIL.encode() in pc.up.seen[-1].body
+        await pc.desk.put("/pause", {"paused": False})
+        await app.post(url, json=fx.chat_body(f"Write again to {MAIL}"))
+        assert MAIL.encode() not in pc.up.seen[-1].body
+
+
+async def test_a_chat_on_another_port_is_never_let_go_unread(pc: Pc) -> None:
+    async with pc.app() as app:
+        seen = len(pc.up.seen)
+        url = "https://claude.ai:8443" + CHAT + "/completion"
+        r = await app.post(url, json=fx.chat_body(f"Write to {MAIL}"))
+    assert r.status_code == 403 and len(pc.up.seen) == seen
+
+
+class _Message:
+    """A message of an app on a WebSocket, as the engine has it."""
+
+    def __init__(self, content: bytes) -> None:
+        self.content = content
+        self.injected = self.dropped = False
+        self.from_client = self.is_text = True
+
+    def drop(self) -> None:
+        self.dropped = True
+
+
+async def test_a_question_leaves_the_connection_of_copilot_alive(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What keeps it open passes while the window waits, and what the page says next comes after."""
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    addon, answer = EvokaiAddon(proxy), asyncio.Event()
+    went: list[bytes] = []
+    addon.send = lambda _flow, message, _text: went.append(message)
+
+    async def frame(_up: Any, _adapter: Any, content: bytes) -> Frame:
+        if b"Write" in content:
+            await answer.wait()
+        return Frame()
+
+    monkeypatch.setattr(proxy, "frame", frame)
+    request = SimpleNamespace(
+        host="substrate.office.com",
+        path="/m365Copilot/Chathub/o@t",
+        headers=SimpleNamespace(fields=()),
+        method="GET",
+        scheme="https",
+    )
+    socket = SimpleNamespace(messages=[], timestamp_end=None)
+    flow = SimpleNamespace(
+        websocket=socket,
+        request=request,
+        metadata={},
+        client_conn=SimpleNamespace(peername=("127.0.0.1", 1)),
+    )
+
+    async def sends(content: bytes) -> bool:
+        socket.messages.append(_Message(content))
+        call = addon.websocket_message(flow)  # ty: ignore[invalid-argument-type]
+        await asyncio.wait_for(call, 1)
+        return not socket.messages[-1].dropped
+
+    asked, after = _invoked("Write to me"), b'{"target":"Metrics","type":1}\x1e'
+    assert not await sends(asked)
+    assert await sends(b'{"type":6}\x1e')
+    assert not await sends(after)
+    assert went == []
+    answer.set()
+    await asyncio.wait_for(flow.metadata[WS_ASKED], 1)
+    assert went == [asked, after]
+    assert await sends(after)
+
+
+async def test_a_socket_opened_before_a_pause_goes_on(pc: Pc) -> None:
+    host, path = "substrate.office.com", "/m365Copilot/Chathub/o@t"
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    addon = EvokaiAddon(proxy)
+    went: list[bytes] = []
+    addon.send = lambda _flow, message, _text: went.append(message)
+
+    async def sends(text: str) -> bytes:
+        message = _Message(_invoked(text))
+        request = SimpleNamespace(
+            host=host, path=path, headers=SimpleNamespace(fields=()), method="GET", scheme="https"
+        )
+        flow = SimpleNamespace(
+            websocket=SimpleNamespace(messages=[message], timestamp_end=None),
+            request=request,
+            metadata={},
+            client_conn=SimpleNamespace(peername=("127.0.0.1", 1)),
+        )
+        await addon.websocket_message(flow)  # ty: ignore[invalid-argument-type]
+        if (aside := flow.metadata.get(WS_ASKED)) is not None:
+            await aside
+            assert message.dropped
+            return went.pop()
+        return message.content
+
+    assert MAIL.encode() not in await sends(f"Write to {MAIL}")
+    await pc.desk.put("/pause", {"paused": True, "minutes": 5})
+    assert await sends(f"Write to {MAIL}") == _invoked(f"Write to {MAIL}")
 
 
 @pytest.mark.parametrize("problem", ["other_proxy", "nss_tools", "refused"])

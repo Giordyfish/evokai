@@ -260,6 +260,8 @@ class Settings:
 class ProxyService:
     """The proxy's decisions, on the gateway's services."""
 
+    asks = False
+    """Whether a person may be asked before something goes: only on their own computer."""
     lets_go = False
     """Whether the hosts it does not know go on unread (a person's own computer), or are refused
     (a company's proxy, which must not become an open door)."""
@@ -462,6 +464,22 @@ class ProxyService:
                 extra={"host": host, "site": entry, "client": client or ""},
             )
         return action
+
+    @staticmethod
+    def leaves(head: Request) -> bool:
+        """Whether a request of a host that is read goes on as it came, and so does its answer.
+
+        Args:
+            head: The request, without its body.
+
+        Returns:
+            False: what each adapter takes is decided from the address.
+        """
+        del head
+        return False
+
+    def distrusted(self, host: str, why: str) -> None:
+        """A program closed the connection when it saw the certificate of a host."""
 
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:
         """The adapter of a request on an intercepted host.

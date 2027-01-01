@@ -8,7 +8,7 @@ import type { AiBlocks, AiCatalogue, AiKind, AiRegion, AiService, DesktopChoice,
 import { flip, found, type InUse, isBlocked, newestOnly, NOTHING, openWhy, readIn } from '../aiServices'
 import { consoleJson, describe } from '../api'
 import { choiceOf, chooses, families, type Family, goesPast, group, type Mode, modeOf, type Place, standing, told } from '../desktopAis'
-import { copy } from '../format'
+import { clock, copy } from '../format'
 import { DOORS, PROVIDERS } from '../gateway'
 import { has, intlTag, num, t, type TextKey, tn } from '../i18n'
 import { toast } from '../magic'
@@ -20,6 +20,7 @@ import { deciding } from './DesktopCompany'
 const PATH = '/v1/desktop'
 const CHOICES: readonly DesktopChoice[] = ['protect', 'pass', 'block']
 const NO_PASS: readonly DesktopChoice[] = ['protect', 'block']
+const ABOUT = ['dk.od.how1', 'dk.od.how2', 'dk.od.how3', 'dk.od.how4', 'dk.od.how5'] as const satisfies readonly TextKey[]
 const MODES: readonly Mode[] = ['open', 'some', 'all']
 const listed = (names: string[]): string => new Intl.ListFormat(intlTag(), { type: 'conjunction' }).format(names)
 
@@ -313,6 +314,7 @@ function Chats({ v, by, busy, put }: { v: DesktopProtection; by: string | null; 
   const [asking, setAsking] = useState(false)
   const { chats } = v
   const turn = (on: boolean) => void put('/chats', { on }, 'chats')
+  const copilot = chats.tools.find((x) => x.id === 'm365_copilot')
   return (
     <div class="dkfoot">
       <div class="dkswitch">
@@ -337,6 +339,7 @@ function Chats({ v, by, busy, put }: { v: DesktopProtection; by: string | null; 
           </div>
         </div>
       ) : null}
+      {chats.on && copilot && copilot.choice !== 'pass' && !copilot.refused ? <OneDrive o={chats.onedrive} paused={v.paused} busy={busy} put={put} /> : null}
       {busy ? (
         <p class="hint" role="status">
           {t('dk.chats.working')}
@@ -371,6 +374,64 @@ function Chats({ v, by, busy, put }: { v: DesktopProtection; by: string | null; 
         </Modal>
       ) : null}
     </div>
+  )
+}
+
+/** The files given to Microsoft 365 Copilot: a choice apart, because it opens the connections to the person's OneDrive. */
+function OneDrive({ o, paused, busy, put }: { o: DesktopProtection['chats']['onedrive']; paused: boolean; busy: boolean; put: Put }) {
+  const [asking, setAsking] = useState(false)
+  const turn = (on: boolean) => void put('/chats/onedrive', { on }, 'chats')
+  return (
+    <>
+      <div class="dkswitch">
+        <Switch on={o.on} disabled={busy || (paused && !o.on)} aria={t('dk.od.switch')} onChange={(on) => (on ? setAsking(true) : turn(false))} />
+        <div>
+          <b>{t('dk.od.switch')}</b>
+          <p class="hint">{t(o.on && (o.running || paused) ? 'dk.od.on' : o.on ? 'dk.od.not' : 'dk.od.off')}</p>
+          <details class="dkhow">
+            <summary>{t('dk.od.how')}</summary>
+            <ul>
+              {ABOUT.map((k) => (
+                <li key={k}>{t(k)}</li>
+              ))}
+            </ul>
+          </details>
+          {o.problem ? (
+            <p class="callout warn" role="alert">
+              <span>
+                {t(o.on ? 'dk.od.broken' : 'dk.od.problem')}
+                {o.detail ? <code class="dkwhy">{o.detail}</code> : null}
+              </span>
+            </p>
+          ) : o.running && o.refusedAt ? (
+            <p class="callout warn" role="status">
+              <span>{t('dk.od.refused', { time: clock(o.refusedAt * 1000) })}</span>
+            </p>
+          ) : null}
+        </div>
+      </div>
+      {asking ? (
+        <Modal label={t('dk.od.ask')} onClose={() => setAsking(false)} cls="dlg">
+          <h2>{t('dk.od.ask')}</h2>
+          <p>{t('dk.od.ask1')}</p>
+          <p>{t('dk.od.ask2')}</p>
+          <p>{t('dk.od.ask3')}</p>
+          <p class="hint">{t('dk.od.ask4')}</p>
+          <div class="acts">
+            <Btn onClick={() => setAsking(false)}>{t('common.cancel')}</Btn>
+            <Btn
+              kind="pri"
+              onClick={() => {
+                setAsking(false)
+                turn(true)
+              }}
+            >
+              {t('dk.od.go')}
+            </Btn>
+          </div>
+        </Modal>
+      ) : null}
+    </>
   )
 }
 

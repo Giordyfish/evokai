@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl, unquote
 
 from evokai.gateway.proxy.adapters.base import Request, Rewrite
 from evokai.guard import documents
+from evokai.guard.pictures import SENT_BYTES
 
 STORAGE = "oaiusercontent.com"
 """Where ChatGPT's page puts a file, and takes those the AI made."""
@@ -49,6 +50,9 @@ _SIZES = ("file_size", "fileSize", "size", "size_bytes")
 _SIZE_HEADER = "x-goog-upload-header-content-length"
 _ROOM, _MOST_ROOM = 60_000, 8_000_000
 """Bytes a changed document may be longer by: at least, and at most. Between them, a third of it."""
+_PICTURES = {"png": 4, "jpg": 2, "jpeg": 2, "gif": 12, "webp": 12}
+"""How many times as long a covered picture may be: it is written anew, as a PNG or a JPEG, and
+never longer than ``SENT_BYTES`` or than it was."""
 _SMALL = 64
 """Bytes: a shorter text in base64 is a key or an id."""
 _DATA_URL = re.compile(r"(data:[^,]{0,200};base64,)(.*)", re.DOTALL)
@@ -221,7 +225,7 @@ class Announced:
         at = next((k for k in same if _same_kind(k[1], kind)), same[-1] if same else (0, ""))
         return self.names.get(at, ""), self.promised.get(at, 0)
 
-    def note(self, req: Request, most: int) -> Rewrite | None:
+    def note(self, req: Request, most: int, *, pictures: bool = False) -> Rewrite | None:
         """Remember what a request says of the file that comes next.
 
         Gemini and ChatGPT are told the size before the file is here to be read, and refuse another
@@ -230,6 +234,7 @@ class Announced:
         Args:
             req: Any request of a chat app.
             most: The longest file that is read: a longer one goes as it is.
+            pictures: Whether pictures are read, and may go covered.
 
         Returns:
             What the request says instead, or None when it stays.
@@ -245,7 +250,7 @@ class Announced:
             while len(held) > _SMALL:
                 del held[next(iter(held))]
         ours = req.host in _CHATGPT and req.path.endswith("/files")
-        room = _room(kind, size) if size <= most else 0
+        room = _room(kind, size, pictures=pictures) if size <= most else 0
         if not (req.header(_SIZE_HEADER) or ours) or not room:
             self.promised.pop((size, kind), None)
             return None
@@ -299,7 +304,9 @@ def kind_of(content_type: str) -> str:
     return _KINDS.get(content_type.partition(";")[0].strip().lower(), "")
 
 
-def _room(kind: str, size: int) -> int:
+def _room(kind: str, size: int, *, pictures: bool) -> int:
+    if pictures and (times := _PICTURES.get(kind)):
+        return _ROOM + min(300_000 + size * (times - 1), max(0, SENT_BYTES - size))
     if kind == "pdf" or kind in documents.ARCHIVES:
         return min(_ROOM + size // 3, _MOST_ROOM)
     # The spaces at the end of a text are read by the AI: only as many as its values may need.

@@ -67,6 +67,12 @@ export function day(iso: string | number | Date, withYear = false, order: Prefs[
   return `${dd} ${mm}${showYear ? ` ${d.getFullYear()}` : ''}`
 }
 
+/** A day under a bar of a chart: never the year, which the days beside it make plain. */
+export function dayMark(iso: string | number | Date, order: Prefs['dateFormat'] = prefs().dateFormat): string {
+  const said = day(iso, true, order)
+  return order === 'ymd' ? said.slice(5) : said.replace(new RegExp(`,? ${toDate(iso).getFullYear()}$`), '').replace(/\.$/, '')
+}
+
 /** A time of day in the person's clock: `14:30`, or `2:30 pm` with the 12-hour clock. */
 export function clock(iso: string | number | Date, f: Prefs['timeFormat'] = prefs().timeFormat): string {
   const h12 = f === 'auto' ? undefined : f === '12h'

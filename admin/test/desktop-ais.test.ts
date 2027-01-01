@@ -10,7 +10,7 @@ type Chat = DesktopProtection['chats']['tools'][number]
 
 const tool = (id: string, more: Partial<Tool> = {}): Tool => ({ id, name: id, choice: 'protect', state: 'connected', file: 'f', problem: '', ...more })
 const chat = (id: string, more: Partial<Chat> = {}): Chat => ({ id, name: id, choice: 'protect', refused: false, ...more })
-const view = (tools: Tool[], chats: Chat[], on = true) => ({ tools, chats: { on, running: on, problem: '' as const, detail: '', keeps: true, tools: chats } })
+const view = (tools: Tool[], chats: Chat[], on = true) => ({ tools, chats: { on, running: on, problem: '' as const, detail: '', keeps: true, onedrive: { on: false, running: false, problem: '', detail: '', refusedAt: null }, tools: chats } })
 const FIX = { where: '/x', key: 'k', proxy: 'p', admin: false }
 
 describe('one row for each AI', () => {
