@@ -1,7 +1,7 @@
 /** The person's preferences: the allow-list, what they set on <html>, the formats, and the sync with the service. */
 import type { ConsolePreferencesView } from '@client/core/types'
 
-import { clock, dateTime, day } from '../src/format'
+import { clock, dateTime, day, dayMark } from '../src/format'
 import { locale, setLocale } from '../src/i18n'
 import {
   applyTo,
@@ -143,6 +143,13 @@ describe('dates and times', () => {
     setPrefs({ dateFormat: 'dmy', timeFormat: '24h' })
     setLocale('it')
     expect(dateTime(d)).toBe('05 nov 2025, 14:30')
+  })
+  it('say no year under the bars of a chart', () => {
+    expect(dayMark(d)).toBe('05 Nov')
+    setPrefs({ dateFormat: 'mdy' })
+    expect(dayMark(d)).toBe('Nov 5')
+    setPrefs({ dateFormat: 'ymd' })
+    expect(dayMark(d)).toBe('11-05')
   })
 })
 

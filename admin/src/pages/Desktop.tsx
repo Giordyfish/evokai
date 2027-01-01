@@ -10,7 +10,7 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import type { AiBlocks, DesktopActivity, DesktopChoice, DesktopCompany, DesktopDoors, DesktopLevel, DesktopProgram, DesktopProtection, GatewayRules } from '@client/core/types'
 import { newestOnly } from '../aiServices'
 import { consoleJson, describe } from '../api'
-import { ago, bytes, clock, copy, day as dayText } from '../format'
+import { ago, bytes, clock, copy, day as dayText, dayMark } from '../format'
 import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
 import { DOORS, PROVIDERS } from '../gateway'
 import { has, intlTag, num, rich, t, type TextKey, tn } from '../i18n'
@@ -679,7 +679,7 @@ function DayBars({ rows }: { rows: DesktopActivity['byDay'] }) {
             <button type="button" aria-label={label(r)} onFocus={() => setOn(i)} onBlur={() => setOn(null)}>
               <i style={{ height: `${(r.hidden / top) * 100}%` }} />
             </button>
-            <small aria-hidden="true">{(rows.length - 1 - i) % step ? '' : dayText(`${r.day}T12:00:00`)}</small>
+            <small aria-hidden="true">{(rows.length - 1 - i) % step ? '' : dayMark(`${r.day}T12:00:00`)}</small>
           </li>
         ))}
       </ol>

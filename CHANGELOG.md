@@ -13,6 +13,7 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 - **After *Cancel* on a file, the chats stopped working for two minutes.** Evokai refused everything Claude, ChatGPT and the
   others sent, as if each message had been cancelled, and while the question about a file was open their pages waited. Now
   only that file does not go. It also happened when a file Evokai cannot read got no answer.
+- At the turn of the year, the days under the chart of *Activity* were written one over the other.
 - On Linux, the version started after an update, or after opening Evokai again while it was quitting, still used some files
   of the version before, which stayed open until the next start.
 - **Microsoft 365 Copilot and Copilot did not ask before hiding**, as the guide said: what you wrote went hidden without a
