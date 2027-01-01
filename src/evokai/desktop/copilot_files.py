@@ -64,6 +64,8 @@ _MAIL = re.compile(
     rb"(?im)^content-transfer-encoding:[ \t]*(?:base64|quoted-printable)|=\?[\w-]+\?[bq]\?"
 )
 """A message saved from a mail program, or a page saved whole: their words are written in code."""
+_BEFORE = ((b"<!--", b"-->"), (b"<?", b"?>"), (b"<!", b">"))
+"""What may come before the first tag of a drawing."""
 _INSIDE = {"word/": "docx", "xl/": "xlsx", "ppt/": "pptx"}
 _OPEN = {"text": "odt", "spreadsheet": "ods", "presentation": "odp", "epub+zip": "epub"}
 
@@ -87,6 +89,23 @@ def given(req: Request) -> bool:
     return req.method == "PUT" or _NO_FILE.match(req.header("content-type")) is None
 
 
+def _drawing(start: bytes) -> bool:
+    """Whether a text is an SVG drawing: what may come before its first tag is skipped.
+
+    Returns:
+        True when it is.
+    """
+    while start:
+        start = start.lstrip()
+        for opens, closes in _BEFORE:
+            if start.startswith(opens):
+                start = start.partition(closes)[2]
+                break
+        else:
+            return start.startswith(b"<svg")
+    return False
+
+
 def kind_of(data: bytes) -> str:
     """What a file is, from what is in it: its name is not known.
 
@@ -99,7 +118,7 @@ def kind_of(data: bytes) -> str:
             return "ps"
         if start.startswith(b"{\\rtf"):
             return "rtf"
-        if re.match(rb"(?:<\?xml[^>]*>|<!--.*?-->|<!doctype[^>]*>|\s)*<svg\b", start, re.DOTALL):
+        if _drawing(start):
             return "svg"
         if _MAIL.search(data):
             return "eml"

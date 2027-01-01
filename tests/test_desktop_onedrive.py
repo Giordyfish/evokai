@@ -304,6 +304,11 @@ def test_the_kind_of_a_file_is_known_from_what_it_holds() -> None:
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("mimetype", "application/epub+zip")
     assert copilot_files.kind_of(out.getvalue()) == "epub"
+    drawing = b'\n<?xml version="1.0"?><!-- a --><!DOCTYPE svg>\n<svg></svg>'
+    assert copilot_files.kind_of(drawing) == "svg"
+    assert copilot_files.kind_of(b"<!DOCTYPE html><html><svg></svg></html>") == "txt"
+    # Made to keep a pattern busy for ever: it ends at once.
+    assert copilot_files.kind_of(b"<!--" + b"--><!--" * 250) == "txt"
     assert copilot_files.kind_of(b"Received: three boxes, on Friday") == "txt"
     assert copilot_files.kind_of(b"Subject: =?utf-8?B?QWRh?=\n\nHello") == "eml"
 
