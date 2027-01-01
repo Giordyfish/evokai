@@ -4793,6 +4793,8 @@ export const it: Messages = {
   'dk.od.switch': 'Controlla i file che dai a Microsoft 365 Copilot',
   'dk.od.off': 'Copilot di lavoro tiene i tuoi file su OneDrive, non sul suo sito. Finché questa opzione è spenta ci arrivano con tutto il contenuto. I messaggi restano protetti.',
   'dk.od.on': "Un file che dai a Copilot viene controllato prima di arrivare su OneDrive, come hai scelto in «File che dai a un'IA». Nient'altro su OneDrive viene letto.",
+  'dk.od.not': 'Ora non funziona: i file che dai a Copilot arrivano su OneDrive con tutto il contenuto.',
+  'dk.od.broken': "Il computer non ha accettato il certificato per OneDrive. Spegni e riaccendi l'opzione per riprovare.",
   'dk.od.how': 'Come funziona, e cosa resta fuori',
   'dk.od.how1': 'Evokai apre le connessioni di questo computer verso il tuo OneDrive di lavoro (gli indirizzi che finiscono con -my.sharepoint.com). Legge solo i file che partono dalla pagina di Copilot. Il resto passa senza essere letto né cambiato.',
   'dk.od.how2': 'Su OneDrive resta la copia con i dati nascosti: chi la apre lì vede i segnaposto. Il file sul tuo computer non cambia.',

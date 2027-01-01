@@ -398,8 +398,9 @@ your computer does not change. What is **not** covered:
 - files already on OneDrive that you choose from Copilot, and those you use in Copilot inside Word, Excel or Teams;
 - a file longer than 32 MB, which cannot be read: the window asks, and it goes only with your yes.
 
-Copilot's page sends a long file in parts. Evokai keeps them in memory until the last one, then sends the file whole: with a
-long file the page may seem still for a few seconds. When you cancel a file, the page says it could not be uploaded.
+Copilot's page sends a long file in parts. Evokai keeps them in memory until the last one (and two minutes
+more, in case OneDrive asks for it again), then sends the file whole: with a long file the page may seem still for a few
+seconds. When you cancel a file, the page says it could not be uploaded.
 
 ### When an app goes elsewhere
 

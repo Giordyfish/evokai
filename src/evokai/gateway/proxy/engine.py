@@ -284,7 +284,7 @@ class EvokaiAddon:
 
     def tls_failed_client(self, data: Any) -> None:
         """A program did not take the certificate of a host that is read."""
-        self.proxy.distrusted(data.context.client.sni or "")
+        self.proxy.distrusted(data.context.client.sni or "", str(data.conn.error or ""))
 
     async def server_connect(self, data: Any) -> None:
         """Never connect to this proxy itself; elsewhere for an overridden host (tests only)."""

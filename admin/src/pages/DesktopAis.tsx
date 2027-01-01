@@ -387,7 +387,7 @@ function OneDrive({ o, paused, busy, put }: { o: DesktopProtection['chats']['one
         <Switch on={o.on} disabled={busy || (paused && !o.on)} aria={t('dk.od.switch')} onChange={(on) => (on ? setAsking(true) : turn(false))} />
         <div>
           <b>{t('dk.od.switch')}</b>
-          <p class="hint">{t(o.on ? 'dk.od.on' : 'dk.od.off')}</p>
+          <p class="hint">{t(o.on && (o.running || paused) ? 'dk.od.on' : o.on ? 'dk.od.not' : 'dk.od.off')}</p>
           <details class="dkhow">
             <summary>{t('dk.od.how')}</summary>
             <ul>
@@ -399,7 +399,7 @@ function OneDrive({ o, paused, busy, put }: { o: DesktopProtection['chats']['one
           {o.problem ? (
             <p class="callout warn" role="alert">
               <span>
-                {t('dk.od.problem')}
+                {t(o.on ? 'dk.od.broken' : 'dk.od.problem')}
                 {o.detail ? <code class="dkwhy">{o.detail}</code> : null}
               </span>
             </p>

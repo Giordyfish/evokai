@@ -478,7 +478,7 @@ class ProxyService:
         del head
         return False
 
-    def distrusted(self, host: str) -> None:
+    def distrusted(self, host: str, why: str) -> None:
         """A program closed the connection when it saw the certificate of a host."""
 
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:

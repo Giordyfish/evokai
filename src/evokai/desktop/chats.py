@@ -40,6 +40,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from cryptography import x509
+
 from evokai.db import models as m
 from evokai.desktop import copilot_files, profile
 from evokai.desktop import files as chat_files
@@ -117,6 +119,8 @@ MAX_SENT = 5000
 MAX_UNSENT = 500
 """Messages that did not go whose words are remembered."""
 _ADDRESS_BYTES = 100_000
+LEFT_TIMES, LEFT_SECONDS = 3, 600
+"""Programs that leave a connection to OneDrive at its start, before it is a refusal."""
 MOST_AT_ONCE = 60 * 1024 * 1024
 """Bytes OneDrive takes in one request."""
 MESSAGE_SECONDS = 30
@@ -352,6 +356,7 @@ class OnePerson(ProxyService):
         """The AI services nobody may reach from this computer."""
         self.pieces = copilot_files.Pieces()
         """The files given to Microsoft 365 Copilot that are not all here yet."""
+        self._left: list[float] = []
         self.untrusted = 0.0
         """When a program last refused this computer's certificate for OneDrive."""
         self.asks = True
@@ -449,11 +454,28 @@ class OnePerson(ProxyService):
         """
         return copilot_files.HOST.matches(head.host) and not copilot_files.given(head)
 
-    def distrusted(self, host: str) -> None:
-        """Remember that a program does not take the certificate for OneDrive."""
-        if copilot_files.HOST.matches(host):
-            self.untrusted = time.time()
-            log.info("onedrive_certificate_refused")
+    def distrusted(self, host: str, why: str) -> None:
+        """Remember that a program does not take the certificate for OneDrive.
+
+        Some say so; others only leave, as any program may do once: it counts when it goes on.
+        """
+        if not copilot_files.HOST.matches(host):
+            return
+        now = time.time()
+        if not why.startswith("The client does not trust"):  # the engine's words
+            self._left = [*(at for at in self._left if at > now - LEFT_SECONDS), now]
+            if len(self._left) < LEFT_TIMES:
+                return
+        self.untrusted = now
+        log.info("onedrive_certificate_refused")
+
+    async def _said(self, key: str) -> str:
+        """A text of Evokai's, in the person's words and language.
+
+        Returns:
+            It.
+        """
+        return self.texts((await self._who(None, None)).gw).get(key)
 
     async def _given(self, req: Request, adapter: Adapter, unreadable: str) -> Decision:
         """A file, or a piece of it, that Copilot's page puts on OneDrive.
@@ -465,6 +487,11 @@ class OnePerson(ProxyService):
         told: bytes | Answer | None = None
         if piece is not None and not piece.total:
             return Decision(None, adapter=adapter.name)
+        gw = (await self._who(None, None)).gw
+        if copilot_files.TOOL in ((gw.gateway or {}) if gw else {}).get("blocked_tools", []):
+            self.refused("gateway.tool", adapter.name)
+            said = self.texts(gw).refusal("gateway.tool")
+            return Decision(adapter.failed(req, said), adapter=adapter.name)
         if piece is not None and piece.total > min(self.max_body, MOST_AT_ONCE):
             if piece.first:
                 kind = uploads.File("", req.body).kind
@@ -478,11 +505,12 @@ class OnePerson(ProxyService):
                 return Decision(None, adapter=adapter.name)
         elif piece is not None:
             told = self.pieces.add(piece, req.body)
-            self.home.call_later(copilot_files.WAIT_SECONDS + 1, self.pieces.forget)
+            for seconds in (copilot_files.AGAIN_SECONDS, copilot_files.WAIT_SECONDS):
+                self.home.call_later(seconds + 1, self.pieces.forget)
         if piece is None or told is None:
             log.warning("file_piece_missing")
             self.refused("input.unread", adapter.name)
-            said = self.texts(None).get("file_changed")
+            said = await self._said("file_piece")
             return Decision(adapter.failed(req, said), adapter=adapter.name)
         if isinstance(told, Answer):
             return Decision(told, adapter=adapter.name)
@@ -665,7 +693,7 @@ class OnePerson(ProxyService):
                 files = [replace(files[0], data=uploads.padded(files[0].data, upload.size))]
             except ValueError:
                 log.warning("file_longer_than_said", extra={"adapter": adapter.name})
-                said = self.texts(None).get("file_changed")
+                said = await self._said("file_changed")
                 return Decision(adapter.failed(req, said), adapter=adapter.name)
         if upload.only:
             if all(new is old for new, old in zip(files, upload.files, strict=True)):
@@ -794,7 +822,7 @@ class OnePerson(ProxyService):
                 body = await asyncio.to_thread(back, now.body, whole=not _stopped.get())
             except ValueError:
                 log.warning("file_out_of_place", extra={"adapter": adapter.name})
-                said = self.texts(None).get("file_changed")
+                said = await self._said("file_changed")
                 return Decision(adapter.failed(req, said), adapter=adapter.name)
             decision.verdict = replace(now, body=body)
         if said is not None and not isinstance(decision.verdict, Answer):
@@ -1213,7 +1241,8 @@ class Certificate:
         """
         try:
             found = ca.load(str(self.folder / "key.pem"), str(self.folder / "chain.pem"))
-        except ca.CaError:
+            x509.load_pem_x509_certificate(self.root.read_bytes())  # a power cut may empty it
+        except (ca.CaError, OSError, ValueError):
             return None
         soon = dt.datetime.now(dt.UTC) + dt.timedelta(days=RENEW_DAYS)
         names = (
@@ -1224,7 +1253,7 @@ class Certificate:
         good = found.cert.not_valid_after_utc > soon and all(
             ca.covers(found.permitted, n) for n in names
         )
-        return found if good and self.root.is_file() else None
+        return found if good else None
 
     def make(self) -> ca.Authority:
         """A new authority in place of any other.

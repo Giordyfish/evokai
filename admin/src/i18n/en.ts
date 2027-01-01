@@ -4795,6 +4795,8 @@ export const en = {
   'dk.od.switch': 'Check the files you give to Microsoft 365 Copilot',
   'dk.od.off': 'Copilot at work keeps your files on OneDrive, not on its own site. While this is off they go there with everything in them. Your messages stay protected.',
   'dk.od.on': 'A file you give to Copilot is checked before it reaches OneDrive, as you chose under «Files you give to an AI». Nothing else on OneDrive is read.',
+  'dk.od.not': 'Not working now: the files you give to Copilot reach OneDrive with everything in them.',
+  'dk.od.broken': 'This computer did not accept the certificate for OneDrive. Turn this off and on again to try once more.',
   'dk.od.how': 'How it works, and what it does not cover',
   'dk.od.how1': "Evokai opens this computer's connections to your OneDrive at work (addresses that end in -my.sharepoint.com). It reads only the files that Copilot's page sends. The rest passes unread and unchanged.",
   'dk.od.how2': 'OneDrive keeps the copy with the data hidden: whoever opens it there sees the placeholders. The file on your computer does not change.',

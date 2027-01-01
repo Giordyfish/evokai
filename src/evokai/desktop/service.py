@@ -567,8 +567,21 @@ class Desktop:
         if read:
             await self._bypass("claude")  # what holds now is remembered
         await self._network_off(chats=not read, blocks=not blocks, refused=refused)
-        if not state.get(ONEDRIVE):
+        engine = self.chats.engine if self.chats is not None else None
+        if engine is not None and copilot_files.HOST not in read:
+            engine.apart = None  # only now: until here its connections still came
+        if not self._onedrive_chosen(state) and not (paused and state.get(ONEDRIVE)):
             await asyncio.to_thread(_forget, onedrive_certificate(self.home))
+
+    def _onedrive_chosen(self, state: dict[str, Any]) -> bool:
+        """Whether the files given to Microsoft 365 Copilot are to be read.
+
+        Returns:
+            True when they are, and Copilot itself is.
+        """
+        tool = copilot_files.TOOL
+        chosen = bool(state.get("chats") and state.get(ONEDRIVE))
+        return chosen and self._choice(state, tool) != "pass" and not self.others.refuses(tool)
 
     async def _onedrive(self, state: dict[str, Any]) -> bool:
         """Get ready to read the files given to Microsoft 365 Copilot, when that was chosen.
@@ -577,17 +590,13 @@ class Desktop:
             Whether the connections to OneDrive come here. Without it the chats go on all the same.
         """
         engine = self.chats.engine if self.chats is not None else None
-        if engine is None:
-            return False
-        engine.apart = None
-        tool = copilot_files.TOOL
-        if not state.get(ONEDRIVE) or self._choice(state, tool) == "pass":
-            return False
-        if self.others.refuses(tool):
+        if engine is None or not self._onedrive_chosen(state):
             return False
         certificate = onedrive_certificate(self.home)
         try:
             authority = certificate.load()
+            if authority is not None and engine.apart and engine.apart[1].cert == authority.cert:
+                return True  # in use already: the system is not asked at each choice
             if authority is None:
                 if certificate.root.is_file():
                     await asyncio.to_thread(system.trust().remove, certificate.root)

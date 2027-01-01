@@ -4,7 +4,14 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import contextlib
+import io
 import json
+import socket
+import ssl
+import zipfile
 from typing import Any
 
 import httpx
@@ -36,13 +43,18 @@ async def _on(pc: Pc) -> dict[str, Any]:
 
 
 async def _put(
-    app: httpx.AsyncClient, data: bytes, start: int = 0, end: int = 0, origin: str = COPILOT
+    app: httpx.AsyncClient,
+    data: bytes,
+    start: int = 0,
+    end: int = 0,
+    origin: str = COPILOT,
+    to: str = "",
 ) -> httpx.Response:
     end = end or len(data)
     ranged = {"content-range": f"bytes {start}-{end - 1}/{len(data)}"}
     kind = {"content-type": "application/octet-stream"}
     headers = {**ranged, **kind, **({"origin": origin} if origin else {})}
-    return await app.put(SESSION, content=data[start:end], headers=headers)
+    return await app.put(SESSION + to, content=data[start:end], headers=headers)
 
 
 async def test_onedrive_is_left_alone_until_the_person_asks(pc: Pc) -> None:
@@ -114,10 +126,13 @@ async def test_a_file_in_pieces_is_read_whole_and_goes_at_once(pc: Pc) -> None:
         assert sent.headers["content-range"] == f"bytes 0-{len(sent.body) - 1}/{len(sent.body)}"
         assert sent.headers["content-length"] == str(len(sent.body))
         assert "[EMAIL_" in (text := _texts("offer.docx", sent.body)) and ADA not in text
+        # OneDrive may not take it the first time: the page sends the end again.
+        assert (await _put(app, data, 2 * third)).status_code == 200
+        assert pc.up.seen[-1].body == sent.body
         # Without the pieces before it nothing can be read: it does not go.
-        assert (await _put(app, data, 2 * third)).status_code == 403
-        assert len(pc.up.seen) == seen + 1
-    assert not len(pc.desk.app.state.desktop.chats.proxy.pieces)
+        seen = len(pc.up.seen)
+        r = await _put(app, data, 2 * third, to="2")
+        assert r.status_code == 403 and "missing" in r.text and len(pc.up.seen) == seen
 
 
 async def test_the_window_asks_about_it_and_a_cancelled_one_does_not_go(
@@ -200,7 +215,7 @@ async def test_turned_off_it_takes_its_certificate_away(pc: Pc) -> None:
 async def test_it_follows_the_choice_about_copilot_and_the_pause(pc: Pc) -> None:
     await _on(pc)
     await pc.desk.put("/tools/m365_copilot", {"choice": "pass"})
-    assert "sharepoint" not in await pc.pac()
+    assert "sharepoint" not in await pc.pac() and len(pc.computer.trusted) == 1
     await pc.desk.put("/tools/m365_copilot", {"choice": "protect"})
     assert "sharepoint" in await pc.pac()
     await pc.desk.put("/pause", {"paused": True, "minutes": 5})
@@ -212,8 +227,9 @@ async def test_it_follows_the_choice_about_copilot_and_the_pause(pc: Pc) -> None
 async def test_a_program_that_refuses_the_certificate_is_said(pc: Pc) -> None:
     await _on(pc)
     async with pc.app() as app:  # it trusts only the other certificate
-        with pytest.raises(httpx.ConnectError):
-            await app.get(f"https://{HOST}/")
+        for _ in range(chats.LEFT_TIMES):  # it only leaves, and goes on trying
+            with pytest.raises(httpx.ConnectError):
+                await app.get(f"https://{HOST}/")
     assert (await pc.desk.get("/protection"))["chats"]["onedrive"]["refusedAt"]
 
 
@@ -223,21 +239,167 @@ def test_the_certificate_for_onedrive_signs_nothing_else(tmp_path: Any) -> None:
     assert chats.onedrive_certificate(tmp_path).load() is not None
 
 
-def test_the_pieces_of_few_files_are_held_and_not_for_long(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_pieces_are_held_within_a_room_and_not_for_long(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pieces = copilot_files.Pieces()
+    monkeypatch.setattr(copilot_files, "MOST_HELD", 27)
+
+    def at(n: int, start: int, data: bytes) -> copilot_files.Piece:
+        said = [("content-range", f"bytes {start}-{start + len(data) - 1}/9")]
+        found = pieces.of(Request("PUT", HOST, f"/{n}", said, data))
+        assert found is not None
+        return found
 
     def piece(n: int, start: int, data: bytes) -> bytes | Answer | None:
-        said = [("content-range", f"bytes {start}-{start + len(data) - 1}/9")]
-        req = Request("PUT", HOST, f"/{n}", said, data)
-        at = pieces.of(req)
-        assert at is not None
-        return pieces.add(at, data)
+        return pieces.add(at(n, start, data), data)
 
-    for n in range(copilot_files.MOST + 2):
+    for n in range(3):
         assert isinstance(piece(n, 0, b"abc"), Answer)
-    assert len(pieces) == copilot_files.MOST and piece(0, 3, b"defghi") is None
-    assert piece(5, 3, b"defghi") == b"abcdefghi"
+    assert piece(3, 0, b"abc") is None  # those on their way are not lost for another
+    assert piece(0, 3, b"defghi") == piece(0, 3, b"defghi") == b"abcdefghi"
+    assert isinstance(piece(3, 0, b"abc"), Answer) and len(pieces) == 3  # the place of a whole one
+    # A yes for a file too long takes no room, and no place is taken from it.
+    pieces.let(at(9, 0, b"abc"))
+    assert pieces.passes(at(9, 3, b"def")) and not pieces.passes(at(8, 3, b"def"))
     monkeypatch.setattr(copilot_files, "WAIT_SECONDS", -1)
-    assert piece(4, 3, b"defghi") is None and not len(pieces)
+    assert piece(3, 3, b"defghi") is None and not len(pieces)
+    assert not pieces.passes(at(9, 6, b"ghi"))
     wrong = Request("PUT", HOST, "/", [("content-range", "bytes 0-9/5")], b"abc")
     assert pieces.of(wrong) is None
+
+
+CODED = base64.b64encode(f"Write to {ADA}".encode()).decode()
+MAIL_FILE = (
+    "From: a\r\nSubject: x\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n"
+    f"Content-Transfer-Encoding: base64\r\n\r\n{CODED}\r\n"
+)
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        MAIL_FILE.encode(),
+        f"From a Fri Jan  1\n{MAIL_FILE}".encode(),
+        b"%!PS-Adobe-3.0\n(ada) show\n",
+        b"{\\rtf1 ada}",
+        b'<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"><image href="x"/></svg>',
+        b"\x89PNG\r\n\x1a\n" + b"\x00" * 200,
+    ],
+)
+async def test_a_file_that_cannot_be_read_goes_only_with_a_yes(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch, data: bytes
+) -> None:
+    await _on(pc)
+    said = _window(pc.desk, monkeypatch, {"answer": "stop"})
+    async with _app(pc) as app:
+        seen = len(pc.up.seen)
+        assert (await _put(app, data)).status_code == 403 and len(pc.up.seen) == seen
+    assert [v["canHide"] for e, v in said if e == "decide"] == [False]
+
+
+def test_the_kind_of_a_file_is_known_from_what_it_holds() -> None:
+    assert [copilot_files.kind_of(FILES[n]) for n in FILES] == ["docx", "", "txt", "txt"]
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("mimetype", "application/epub+zip")
+    assert copilot_files.kind_of(out.getvalue()) == "epub"
+    assert copilot_files.kind_of(b"Received: three boxes, on Friday") == "txt"
+    assert copilot_files.kind_of(b"Subject: =?utf-8?B?QWRh?=\n\nHello") == "eml"
+
+
+@pytest.mark.parametrize("method", ["POST", "PATCH"])
+async def test_a_file_sent_with_its_own_type_is_read_too(pc: Pc, method: str) -> None:
+    await _on(pc)
+    kind = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    headers = {"origin": COPILOT, "content-type": kind}
+    async with _app(pc) as app:
+        await app.request(method, SESSION, content=FILES["offer.docx"], headers=headers)
+        assert pc.up.seen[-1].body != FILES["offer.docx"]
+        for other in ("application/json; charset=utf-8", "application/atom+xml", "text/xml"):
+            await app.request(
+                method, SESSION, content=b"<a/>", headers={**headers, "content-type": other}
+            )
+            assert pc.up.seen[-1].body == b"<a/>"
+
+
+async def test_a_choice_elsewhere_does_not_disturb_onedrive(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _on(pc)
+    added: list[str] = []
+    monkeypatch.setattr(pc.computer, "add", lambda root: added.append(str(root)))
+    engine = pc.desk.app.state.desktop.chats.engine
+    apart = engine.apart
+    await pc.desk.put("/tools/cursor", {"choice": "pass"})
+    assert engine.apart is apart and not [a for a in added if copilot_files.FOLDER in a]
+
+
+async def test_a_certificate_refused_later_is_not_called_protection(
+    pc: Pc, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _on(pc)
+    await pc.desk.put("/pause", {"paused": True, "minutes": 5})
+
+    def refuse(root: Any) -> None:
+        if copilot_files.FOLDER in str(root):
+            raise system.NotPossible("refused", "the person said no")
+
+    monkeypatch.setattr(pc.computer, "add", refuse)
+    await pc.desk.put("/pause", {"paused": False})
+    seen = (await pc.desk.get("/protection"))["chats"]
+    assert (seen["onedrive"]["on"], seen["onedrive"]["running"]) == (True, False)
+    assert seen["onedrive"]["problem"] == "refused" and seen["running"] is True
+
+
+async def test_copilot_blocked_takes_no_file(pc: Pc) -> None:
+    await _on(pc)
+    await pc.desk.put("/tools/m365_copilot", {"choice": "block"})
+    async with _app(pc) as app:
+        seen = len(pc.up.seen)
+        r = await _put(app, FILES["offer.docx"])
+        assert r.status_code == 403 and "blocked" in r.text and len(pc.up.seen) == seen
+
+
+async def test_a_program_that_only_leaves_is_not_a_refusal_at_once(pc: Pc) -> None:
+    await _on(pc)
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    port = pc.desk.app.state.desktop.chats.engine.port
+
+    def leave() -> None:
+        sent, got = ssl.MemoryBIO(), ssl.MemoryBIO()
+        tls = ssl.create_default_context().wrap_bio(got, sent, server_hostname=HOST)
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+            s.sendall(f"CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n\r\n".encode())
+            s.recv(500)
+            with contextlib.suppress(ssl.SSLWantReadError):
+                tls.do_handshake()
+            s.sendall(sent.read())
+            s.recv(10)
+
+    for n in range(chats.LEFT_TIMES):
+        assert not proxy.untrusted
+        await asyncio.to_thread(leave)
+        for _ in range(100):
+            if len(proxy._left) > n:
+                break
+            await asyncio.sleep(0.02)
+    assert proxy.untrusted
+
+
+def test_a_program_that_says_it_refuses_is_believed(pc: Pc) -> None:
+    proxy = pc.desk.app.state.desktop.chats.proxy
+    said = "The client does not trust the proxy's certificate for {} (tlsv1 alert unknown ca)"
+    proxy.distrusted("claude.ai", said.format("claude.ai"))
+    assert not proxy.untrusted
+    proxy.distrusted(HOST, said.format(HOST))
+    assert proxy.untrusted
+
+
+def test_a_damaged_certificate_is_not_taken_for_the_other(tmp_path: Any) -> None:
+    made = chats.onedrive_certificate(tmp_path)
+    made.make()
+    made.root.write_text("")
+    assert made.load() is None
+    assert system._named(made.root) == copilot_files.ORG
+    assert system._named(tmp_path / "certificate" / "root.crt") == system.NAME

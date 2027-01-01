@@ -28,6 +28,8 @@ from evokai.desktop.tools import ClaudeCode, ToolError
 log = logging.getLogger("evokai.desktop")
 
 NAME = "Evokai Desktop"
+ONEDRIVE, ONEDRIVE_NAME = "certificate-onedrive", "Evokai OneDrive"
+"""The folder of the certificate for OneDrive alone, and the name it goes by in a store."""
 PATH_MARK = "/v1/desktop/proxy.pac"
 """How a PAC address is recognised as Evokai's, also after a crash."""
 
@@ -368,19 +370,12 @@ def network(platform: str = sys.platform) -> Any:
 
 
 def _named(root: Path) -> str:
-    """Whose a certificate says it is: Evokai has one for the AIs, and one for OneDrive.
+    """The name of a certificate in a store: Evokai has one for the AIs, and one for OneDrive.
 
     Returns:
-        The name it goes by in a store.
+        It. It comes from the folder: a damaged file must not be taken for the other one.
     """
-    from cryptography import x509
-    from cryptography.x509.oid import NameOID
-
-    try:
-        cert = x509.load_pem_x509_certificate(root.read_bytes())
-        return str(cert.subject.get_attributes_for_oid(NameOID.ORGANIZATION_NAME)[0].value)
-    except (OSError, ValueError, IndexError):
-        return NAME
+    return ONEDRIVE_NAME if root.parent.name == ONEDRIVE else NAME
 
 
 class EditorsEnv:
