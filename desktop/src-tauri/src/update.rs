@@ -129,7 +129,7 @@ pub async fn install(app: &AppHandle, update: Update) {
                 std::mem::take(&mut inner.again)
             };
             if again {
-                crate::window::show(&app); // opened while it was installing
+                crate::window::show(app); // opened while it was installing
             }
             crate::program::supervise(app.clone());
             set(app, json!({"state": "available", "version": version, "error": error}));

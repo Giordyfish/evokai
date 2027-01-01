@@ -59,7 +59,12 @@ async function openView(m: Awaited<ReturnType<typeof mounted>>) {
 
 const texts = (els: HTMLElement[]) => els.map((x) => x.textContent)
 
+// The dates of the memories are of 2026: the year is not written while it is this year.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-16T12:00:00Z') })
+})
 afterEach(() => {
+  vi.useRealTimers()
   document.body.innerHTML = ''
   localStorage.clear()
 })

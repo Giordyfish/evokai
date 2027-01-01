@@ -243,6 +243,8 @@ async def test_a_picture_goes_only_with_a_yes(
     asked = _window(pc.desk, monkeypatch, *[{"answer": "send" if mode == "monitor" else "stop"}])
     if mode != "monitor":  # the default
         await pc.desk.put("/rules/all", {"controls": {"input.unread": mode}})
+    if mode == "off":  # files have a choice of their own
+        await pc.desk.put("/decide/files", {"files": "off"})
     png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 4).decode()
     body = {"message": "What is this?", "fileAttachments": [{"content": png}]}
     url = "https://grok.com/rest/app-chat/conversations/new"
