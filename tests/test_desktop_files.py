@@ -922,6 +922,19 @@ async def test_a_picture_given_to_a_chat_is_covered_when_pictures_are_read(
     assert not _asked(said)
 
 
+@pytest.mark.parametrize(
+    ("size", "most"), [(20_000, 500_000), (1_250_000, 4e6), (13_000_000, 13.1e6)]
+)
+def test_the_room_of_a_picture_is_what_covering_it_may_take(size: int, most: float) -> None:
+    told = uploads.Announced()
+    body = json.dumps({"file_name": "a.png", "file_size": size}).encode()
+    req = uploads.Request("POST", "chatgpt.com", "/backend-api/files", [], body)
+    assert told.note(req, 32_000_000) is None
+    said = told.note(req, 32_000_000, pictures=True)
+    assert said is not None
+    assert min(3 * size, max(size, 3_750_000)) <= json.loads(said.body)["file_size"] <= most
+
+
 async def test_a_question_about_a_file_holds_nothing_else() -> None:
     typed = Typed()
     typed.asking("me", (), held=True)

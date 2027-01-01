@@ -348,6 +348,7 @@ class OnePerson(ProxyService):
         self._unread_sockets: set[str] = set()
         self.blocks = Blocks()
         """The AI services nobody may reach from this computer."""
+        self.asks = True
         self.lets_go = False
         """Nothing goes on before ``serve`` says what is read and what is blocked: a connection let
         through meanwhile would stay unread as long as it lives."""

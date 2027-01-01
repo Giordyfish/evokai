@@ -529,7 +529,7 @@ class Desktop:
                 read = wanted
             except (system.NotPossible, OSError) as e:
                 self._chats_failed(e)
-        blocks = self.others.blocks(state, paused=paused)
+        blocks = refused = self.others.blocks(state, paused=paused)
         if blocks:
             try:
                 network = network or await self._network()
@@ -558,7 +558,7 @@ class Desktop:
         self.others.read = [h.entry for h in read]
         if read:
             await self._bypass("claude")  # what holds now is remembered
-        await self._network_off(chats=not read, blocks=not blocks)
+        await self._network_off(chats=not read, blocks=not blocks, refused=refused)
 
     @staticmethod
     async def _network() -> Any:
@@ -604,8 +604,17 @@ class Desktop:
             extra={"reason": self.chats_problem, "error": self.chats_detail[:200]},
         )
 
-    async def _network_off(self, *, chats: bool = True, blocks: bool = True) -> None:
-        """Stop what is not wanted: the network settings first, no app is left without an answer."""
+    async def _network_off(
+        self, *, chats: bool = True, blocks: bool = True, refused: Blocks | None = None
+    ) -> None:
+        """Stop what is not wanted: the network settings first, no app is left without an answer.
+
+        Args:
+            chats: Whether no chat is read any more.
+            blocks: Whether no service is blocked any more.
+            refused: What an app that still comes to the chats' proxy may not reach: in a pause,
+                what the company blocks.
+        """
         if chats and blocks:
             self._pac = NOTHING
             if self._networked:
@@ -617,7 +626,7 @@ class Desktop:
         if chats and self.chats is not None and self.chats.running:
             # It stays, and opens nothing: the Claude Code inside Claude Desktop keeps the proxy
             # it was started with, and would lose its connection.
-            self.chats.serve((), Blocks())
+            self.chats.serve((), refused or Blocks())
         if blocks:
             await self.others.stop()
 

@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl, unquote
 
 from evokai.gateway.proxy.adapters.base import Request, Rewrite
 from evokai.guard import documents
+from evokai.guard.pictures import SENT_BYTES
 
 STORAGE = "oaiusercontent.com"
 """Where ChatGPT's page puts a file, and takes those the AI made."""
@@ -49,9 +50,9 @@ _SIZES = ("file_size", "fileSize", "size", "size_bytes")
 _SIZE_HEADER = "x-goog-upload-header-content-length"
 _ROOM, _MOST_ROOM = 60_000, 8_000_000
 """Bytes a changed document may be longer by: at least, and at most. Between them, a third of it."""
-_PICTURES = {"png": 300_000, "jpg": 300_000, "jpeg": 300_000, "gif": 4_000_000, "webp": 4_000_000}
-"""Bytes a covered picture may be longer by, and its own length again: it is written anew, as a PNG
-or a JPEG."""
+_PICTURES = {"png": 4, "jpg": 2, "jpeg": 2, "gif": 12, "webp": 12}
+"""How many times as long a covered picture may be: it is written anew, as a PNG or a JPEG, and
+never longer than ``SENT_BYTES`` or than it was."""
 _SMALL = 64
 """Bytes: a shorter text in base64 is a key or an id."""
 _DATA_URL = re.compile(r"(data:[^,]{0,200};base64,)(.*)", re.DOTALL)
@@ -304,8 +305,8 @@ def kind_of(content_type: str) -> str:
 
 
 def _room(kind: str, size: int, *, pictures: bool) -> int:
-    if pictures and (more := _PICTURES.get(kind)):
-        return min(more + size, _MOST_ROOM)
+    if pictures and (times := _PICTURES.get(kind)):
+        return _ROOM + min(300_000 + size * (times - 1), max(0, SENT_BYTES - size))
     if kind == "pdf" or kind in documents.ARCHIVES:
         return min(_ROOM + size // 3, _MOST_ROOM)
     # The spaces at the end of a text are read by the AI: only as many as its values may need.

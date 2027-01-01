@@ -308,6 +308,10 @@ async def test_a_pause_does_not_open_what_a_company_blocks(
     assert gets(text, "deepseek.com") == "refused"
     assert gets(text, "deepl.com") == gets(text, "claude.ai") == "direct"
     assert view["ais"]["read"] == [] and view["chats"]["running"] is False
+    # Nor does it for an app that keeps the chats' proxy it was started with.
+    proxy = desk.app.state.desktop.chats.proxy
+    assert proxy.connect("chat.deepseek.com", 443) is None
+    assert proxy.connect("claude.ai", 443) == proxy.connect("deepl.com", 443) == "tunnel"
     await desk.put("/pause", {"paused": False})
     assert gets(await pac(desk), "deepl.com") == "refused"
 

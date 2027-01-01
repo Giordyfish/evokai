@@ -370,6 +370,8 @@ def _microsoft(req: Request) -> tuple[Key, Claims | None] | None:
     return microsoft_identity(req.header("authorization") or f"Bearer {in_address}")
 
 
+_PING = 20
+"""Bytes: a longer message is no ping."""
 _ENDS = "\x1e"
 """What ends each message of Microsoft's (SignalR): more of them may come together."""
 
@@ -392,7 +394,9 @@ def _ended(message: dict[str, Any], notice: str) -> list[bytes]:
     sent = message.get("arguments")
     if message.get("target") != "chat" or not isinstance(sent, list) or not told["invocationId"]:
         return []
-    asked = next((a.get("requestId") for a in sent if isinstance(a, dict)), None) or ""
+    first = sent[0] if sent and isinstance(sent[0], dict) else {}
+    said = first.get("message")
+    asked = first.get("requestId") or (said.get("requestId") if isinstance(said, dict) else "")
     now = dt.datetime.now(dt.UTC).isoformat()
     block = {"type": "TextBlock", "text": notice, "wrap": True}
     answer = {
@@ -486,6 +490,22 @@ class AnySocket(FrameAdapter):
         found = _microsoft(upgrade)
         return found[1] if found else _OTHERS.claims(upgrade)
 
+    def alive(self, content: bytes) -> bool:
+        """Microsoft's ping.
+
+        Returns:
+            True for a message that is nothing else.
+        """
+        return len(content) < _PING and _messages(content) == [{"type": 6}]
+
+    def typed(self, content: bytes) -> bool:
+        """Whether a message of Copilot holds what the person wrote.
+
+        Returns:
+            True for a question.
+        """
+        return bool(typed_on(content))
+
     def read(self, upgrade: Request, content: bytes) -> Inspection | None:
         """Every text of a message.
 
@@ -504,7 +524,7 @@ class AnySocket(FrameAdapter):
         found = _inspection(body, surface_of(upgrade.host), asks_=False)
         # A message with something written in it is a request; a ping or a receipt is not.
         found.record = any(" " in t.strip() for t in body.texts)
-        if typed_on(content):
+        if self.typed(content):
             found.count, found.record = False, True  # the person wrote it: they can be asked
         return found
 

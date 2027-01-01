@@ -20,6 +20,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   word. The window now opens there too, and a message you cancel in Microsoft 365 Copilot is answered with Evokai's notice.
 - **Copilot at its new address, `copilot.com`, was not read**: what you wrote there was not protected.
 - **In a pause, an app that kept its connection open was refused** instead of going on by itself, until it connected again.
+- **In a pause, a program that keeps the proxy it was started with could reach a service the company blocks.** A pause never
+  opens what the company blocks, for any program.
 - **ChatGPT refused a picture with something covered in it** (*Text in pictures* on): it said *Upload failed*.
 
 ## [0.25.0] - 2027-01-01
