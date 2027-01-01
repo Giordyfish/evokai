@@ -47,9 +47,14 @@ class Computer:
     """The settings Evokai changes on a person's computer."""
 
     url: str | None = None
-    trusted: list[str] = field(default_factory=list)
+    roots: dict[str, str] = field(default_factory=dict)
+    """The certificates trusted, by their file."""
     problem: str = ""
     """Raised by the network (``other_proxy``) or the store (``nss_tools``, ``refused``)."""
+
+    @property
+    def trusted(self) -> list[str]:
+        return list(self.roots.values())
 
     def check(self) -> None:
         if self.problem == "other_proxy":
@@ -65,11 +70,10 @@ class Computer:
     def add(self, root: Path) -> None:
         if self.problem:
             raise system.NotPossible(self.problem)
-        self.trusted = [root.read_text()]
+        self.roots[str(root)] = root.read_text()
 
     def remove(self, root: Path) -> None:
-        del root
-        self.trusted = []
+        self.roots.pop(str(root), None)
 
 
 @dataclass

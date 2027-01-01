@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from cryptography import x509
 from mitmproxy import certs, http, options
 from mitmproxy.addons import core, disable_h2c, errorcheck, next_layer, proxyserver, tlsconfig
 from mitmproxy.addons import dns_resolver as dns_addon
@@ -53,6 +54,7 @@ from evokai.gateway.proxy.adapters import claude as claude_adapters
 from evokai.gateway.proxy.adapters import copilot as copilot_adapters
 from evokai.gateway.proxy.adapters import openai as openai_adapters
 from evokai.gateway.proxy.ca import Authority
+from evokai.gateway.proxy.catalogue import Host
 from evokai.gateway.proxy.service import WS_STATUS, Pending, ProxyService
 from evokai.gateway.relay import elapsed_ms
 from evokai.observability import telemetry
@@ -115,10 +117,26 @@ class _Open:
 class _Certificates(tlsconfig.TlsConfig):
     """mitmproxy's TLS addon, with our intermediate instead of a CA in a config directory."""
 
-    def __init__(self, store: certs.CertStore) -> None:
+    def __init__(
+        self, store: certs.CertStore, apart: Callable[[str], certs.CertStore | None]
+    ) -> None:
+        """Serve the leaves of a store.
+
+        Args:
+            store: It.
+            apart: The store of a host that has an intermediate of its own (None: it has not).
+        """
         super().__init__()
         self._store = store
+        self._apart = apart
         self.certstore = store
+
+    def get_cert(self, conn_context: Any) -> certs.CertStoreEntry:
+        other = self._apart(conn_context.client.sni or "")
+        if other is None:
+            return super().get_cert(conn_context)
+        name = x509.DNSName(conn_context.client.sni)
+        return other.get_cert(conn_context.client.sni, [name], None, None)
 
     def configure(self, updated: Any) -> None:
         super().configure(set(updated) - _CERT_OPTIONS)
@@ -264,6 +282,10 @@ class EvokaiAddon:
             return
         data.ignore_connection = True
 
+    def tls_failed_client(self, data: Any) -> None:
+        """A program did not take the certificate of a host that is read."""
+        self.proxy.distrusted(data.context.client.sni or "")
+
     async def server_connect(self, data: Any) -> None:
         """Never connect to this proxy itself; elsewhere for an overridden host (tests only)."""
         if data.server.address is None:
@@ -301,6 +323,9 @@ class EvokaiAddon:
             return
         if role != "intercept" or not tls:
             flow.response = _refused(host, blocked=action == sites.BLOCK)
+            return
+        if self.proxy.leaves(_request(flow)):
+            r.stream = True
             return
         path = r.path.partition("?")[0]
         log.debug("proxy_request", extra={"method": r.method, "host": host, "path": path})
@@ -808,9 +833,20 @@ class Engine:
         self.started = asyncio.Event()
         self.drain_seconds = drain_seconds
         self.exits = exits
+        self.apart: tuple[Host, Authority] | None = None
+        """Hosts with an intermediate of their own, and it: it may change while this runs."""
+        self._store: tuple[Authority, certs.CertStore] | None = None
         self.draining = False
         self._drain: asyncio.Task[None] | None = None
         self._tmp = tempfile.TemporaryDirectory(prefix="evokai-proxy-")
+
+    def _store_apart(self, host: str) -> certs.CertStore | None:
+        apart = self.apart
+        if apart is None or not apart[0].matches(host):
+            return None
+        if self._store is None or self._store[0] is not apart[1]:
+            self._store = (apart[1], certstore(apart[1], Path(self._tmp.name)))
+        return self._store[1]
 
     async def run(self) -> None:
         """Serve until ``stop``."""
@@ -848,7 +884,7 @@ class Engine:
             server,
             dns_addon.DnsResolver(),
             next_layer.NextLayer(),
-            _Certificates(certstore(self.authority, workdir)),
+            _Certificates(certstore(self.authority, workdir), self._store_apart),
             disable_h2c.DisableH2C(),
             addon,
         )

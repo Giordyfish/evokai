@@ -113,6 +113,21 @@ async def keep_values(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+@router.put("/chats/onedrive")
+async def read_onedrive(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
+    """Read the files given to Microsoft 365 Copilot, which its page puts on OneDrive.
+
+    On opens the connections to the person's OneDrive at work, with a certificate for that address
+    alone (Windows and macOS ask the person); only the files Copilot's page sends are read. Off
+    takes the certificate away.
+
+    Returns:
+        The Protection page's data; ``chats.onedrive.problem`` when it could not be turned on.
+    """
+    await desk.read_onedrive(on=body.on)
+    return await desk.view()
+
+
 @router.put("/ais")
 async def block_ai_services(body: AiBlocks, desk: Desk) -> dict[str, Any]:
     """Choose the AI services blocked on this computer (``GET /v1/admin/ai-services``).

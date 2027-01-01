@@ -8,6 +8,14 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+### Added
+
+- **The files you give to Microsoft 365 Copilot can be checked too.** Its page puts them in your OneDrive at work, where
+  Evokai did not look. A new choice under the chats, off at first, reads those files alone before they get there and hides
+  the data in them, as with the other AIs. It opens the connections to your OneDrive with a certificate of its own, and
+  passes everything else unread: the page says how it works, what it does not cover, and when a program does not accept it.
+  See [Files given to Microsoft 365 Copilot](docs/desktop.md#files-given-to-microsoft-365-copilot).
+
 ### Fixed
 
 - **After *Cancel* on a file, the chats stopped working for two minutes.** Evokai refused everything Claude, ChatGPT and the

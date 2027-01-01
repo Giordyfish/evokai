@@ -41,8 +41,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from evokai.db import models as m
+from evokai.desktop import copilot_files, profile
 from evokai.desktop import files as chat_files
-from evokai.desktop import profile
 from evokai.desktop.kept import Kept
 from evokai.gateway import (
     chat_answers,
@@ -117,6 +117,8 @@ MAX_SENT = 5000
 MAX_UNSENT = 500
 """Messages that did not go whose words are remembered."""
 _ADDRESS_BYTES = 100_000
+MOST_AT_ONCE = 60 * 1024 * 1024
+"""Bytes OneDrive takes in one request."""
 MESSAGE_SECONDS = 30
 """A message of a stream that nobody could check in this time ends its request."""
 RENEW_DAYS = 30
@@ -348,6 +350,10 @@ class OnePerson(ProxyService):
         self._unread_sockets: set[str] = set()
         self.blocks = Blocks()
         """The AI services nobody may reach from this computer."""
+        self.pieces = copilot_files.Pieces()
+        """The files given to Microsoft 365 Copilot that are not all here yet."""
+        self.untrusted = 0.0
+        """When a program last refused this computer's certificate for OneDrive."""
         self.asks = True
         self.lets_go = False
         """Nothing goes on before ``serve`` says what is read and what is blocked: a connection let
@@ -423,6 +429,8 @@ class OnePerson(ProxyService):
         Returns:
             The adapter, or None (the request goes on as it is).
         """
+        if copilot_files.HOST.matches(host):
+            return copilot_files.FILES  # only what ``leaves`` did not let go
         if host.lower().endswith("." + uploads.STORAGE):
             return STORAGE if method in ("PUT", "POST", "PATCH") else None
         found = super().adapter(method, host, path)
@@ -431,6 +439,64 @@ class OnePerson(ProxyService):
             or (found.hides == wire.ANY and not anything.asks(path))
         )
         return None if writes and _ACCOUNT.search(path) else found
+
+    @staticmethod
+    def leaves(head: Request) -> bool:
+        """Everything on OneDrive but the files Copilot's page puts there.
+
+        Returns:
+            True for what goes on as it came.
+        """
+        return copilot_files.HOST.matches(head.host) and not copilot_files.given(head)
+
+    def distrusted(self, host: str) -> None:
+        """Remember that a program does not take the certificate for OneDrive."""
+        if copilot_files.HOST.matches(host):
+            self.untrusted = time.time()
+            log.info("onedrive_certificate_refused")
+
+    async def _given(self, req: Request, adapter: Adapter, unreadable: str) -> Decision:
+        """A file, or a piece of it, that Copilot's page puts on OneDrive.
+
+        Returns:
+            What goes: the whole file with its last piece, its data hidden.
+        """
+        piece = None if unreadable else copilot_files.Pieces.of(req)
+        told: bytes | Answer | None = None
+        if piece is not None and not piece.total:
+            return Decision(None, adapter=adapter.name)
+        if piece is not None and piece.total > min(self.max_body, MOST_AT_ONCE):
+            if piece.first:
+                kind = uploads.File("", req.body).kind
+                long = uploads.File("", b"", False, kind, piece.session, long_for=piece.total)
+                upload = uploads.Upload([long], lambda _: b"")
+                chosen = await self._chosen(req, adapter, upload, piece.total)
+                if isinstance(chosen, Answer):
+                    return Decision(chosen, adapter=adapter.name)
+                self.pieces.let(piece)
+            if self.pieces.passes(piece):
+                return Decision(None, adapter=adapter.name)
+        elif piece is not None:
+            told = self.pieces.add(piece, req.body)
+            self.home.call_later(copilot_files.WAIT_SECONDS + 1, self.pieces.forget)
+        if piece is None or told is None:
+            log.warning("file_piece_missing")
+            self.refused("input.unread", adapter.name)
+            said = self.texts(None).get("file_changed")
+            return Decision(adapter.failed(req, said), adapter=adapter.name)
+        if isinstance(told, Answer):
+            return Decision(told, adapter=adapter.name)
+        file = await asyncio.to_thread(copilot_files.as_file, told)
+        files = await self._chosen(req, adapter, uploads.Upload([file], lambda new: new[0].data))
+        if isinstance(files, Answer):
+            return Decision(files, adapter=adapter.name)
+        data = files[0].data if files else told
+        if data == req.body:
+            return Decision(None, adapter=adapter.name)
+        ranged = {"content-range": f"bytes 0-{len(data) - 1}/{len(data)}"}
+        return Decision(
+            Rewrite(data, ranged if req.header("content-range") else {}), adapter=adapter.name
+        )
 
     def masks(self, adapter: Adapter, req: Request) -> str:
         """The chats can be masked too: their values are kept.
@@ -703,6 +769,8 @@ class OnePerson(ProxyService):
         return chosen if isinstance(chosen, Answer) else None
 
     async def _decide(self, req: Request, adapter: Adapter, unreadable: str = "") -> Decision:
+        if adapter is copilot_files.FILES:
+            return await self._given(req, adapter, unreadable)
         # A coding tool's requests repeat the whole conversation: the gateway reads their files.
         chat = adapter.mask or adapter.hides in CHAT_FORMATS
         if unreadable or not chat:
@@ -933,6 +1001,8 @@ class OnePerson(ProxyService):
         Returns:
             True for them.
         """
+        if copilot_files.HOST.matches(host):
+            return False
         if chat_files.takes(method, path):
             return True
         if len(self.values) and chat_files.gives(method, host, path):
@@ -1034,6 +1104,8 @@ def _place(host: str) -> tuple[str, str]:
     """
     if any(h.matches(host) for h in HOSTS["chatgpt"]):
         return catalogue.OPENAI, "chatgpt"
+    if copilot_files.HOST.matches(host):
+        return catalogue.MICROSOFT, copilot_files.TOOL
     provider = catalogue.provider_of(host) or catalogue.ANTHROPIC
     if provider == catalogue.ANTHROPIC:
         return provider, "web_chat"
@@ -1118,9 +1190,19 @@ class Certificate:
     only for the catalogue's names (X.509 Name Constraints).
     """
 
-    def __init__(self, folder: Path) -> None:
-        """Keep the files in a folder of the person's."""
+    def __init__(
+        self, folder: Path, org: str = "Evokai Desktop", domains: tuple[str, ...] = DOMAINS
+    ) -> None:
+        """Keep the files in a folder of the person's.
+
+        Args:
+            folder: It.
+            org: Who the certificate says it is of.
+            domains: What it can sign for.
+        """
         self.folder = folder
+        self.org = org
+        self.domains = domains
         self.root = folder / "root.crt"
 
     def load(self) -> ca.Authority | None:
@@ -1134,7 +1216,11 @@ class Certificate:
         except ca.CaError:
             return None
         soon = dt.datetime.now(dt.UTC) + dt.timedelta(days=RENEW_DAYS)
-        names = [h.name for hosts in HOSTS.values() for h in hosts]
+        names = (
+            [h.name for hosts in HOSTS.values() for h in hosts]
+            if self.domains is DOMAINS
+            else self.domains
+        )
         good = found.cert.not_valid_after_utc > soon and all(
             ca.covers(found.permitted, n) for n in names
         )
@@ -1147,7 +1233,7 @@ class Certificate:
             It.
         """
         self.folder.mkdir(parents=True, exist_ok=True)
-        _, root, key, cert = ca.make("Evokai Desktop", DOMAINS)
+        _, root, key, cert = ca.make(self.org, self.domains)
         self.delete()
         ca._write(self.folder / "key.pem", ca._pem_key(key), secret=True)
         ca._write(self.folder / "chain.pem", ca._pem(cert) + ca._pem(root))
@@ -1158,6 +1244,16 @@ class Certificate:
         """Forget it."""
         for name in ("key.pem", "chain.pem", "root.crt"):
             (self.folder / name).unlink(missing_ok=True)
+
+
+def onedrive_certificate(home: Path) -> Certificate:
+    """The certificate for OneDrive alone: the one of the other AIs stays as it is.
+
+    Returns:
+        It.
+    """
+    folder = home / copilot_files.FOLDER
+    return Certificate(folder, copilot_files.ORG, (copilot_files.DOMAIN,))
 
 
 def free_port(port: int) -> int:

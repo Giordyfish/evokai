@@ -465,6 +465,22 @@ class ProxyService:
             )
         return action
 
+    @staticmethod
+    def leaves(head: Request) -> bool:
+        """Whether a request of a host that is read goes on as it came, and so does its answer.
+
+        Args:
+            head: The request, without its body.
+
+        Returns:
+            False: what each adapter takes is decided from the address.
+        """
+        del head
+        return False
+
+    def distrusted(self, host: str) -> None:
+        """A program closed the connection when it saw the certificate of a host."""
+
     def adapter(self, method: str, host: str, path: str) -> Adapter | None:
         """The adapter of a request on an intercepted host.
 

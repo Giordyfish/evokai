@@ -1256,6 +1256,15 @@ export interface DesktopProtection {
     detail: string
     /** What the chats hid stays on this computer when Evokai is closed. */
     keeps: boolean
+    /** The files given to Microsoft 365 Copilot, which its page puts on OneDrive. */
+    onedrive: {
+      on: boolean
+      running: boolean
+      problem: string
+      detail: string
+      /** When a program of this computer last refused the certificate for OneDrive (seconds), within a day. */
+      refusedAt: number | null
+    }
     tools: Array<{
       id: string
       name: string

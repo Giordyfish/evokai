@@ -35,6 +35,7 @@ from tests import proxy_fixtures as fx
 
 UPSTREAM_HOSTS = (
     "files.oaiusercontent.com",
+    "acme-my.sharepoint.com",
     "contribution.usercontent.google.com",
     "assets.grok.com",
     "push.clients6.google.com",

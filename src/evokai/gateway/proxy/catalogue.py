@@ -45,11 +45,18 @@ class Host:
 
     name: str
     wildcard: bool = False
+    joint: str = "."
+    """What is between a wildcard and its domain: ``-my.`` keeps only the names that end so."""
+
+    @property
+    def ending(self) -> str:
+        """How every host of a wildcard ends."""
+        return self.joint + self.name
 
     @property
     def entry(self) -> str:
         """The host as it is written (``name`` or ``*.name``)."""
-        return ("*." if self.wildcard else "") + self.name
+        return f"*{self.ending}" if self.wildcard else self.name
 
     def matches(self, host: str) -> bool:
         """Whether a host name is this entry.
@@ -59,7 +66,7 @@ class Host:
         """
         host = host.lower().rstrip(".")
         if self.wildcard:
-            return host.endswith("." + self.name)
+            return host.endswith(self.ending)
         return host == self.name
 
 
@@ -252,11 +259,11 @@ def pac(
     https_only = f'(https ? "{target}" : "DIRECT")'
     rules: dict[tuple[str, bool], str] = {}
     for h in passed:
-        rules[h.name, h.wildcard] = https_only
+        rules[_key(h)] = https_only
     for h in blocked:
-        rules[h.name, h.wildcard] = only_proxy
+        rules[_key(h)] = only_proxy
     for h in hosts:
-        rules[h.name, h.wildcard] = to_proxy
+        rules[_key(h)] = to_proxy
     if address:
         rules[CHECK_HOST, False] = to_proxy
     exact = sorted((name, r) for (name, wild), r in rules.items() if not wild)
@@ -274,7 +281,7 @@ def pac(
     if any(r == https_only for _, r in exact + domains):
         lines.append('  var https = shExpMatch(url, "https:*");')
     lines += [f'  if (host == "{name}") return {r};' for name, r in exact]
-    lines += [f'  if (dnsDomainIs(host, ".{name}")) return {r};' for name, r in domains]
+    lines += [f'  if (dnsDomainIs(host, "{name}")) return {r};' for name, r in domains]
     if services:
         lines += [
             '  for (var name = host.replace(/\\.$/, ""); name; ) {',
@@ -286,6 +293,10 @@ def pac(
         ]
     lines += ['  return "DIRECT";', "}", ""]
     return "\n".join(lines)
+
+
+def _key(h: Host) -> tuple[str, bool]:
+    return (h.ending if h.wildcard else h.name), h.wildcard
 
 
 def _table(services: Mapping[str, bool] | None) -> list[str]:
