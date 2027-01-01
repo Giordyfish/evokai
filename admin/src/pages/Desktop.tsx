@@ -117,7 +117,7 @@ function Protection({ v, set, tab }: { v: DesktopProtection; set: (v: DesktopPro
     disabled: busy === 'rules',
     onChange: (next) => void put(`/rules/${scope}`, next, 'rules'),
   }
-  const pick = <Scope names={names} value={scope} n={ownCount(own ?? undefined)} onChange={setChosen} />
+  const pick = () => <Scope names={names} value={scope} n={ownCount(own ?? undefined)} onChange={setChosen} />
   const pause = (minutes: number | null) => void put('/pause', { paused: true, minutes }, 'pause')
   return (
     <>
@@ -176,55 +176,58 @@ function Protection({ v, set, tab }: { v: DesktopProtection; set: (v: DesktopPro
           </span>
         </p>
       ) : null}
-      <Troubles v={v} by={!!c} at={at} />
+      <Troubles v={v} by={!!c} at={at} all={scope === 'all'} />
       <Tabs wrap label={t('page.protection')} current={at} items={tabs.map((id) => ({ key: id, label: t(`dk.tab.${id}`), href: tabHref(id) }))} />
-      {at === 'ais' ? (
-        <div class="grid">
-          <YourAis v={v} hiding={hiding} mayPause={mayPause} busy={busy} put={put} set={set} />
-          {c ? <DesktopSkills company={c.name} /> : null}
+      {/* The other tabs stay in the page, out of sight: a text being written there is not lost. */}
+      <div class="grid dktab" hidden={at !== 'ais'}>
+        <YourAis v={v} hiding={hiding} mayPause={mayPause} busy={busy} put={put} set={set} />
+        {c ? <DesktopSkills company={c.name} /> : null}
+      </div>
+      <div class="grid dktab" hidden={at !== 'hide'}>
+        {c ? (
+          <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
+        ) : (
+          <Panel title={t('dk.data')}>
+            {pick()}
+            {rules.own ? <ToolHide key={scope} rules={rules} hide={v.hide} /> : <AllHide hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
+          </Panel>
+        )}
+        <TryIt level={v.hide} words={v.words} yours={v.yours.on} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : scope === 'all' ? undefined : scope} rules={c ? c.hides : v.rules.tools} />
+        <WordsPanel words={v.words} yours={v.yours} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} leave={(on) => put('/words/yours', { on }, 'words')} />
+        <PicturesPanel p={v.pictures} by={c?.name ?? null} busy={busy === 'pictures'} put={(on) => put('/pictures', { on }, 'pictures')} />
+      </div>
+      <div class="grid dktab" hidden={at !== 'windows'}>
+        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(when) => void put('/decide', { when }, 'decide')} set={(decide) => set({ ...v, decide })} />
+        {c ? null : <MarksPanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
+      </div>
+      {c ? null : (
+        <div class="dkfolds" hidden={at !== 'controls'}>
+          {pick()}
+          <Controls scope={scope} rules={rules} />
         </div>
-      ) : at === 'hide' ? (
-        <div class="grid">
-          {c ? (
-            <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
-          ) : rules.own ? (
-            <ToolHide key={scope} rules={rules} hide={v.hide} pick={pick} />
-          ) : (
-            <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} pick={pick} />
-          )}
-          <TryIt level={v.hide} words={v.words} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : scope === 'all' ? undefined : scope} rules={c ? c.hides : v.rules.tools} />
-          <WordsPanel words={v.words} yours={v.yours} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} leave={(on) => put('/words/yours', { on }, 'words')} />
-          <PicturesPanel p={v.pictures} by={c?.name ?? null} busy={busy === 'pictures'} put={(on) => put('/pictures', { on }, 'pictures')} />
-        </div>
-      ) : at === 'windows' ? (
-        <div class="grid">
-          <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(when) => void put('/decide', { when }, 'decide')} set={(decide) => set({ ...v, decide })} />
-          {c ? null : <MarksPanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
-        </div>
-      ) : (
-        <Controls key={scope} rules={rules} pick={pick} />
       )}
     </>
   )
 }
 
-/** What did not download, told on every tab: until it is there, something the person chose to hide goes out. */
-function Troubles({ v, by, at }: { v: DesktopProtection; by: boolean; at: TabId }) {
-  if (at === 'hide') return null
+/** What did not download, told wherever its own panel is not in sight: until it is there, something the person chose to hide goes out. */
+function Troubles({ v, by, at, all }: { v: DesktopProtection; by: boolean; at: TabId; all: boolean }) {
   const m = v.hide.model
   const p = v.pictures
   const said = [
-    !by && v.hide.level === 'strong' && !m.ready && !m.downloading ? t('dk.model.failed', { why: m.error || '?' }) : null,
-    p.on && !p.ready && !p.downloading ? t('dk.pictures.failed', { why: p.error || '?' }) : null,
+    !(at === 'hide' && all) && !by && v.hide.level === 'strong' && !m.ready && !m.downloading ? t('dk.model.failed', { why: m.error || '?' }) : null,
+    at !== 'hide' && p.on && !p.ready && !p.downloading ? t('dk.pictures.failed', { why: p.error || '?' }) : null,
   ].filter((x) => x !== null)
   return said.map((x) => (
     <p key={x} class="callout warn">
       <span>{x}</span>
-      <span class="x">
-        <a class="btn sm" href={tabHref('hide')}>
-          {t('dk.tab.hide')}
-        </a>
-      </span>
+      {at === 'hide' ? null : (
+        <span class="x">
+          <a class="btn sm" href={tabHref('hide')}>
+            {t('dk.tab.hide')}
+          </a>
+        </span>
+      )}
     </p>
   ))
 }
@@ -259,7 +262,7 @@ function Fold({ title, sub, now, children }: { title: string; sub: string; now: 
 }
 
 /** The controls of what an AI reads, does and answers, the instructions it gets, and the model that looks over it. */
-function Controls({ rules, pick }: { rules: RulesProps; pick: ComponentChildren }) {
+function Controls({ rules, scope }: { rules: RulesProps; scope: string }) {
   const stand = (group: ControlGroupId): string => {
     const n = groupCount(group, rules)
     return (['enforce', 'monitor', 'off'] as const)
@@ -270,51 +273,48 @@ function Controls({ rules, pick }: { rules: RulesProps; pick: ComponentChildren 
   const notes = ruler(rules).get('instructions')
   const sup = supervising(rules).now
   return (
-    <div class="dkfolds">
-      {pick}
+    <>
       <p class="hint">{t('dk.ctl.sub')}</p>
       {CONTROL_GROUPS.map((group) => (
         <Fold key={group} title={t(`gwc.g.${group}`)} sub={t(`dk.ctl.${group}`)} now={stand(group)}>
           <div class="ctls">
-            <ControlGroup group={group} {...rules} />
+            <ControlGroup key={scope} group={group} {...rules} />
           </div>
         </Fold>
       ))}
       <Fold title={t('dk.rules.notes')} sub={t('dk.ctl.notes')} now={notes ? t('dk.ctl.written') : t('dk.ctl.none')}>
-        <Instructions {...rules} />
+        <Instructions key={scope} {...rules} />
       </Fold>
       <Fold title={t('gwc.sup')} sub={t('dk.ctl.sup')} now={sup.mode}>
         <p class="hint">{t('gwc.sup.sub')}</p>
-        <Supervisor {...rules} model={(value, set) => <DesktopModel value={value} onChange={set} disabled={rules.disabled} supervisor={sup} />} />
+        <Supervisor key={scope} {...rules} model={(value, set) => <DesktopModel value={value} onChange={set} disabled={rules.disabled} supervisor={sup} />} />
       </Fold>
-    </div>
+    </>
   )
 }
 
 /** What one tool hides, over what every tool does. */
-function ToolHide({ rules, hide, pick }: { rules: RulesProps; hide: Hide; pick: ComponentChildren }) {
+function ToolHide({ rules, hide }: { rules: RulesProps; hide: Hide }) {
   const r = ruler({ ...rules, up: { level: hide.level, secrets: hide.secrets } as GatewayRules })
   const level = r.get('level') ?? 'off'
   const why = hide.model.ready ? undefined : { strong: t('dk.rules.strong') }
   return (
-    <Panel title={t('dk.data')}>
-      {pick}
-      <div class="inhs">
-        <InheritRow name={t('dk.level')} help={t(`dk.level.d.${level}`)} reason={why?.strong} {...r.row('level')}>
-          <Seg options={LEVELS} value={level} off={why} soft={rules.own?.level === undefined} disabled={rules.disabled} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(x) => r.set({ level: x })} />
-        </InheritRow>
-        <InheritRow name={t('dk.secrets')} help={t('dk.secretsHint')} {...r.row('secrets')}>
-          <Switch on={!!r.get('secrets')} disabled={rules.disabled} aria={t('dk.secrets')} onChange={(secrets) => r.set({ secrets })} />
-        </InheritRow>
-      </div>
-    </Panel>
+    <div class="inhs">
+      <InheritRow name={t('dk.level')} help={t(`dk.level.d.${level}`)} reason={why?.strong} {...r.row('level')}>
+        <Seg options={LEVELS} value={level} off={why} soft={rules.own?.level === undefined} disabled={rules.disabled} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(x) => r.set({ level: x })} />
+      </InheritRow>
+      <InheritRow name={t('dk.secrets')} help={t('dk.secretsHint')} {...r.row('secrets')}>
+        <Switch on={!!r.get('secrets')} disabled={rules.disabled} aria={t('dk.secrets')} onChange={(secrets) => r.set({ secrets })} />
+      </InheritRow>
+    </div>
   )
 }
 
 /** What `/hide` is sent, whole: each panel changes its own part. */
 const hideNow = (hide: Hide) => ({ level: hide.level, secrets: hide.secrets, types: hide.types, notice: hide.notice, locks: hide.locks })
 
-function HidePanel({ hide, busy, put, pick }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void>; pick: ComponentChildren }) {
+/** What every AI hides, unless it has rules of its own. */
+function AllHide({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
   const [types, setTypes] = useState(false)
   const now = hideNow(hide)
   const save = (patch: Partial<typeof now> & { allow?: string[] }) => void put({ ...now, ...patch })
@@ -334,8 +334,7 @@ function HidePanel({ hide, busy, put, pick }: { hide: Hide; busy: boolean; put: 
   }
   const deep = hide.level === 'light' || hide.level === 'strong'
   return (
-    <Panel title={t('dk.data')}>
-      {pick}
+    <>
       <Field label={t('dk.level')} hint={t(`dk.level.d.${hide.level}`)}>
         <Seg options={LEVELS} value={hide.level} disabled={busy} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(level) => save({ level })} />
       </Field>
@@ -393,7 +392,7 @@ function HidePanel({ hide, busy, put, pick }: { hide: Hide; busy: boolean; put: 
           ) : null}
         </>
       ) : null}
-    </Panel>
+    </>
   )
 }
 
@@ -516,12 +515,12 @@ interface Sampled {
   stopped?: boolean
 }
 
-function TryIt({ level, words, tool, rules }: { level: Hide; words: DesktopProtection['words']; tool?: string; rules?: DesktopCompany['hides'] | DesktopProtection['rules']['tools'] }) {
+function TryIt({ level, words, yours, tool, rules }: { level: Hide; words: DesktopProtection['words']; yours: boolean; tool?: string; rules?: DesktopCompany['hides'] | DesktopProtection['rules']['tools'] }) {
   const [text, setText] = useState(() => t('dk.trySample'))
   const [out, setOut] = useState<Sampled | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
-  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${JSON.stringify(words)}/${tool ?? ''}/${JSON.stringify(rules ?? '')}`
+  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${JSON.stringify(words)}/${yours}/${tool ?? ''}/${JSON.stringify(rules ?? '')}`
   useEffect(() => {
     let last = true
     const wait = setTimeout(() => {

@@ -1065,7 +1065,9 @@ tr.gone td code{text-decoration:line-through}
 .dkfold>summary .now{white-space:nowrap;font-variant-numeric:tabular-nums}
 .dkfold>summary svg{width:16px;height:16px;flex:none;color:var(--mu);transition:transform .16s}
 .dkfold[open]>summary svg{transform:rotate(180deg)}
+.dktab[hidden],.dkfolds[hidden]{display:none}
 .prefs.one{grid-template-columns:minmax(0,1fr)}
+@media(min-width:901px){.prefs.one .secnav{display:none}}
 @media(max-width:620px){
   .tabs.wraps{flex-wrap:wrap;gap:0 4px;border-bottom:0}.tabs.wraps .bar{display:none}
   .tabs.wraps a{padding:8px 10px;border-bottom:2px solid var(--hair2)}.tabs.wraps a[aria-current]{border-bottom-color:var(--vi)}

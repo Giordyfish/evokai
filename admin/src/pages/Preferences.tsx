@@ -388,8 +388,8 @@ export function Preferences({ q }: { q: URLSearchParams }) {
         }
       />
       <div class={desktop ? 'prefs one' : 'prefs'}>
-        {/* The settings of the computer already list the sections of the page beside it. */}
-        {desktop ? null : <nav class="secnav" aria-label={t('prefs.sections')}>
+        {/* On one computer the column beside the page lists these sections, where there is room for it. */}
+        <nav class="secnav" aria-label={t('prefs.sections')}>
           {sections.map(([k, l]) => (
             <a
               key={k}
@@ -402,7 +402,7 @@ export function Preferences({ q }: { q: URLSearchParams }) {
               {t(l)}
             </a>
           ))}
-        </nav>}
+        </nav>
         <div class="grid">
           {desktop ? null : <Account />}
           <Language p={p} />
