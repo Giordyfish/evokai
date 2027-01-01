@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.25.0] - 2027-01-01
+
 ### Added
 
 - **Files in the chats are protected.** Evokai Desktop reads a file before it leaves (PDF, Word, Excel, PowerPoint,
