@@ -216,7 +216,8 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
                     if ok and st.approvals is not None:
                         await st.approvals.ended(cid, True)
                 if isinstance(out, str):
-                    out = clip(await guard.tool_result(name, out), st.settings.tool_result_chars)
+                    chars = st.settings.tool_result_chars
+                    out = clip(await guard.tool_result(name, out, chars), chars)
                 ts.set(outcome="ok")
             tr.put(ts, result=out if isinstance(out, str) else str(out))
         except ApprovalRequired:

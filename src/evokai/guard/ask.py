@@ -43,12 +43,12 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Mapping
+import unicodedata
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, localcontext
 from functools import cache
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from pydantic import (
     BaseModel,
@@ -60,6 +60,7 @@ from pydantic import (
     model_validator,
 )
 
+from evokai.core import linear, webhost
 from evokai.guard.amounts import AmountLimit, Read, amounts, meets
 from evokai.guard.approvers import Approvers
 from evokai.i18n import pack
@@ -81,19 +82,27 @@ REASON_WRITES = "confirm.why.writes"
 REASON_POLICY = "confirm.why.policy"
 """The i18n key of a confirmation the security policy forces (``tools.confirm``)."""
 
+MAX_VALUE = 20_000
+"""The longest value compared with a pattern: a longer one matches where that is stricter."""
+_WORK = 4_000_000
+"""Steps the check of a list of rules may take, past which two patterns count as overlapping."""
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,59}$")
 _ARG = re.compile(r"^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$")
 
 
+_STARS = re.compile(r"\*{2,}")
+
+
 @cache
-def _pattern(p: str) -> re.Pattern[str]:
+def _pattern(p: str) -> linear.Pattern:
     """A whole-value pattern: ``*`` any run of characters, ``?`` one, everything else literal.
 
     Returns:
-        The compiled regular expression.
+        The pattern, whose time is linear in the value.
     """
+    p = _STARS.sub("*", p)
     out = "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in p)
-    return re.compile(rf"\A{out}\Z", re.S)
+    return linear.Pattern(out, dot_all=True)
 
 
 def wildcard(pattern: str, value: str) -> bool:
@@ -102,7 +111,44 @@ def wildcard(pattern: str, value: str) -> bool:
     Returns:
         True on a match.
     """
-    return bool(_pattern(pattern).match(value))
+    return _pattern(pattern).fullmatch(value)
+
+
+def acts_on(action: str, name: str) -> bool:
+    """Whether a rule's ``action`` names a tool.
+
+    Returns:
+        True when one of its patterns matches the whole name.
+    """
+    return any(wildcard(p, name) for p in _patterns(action))
+
+
+@cache
+def _patterns(action: str) -> tuple[str, ...]:
+    return tuple(p.strip() for p in action.split(",") if p.strip()) or (action,)
+
+
+def _folded(text: str) -> str:
+    """A value without what the other end does not tell apart: capitals, widths, spaces around.
+
+    Returns:
+        The value.
+    """
+    return unicodedata.normalize("NFKC", text[:MAX_VALUE]).casefold().strip()
+
+
+def _alike(pattern: str, value: str) -> bool:
+    """Whether a value matches a pattern however it is written: capitals, or a number's form.
+
+    Returns:
+        True on a match.
+    """
+    if wildcard(_folded(pattern), _folded(value)):
+        return True
+    try:
+        return Decimal(pattern.strip()) == Decimal(value.strip())
+    except ArithmeticError:
+        return False
 
 
 class AskRule(BaseModel):
@@ -111,8 +157,9 @@ class AskRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str | None = Field(default=None, max_length=60)
     """A short name for traces and the console (default ``<level>:<position>``)."""
-    action: str = Field(min_length=1, max_length=200)
-    """The tool's name, a whole-value pattern (``*``, ``?``)."""
+    action: str = Field(min_length=1, max_length=500)
+    """The tool's name, a whole-value pattern (``*``, ``?``), or several separated by commas: a
+    limit over time then counts the calls of all of them together."""
     argument: str | None = Field(default=None, max_length=200)
     """The argument ``resource`` is matched against (dots reach into objects)."""
     part: Literal["value", "host"] = "value"
@@ -277,20 +324,27 @@ def overlap(a: str, b: str) -> bool:
     Returns:
         True when some name matches both.
     """
+    a, b = _STARS.sub("*", a), _STARS.sub("*", b)
+    if "*" in (a, b) or a == b:
+        return True
+    if not _WILD.search(a):
+        return wildcard(b, a)
+    if not _WILD.search(b):
+        return wildcard(a, b)
+    row = [True, *([False] * len(b))]
+    for j, y in enumerate(b, 1):
+        row[j] = row[j - 1] and y == "*"
+    for x in a:
+        above, row = row, [row[0] and x == "*"]
+        for j, y in enumerate(b, 1):
+            if "*" in (x, y):
+                row.append(above[j] or row[j - 1])
+            else:
+                row.append(above[j - 1] and (x == y or "?" in (x, y)))
+    return row[-1]
 
-    @cache
-    def ov(i: int, j: int) -> bool:
-        if i == len(a) and j == len(b):
-            return True
-        if i < len(a) and a[i] == "*":
-            return ov(i + 1, j) or (j < len(b) and ov(i, j + 1))
-        if j < len(b) and b[j] == "*":
-            return ov(i, j + 1) or (i < len(a) and ov(i + 1, j))
-        if i < len(a) and j < len(b) and (a[i] == b[j] or "?" in (a[i], b[j])):
-            return ov(i + 1, j + 1)
-        return False
 
-    return ov(0, 0)
+_WILD = re.compile(r"[*?]")
 
 
 def check_rules(rules: list[AskRule], mutating: set[str]) -> list[str]:
@@ -308,16 +362,26 @@ def check_rules(rules: list[AskRule], mutating: set[str]) -> list[str]:
     Returns:
         One problem per such rule (empty when none).
     """
+    left = _WORK
+    known: dict[tuple[str, str], bool] = {}
+
+    def meets_(a: str, b: str) -> bool:
+        nonlocal left
+        if (a, b) not in known:
+            left -= len(a) * len(b)
+            known[a, b] = left < 0 or any(overlap(x, y) for x in _patterns(a) for y in _patterns(b))
+        return known[a, b]
+
     out = []
     for i, r in enumerate(rules):
         if r.effect != "default":
             continue
-        if not any(c in r.action for c in "*?") and r.action in mutating:
+        if not any(c in r.action for c in "*?") and not mutating.isdisjoint(_patterns(r.action)):
             out.append(
                 f"rule {i + 1}: {r.action} changes data, its confirmation cannot be removed (a "
                 "rule can only add a confirmation)"
             )
-        elif not any(x.effect != "default" and overlap(x.action, r.action) for x in rules[:i]):
+        elif not any(x.effect != "default" and meets_(x.action, r.action) for x in rules[:i]):
             out.append(
                 f"rule {i + 1}: default only cancels an ask above it in the same list (or a "
                 "refuse); it never lifts an ask of the deployment or the application (a rule can "
@@ -505,11 +569,12 @@ class AskMatch:
         return texts["rule.amount" + (f".{a.per}" if a.per else "")]
 
 
-def _values(args: Any, path: str) -> list[Any]:
+def _values(args: Any, path: str) -> tuple[list[Any], bool]:
     """The values at a dotted path of the arguments (a list contributes each of its items).
 
     Returns:
-        The values found (none when the argument is absent).
+        The plain values found, at any depth below the path (none when the argument is absent), and
+        whether all of it was plain: an object or a list in a list is not what the rule expects.
     """
     current: list[Any] = [args]
     for key in path.split("."):
@@ -521,21 +586,51 @@ def _values(args: Any, path: str) -> list[Any]:
             elif isinstance(v, list):
                 nxt.extend(i[key] for i in v if isinstance(i, dict) and key in i)
         current = nxt
-    return [v for v in current if v is not None and not isinstance(v, (dict, list))]
+    current = [v for v in current if v is not None]
+    plain = not any(isinstance(v, (dict, list)) for v in current)
+    return current if plain else list(_inside(current)), plain
 
 
-def _host(value: str) -> str:
-    v = value.strip()
-    try:
-        return (urlsplit(v if "://" in v else f"https://{v}").hostname or "").lower()
-    except ValueError:
-        return ""
+def _inside(v: Any) -> Iterator[Any]:
+    for x in v.values() if isinstance(v, dict) else v:
+        if isinstance(x, (dict, list)):
+            yield from _inside(x)
+        elif x is not None:
+            yield x
 
 
 def _text(v: Any) -> str:
     if isinstance(v, bool):
         return "true" if v else "false"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
     return str(v)
+
+
+def _about(r: AskRule, args: dict[str, Any]) -> bool:
+    """Whether the value a rule names is in a call.
+
+    An exception (``default``) is for a call that is plainly what it says: every value matches as it
+    is written. Any other rule holds when one value matches however it is written, and for a value
+    that cannot be read.
+
+    Returns:
+        True when the rule is about the call.
+    """
+    found, plain = _values(args, r.argument or "")
+    texts = [_text(v) for v in found]
+    hosts = r.part == "host"
+    if r.effect == "default":
+        said = [webhost.host_of(t) for t in texts] if hosts else texts
+        odd = hosts and any(webhost.odd(t) for t in texts)
+        return plain and bool(said) and not odd and all(t and wildcard(r.resource, t) for t in said)
+    for t in texts:
+        if not t:
+            continue
+        said_ = webhost.host_of(t) if hosts else t
+        if not said_ or len(t) > MAX_VALUE or _alike(r.resource, said_):
+            return True
+    return False
 
 
 Used = Mapping[tuple[str, int], Decimal]
@@ -622,7 +717,7 @@ class AskRules:
 
     def _applies(self, p: Placed, name: str) -> bool:
         r = p.rule
-        if not wildcard(r.action, name):
+        if not acts_on(r.action, name):
             return False
         if not r.tags or any(wildcard(pat, t) for pat in r.tags for t in self.tags):
             return True
@@ -645,9 +740,7 @@ class AskRules:
         r = p.rule
         if r.resource != "*" or r.part != "value":
             assert r.argument is not None  # ruff: ignore[assert] (checked by the model)
-            found = _values(args, r.argument)
-            texts = [_host(_text(v)) if r.part == "host" else _text(v) for v in found]
-            if not any(wildcard(r.resource, t) for t in texts if t):
+            if not _about(r, args):
                 return None
         if r.amount is None:
             return ""

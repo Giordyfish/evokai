@@ -191,14 +191,15 @@ def of_nobody(text: str, start: int, end: int, kind: str, hits: Iterable[Hit]) -
     alone = _CELL_START.search(text, max(0, start - 24), start) and _CELL_END.match(text, end)
     if kind == "phone" and not alone:
         return False  # the other kinds are never told by bare digits alone
-    header = text[:start].partition("\n")[0]  # the titles of the columns
     if pii.SOMEBODYS.search(text, max(0, start - _BY), min(len(text), end + 40)):
         return False
-    if pii.SOMEBODYS.search(header[:1000]):
+    first = text.find("\n", 0, min(start, 1000))  # the titles of the columns
+    if pii.SOMEBODYS.search(text, 0, first if first >= 0 else min(start, 1000)):
         return False
     for a, b, other in hits:
-        between = text[b:start] if b <= start else text[end:a]
-        if other in _PEOPLE and len(between) <= _BY and between.count("\n") <= 3:
+        if other not in _PEOPLE or not (start - b <= _BY and a - end <= _BY):
+            continue
+        if (text.count("\n", b, start) if b <= start else text.count("\n", end, a)) <= 3:
             return False
     return True
 

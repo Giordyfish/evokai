@@ -135,6 +135,17 @@ def metadata(ip: str) -> bool:
     return addr is not None and addr in METADATA
 
 
+def is_public(ip: str) -> bool:
+    """Whether an address is a public one, whatever form carries it (``_ip``).
+
+    Returns:
+        False for loopback, private, link-local, shared, multicast, reserved and unspecified
+        addresses, for the metadata services and for what is not an address.
+    """
+    addr = _ip(ip)
+    return addr is not None and addr not in METADATA and addr.is_global and not addr.is_multicast
+
+
 @dataclass(frozen=True)
 class Policy:
     """Which private hosts and networks the operator allows."""

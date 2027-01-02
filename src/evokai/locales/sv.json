@@ -100,6 +100,7 @@
     "channel.cancelled": "Avbrutet.",
     "channel.connect": "Anslut {provider}",
     "channel.connectText": "För att göra det behöver jag åtkomst till ditt {provider}-konto. Anslut det och fråga mig sedan igen.",
+    "channel.connectPrivately": "För att göra det behöver jag åtkomst till ditt {provider}-konto. Skriv till mig i en privat chatt och fråga mig där: länken för att ansluta det är bara för dig.",
     "channel.connected": "{provider} är anslutet. Nu kan du fråga mig igen.",
     "channel.unknownUser": "Jag kan inte svara dig här: ditt konto är inte aktiverat för den här assistenten.",
     "channel.tooMany": "För många meddelanden på kort tid. Försök igen senare.",

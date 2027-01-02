@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.guard.amounts import DAYS, amounts
-from evokai.guard.ask import Placed, wildcard
+from evokai.guard.ask import Placed, acts_on
 
 HELD = timedelta(minutes=5)
 """How long an amount counts without its call being sent (a copy of the service that stopped)."""
@@ -125,7 +125,7 @@ class CallTotals:
                         and row.argument == limit.argument
                         and row.currency == (limit.currency or "")
                         and _aware(row.at) > since
-                        and wildcard(p.rule.action, row.tool)
+                        and acts_on(p.rule.action, row.tool)
                     ),
                     Decimal(0),
                 )

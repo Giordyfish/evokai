@@ -21,7 +21,7 @@ from datetime import UTC, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from evokai.channels.config import SlackConfig, TeamsConfig, validate
+from evokai.channels.config import SlackConfig, TeamsConfig
 from evokai.channels.slack import button
 from evokai.channels.teams import card
 from evokai.core.errors import AppError
@@ -147,8 +147,10 @@ class ChannelApprovals:
             for u in await self.svc.store.console_users.all()
             if (u.email or "").strip().lower() == email.strip().lower()
             and u.issuer == cfg.issuer
-            and not u.disabled
             and _aware(u.last_login_at) > now - RECENT
+            # Neither disabled here nor by the company's directory, like in the console.
+            and not u.disabled
+            and await self.svc.store.directory.allows(u.directory_id)
         ]
         if len(found) != 1:
             return None
@@ -265,10 +267,13 @@ class ChannelApprovals:
             Each with its configuration.
         """
         out = []
+        app = await self.svc.store.applications.get(application_id)
+        if app is None:
+            return out
         for rec in await self.svc.store.channels.all(application_id):
             if rec.enabled and rec.kind in {"slack", "teams"}:
                 with contextlib.suppress(AppError):
-                    out.append((rec, validate(rec.kind, rec.config)))
+                    out.append((rec, self.channels.config_of(app, rec)))
         return out
 
     async def ask(self, row: m.WorkflowApproval) -> None:
@@ -410,7 +415,7 @@ class ChannelApprovals:
         rec = await store.channels.by_id(th.channel_id) if th is not None else None
         if app is None or th is None or rec is None or not rec.enabled or rec.kind != kind:
             return
-        cfg = validate(rec.kind, rec.config)
+        cfg = self.channels.config_of(app, rec)
         title = message(app, f"approval.told.{state}", who=row.decided_by or "")
         lines = self._lines(app, row)[0][:1]
         if row.comment:

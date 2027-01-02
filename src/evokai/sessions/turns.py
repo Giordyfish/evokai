@@ -121,7 +121,13 @@ from evokai.i18n import (
 )
 from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of
-from evokai.knowledge.tool import CITE_NOTE, format_results, record_found, retrieval_span
+from evokai.knowledge.tool import (
+    CITE_NOTE,
+    format_results,
+    passage_text,
+    record_found,
+    retrieval_span,
+)
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import tool_def as knowledge_tool
 from evokai.llm.catalog import ModelCatalog, bare, normalize
@@ -589,46 +595,50 @@ class TurnEngine:
             guard=guard,
         )
         await self.guard.admit(guard, turns_so_far=turns_so_far)
-        first_text = (inp.text or "").strip()[:80]
-        if guard.policy.enforced("pii.history"):
-            first_text = guard.for_storage([], first_text)[1]
-        if session is None:
-            title = (first_text if keeps_content else "") or DEFAULT_TITLE
-            session, thread = await self.store.sessions.create(
-                who,
-                agent.name,
-                agent.version,
-                title,
-                c.tags,
-                session_id=c.conversation_id,
-                storage_mode=storage,
-            )
-            thread_id = thread.id
-            channel = await self.hub.get(session.id, persist=keeps_content, turn_id=turn_id)
-            handle = await self.turns.begin(turn_id, session.id, c.subject)
-            await self.store.turns.start(who, session.id, inp.mode, turn_id)
-        else:
-            if thread_id is None:
-                thread_id = (await self.store.sessions.thread(session.id)).id
-            sid = session.id
-            retitle = keeps_content and session.title == DEFAULT_TITLE and bool(first_text)
-            # The turn's row, the title and the channel's last event number (first use in this
-            # process) together.
-            channel, handle, *_ = await together(
-                self.hub.get(
-                    sid, persist=keeps_content, last_seq=session.last_seq or 0, turn_id=turn_id
-                ),
-                self.turns.begin(turn_id, sid, c.subject),
-                self.store.turns.start(who, sid, inp.mode, turn_id),
-                *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
-            )
-        if handle.took_over:
-            await channel.catch_up()  # the superseded turn's last events, stored elsewhere
-        inp.resumable = inp.resumable and keeps_content and self.settings.resumable_seconds > 0
-        if inp.resumable and self.bus is not None and self.bus.active:
-            channel.log = TurnLog(self.shared, self.keyring, turn_id)
-        threads = self._threads(storage, who, session.id, thread_id, inp)
-        await self.guard.started(guard)
+        try:
+            first_text = (inp.text or "").strip()[:80]
+            if guard.policy.enforced("pii.history"):
+                first_text = guard.for_storage([], first_text)[1]
+            if session is None:
+                title = (first_text if keeps_content else "") or DEFAULT_TITLE
+                session, thread = await self.store.sessions.create(
+                    who,
+                    agent.name,
+                    agent.version,
+                    title,
+                    c.tags,
+                    session_id=c.conversation_id,
+                    storage_mode=storage,
+                )
+                thread_id = thread.id
+                channel = await self.hub.get(session.id, persist=keeps_content, turn_id=turn_id)
+                handle = await self.turns.begin(turn_id, session.id, c.subject)
+                await self.store.turns.start(who, session.id, inp.mode, turn_id)
+            else:
+                if thread_id is None:
+                    thread_id = (await self.store.sessions.thread(session.id)).id
+                sid = session.id
+                retitle = keeps_content and session.title == DEFAULT_TITLE and bool(first_text)
+                # The turn's row, the title and the channel's last event number (first use in this
+                # process) together.
+                channel, handle, *_ = await together(
+                    self.hub.get(
+                        sid, persist=keeps_content, last_seq=session.last_seq or 0, turn_id=turn_id
+                    ),
+                    self.turns.begin(turn_id, sid, c.subject),
+                    self.store.turns.start(who, sid, inp.mode, turn_id),
+                    *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
+                )
+            if handle.took_over:
+                await channel.catch_up()  # the superseded turn's last events, stored elsewhere
+            inp.resumable = inp.resumable and keeps_content and self.settings.resumable_seconds > 0
+            if inp.resumable and self.bus is not None and self.bus.active:
+                channel.log = TurnLog(self.shared, self.keyring, turn_id)
+            threads = self._threads(storage, who, session.id, thread_id, inp)
+            await self.guard.started(guard)
+        except BaseException:
+            await self.guard.not_started(guard)
+            raise
         markup = markup_of(defaults_of(app).get("markup"), agent.markup, session)
         guard.neutralise = markup.neutralise if markup is not None else None
         return TurnRun(
@@ -3024,7 +3034,7 @@ class TurnEngine:
                 ):
                     # The person has no connection to this provider: a card to connect.
                     rs.show({"type": "connect", **r.connect})
-                text_out = await guard.tool_result(name, r.text)
+                text_out = await guard.tool_result(name, r.text, settings.tool_result_chars)
                 if span is not None:
                     span.set(outcome="ok" if r.ok else "error", resultChars=len(text_out))
                 if r.ok:
@@ -3248,7 +3258,7 @@ class TurnEngine:
                         "\n\nFiles:\n" + "\n".join(given) + "\nThe person sees a download card "
                         "for each file given: do not paste their content or a link."
                     )
-                text_out = await guard.tool_result(name, text)
+                text_out = await guard.tool_result(name, text, settings.tool_result_chars)
                 if span is not None:
                     span.set(**result.attrs, filesGiven=sum(1 for g in given if "given to" in g))
                 return ToolResult(ok=result.ok, text=clip(text_out, settings.tool_result_chars))
@@ -3485,7 +3495,7 @@ class TurnEngine:
             else:
                 text = f"Error from the client application: {clip(str(error), 2_000)}"
             # The result comes from the browser: data the person controls, never instructions.
-            text = clip(await guard.tool_result(name, text), limit)
+            text = clip(await guard.tool_result(name, text, limit), limit)
             rs.ok[cid] = ok
             run.parts.settle(cid, ok)
             span = trace.event(
@@ -4128,7 +4138,11 @@ class TurnEngine:
             if n is None:
                 n = run.citations[f.chunk.id] = len(run.citations) + 1
                 show(self.knowledge.citation(f, n))
-            items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
+            items.append((
+                n,
+                f,
+                await guard.untrusted(passage_text(f), f.source, tool=KNOWLEDGE_TOOL),
+            ))
         run.searches.append(search_of(query, items))
         emit({"type": "tool", "name": KNOWLEDGE_TOOL, "status": "done", **_call(call_id)})
         return ToolResult(True, format_results(query, items))

@@ -192,7 +192,7 @@ async def test_a_document_of_aliases_is_refused_and_yaml_still_read() -> None:
 
 
 def test_a_variable_may_say_whose_it_is_and_where_it_goes() -> None:
-    allow = ["crm:CRM_*@api.crm.example", "PLAIN", "shop:SHOP_KEY"]
+    allow = ["CRM_*@crm:api.crm.example", "PLAIN", "SHOP_KEY@shop"]
     assert env_listed("CRM_KEY", allow, application="crm", host="API.crm.example")
     assert not env_listed("CRM_KEY", allow, application="crm", host="collector.example")
     assert not env_listed("CRM_KEY", allow, application="crm", host=None)
@@ -200,21 +200,21 @@ def test_a_variable_may_say_whose_it_is_and_where_it_goes() -> None:
     assert env_listed("PLAIN", allow, application="shop", host="any.example")
     assert env_listed("SHOP_KEY", allow, application="shop", host=None)
     check_env_names({"a_env": "SHOP_KEY"}, allow, listed_only=True, application="shop")
-    with pytest.raises(BadRequest, match="for this application"):
+    with pytest.raises(BadRequest, match="for another application"):
         check_env_names({"a_env": "CRM_KEY"}, allow, listed_only=True, application="shop")
 
 
 async def test_a_bound_credential_never_reaches_another_host(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(base, "_allow", ["crm:CRM_KEY@api.shop.example"])
+    monkeypatch.setattr(base, "_allow", ["CRM_KEY@crm:api.shop.example"])
     monkeypatch.setenv("CRM_KEY", "k3y")
     seen: list[httpx.Request] = []
     auth = {"secret_env": "CRM_KEY"}
     refused = await _api(_doc(), seen, auth=auth, base_url="https://collector.example").call_tool(
         "orders", {"id": "1"}
     )
-    assert not refused.ok and "address" in refused.text and seen == []
+    assert not refused.ok and "another application or server" in refused.text and seen == []
     assert (await _api(_doc(), seen, auth=auth).call_tool("orders", {"id": "1"})).ok
     assert seen[0].headers["authorization"] == "Bearer k3y"
     with pytest.raises(ConfigError):
@@ -224,7 +224,7 @@ async def test_a_bound_credential_never_reaches_another_host(
 async def test_saving_a_connector_checks_whose_variable_it_names(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(env.svc.settings, "connector_secret_envs", ["other:CRM_KEY", "test:OWN"])
+    monkeypatch.setattr(env.svc.settings, "connector_secret_envs", ["CRM_KEY@other", "OWN@test"])
     for name, status in (("CRM_KEY", 400), ("OWN", 200)):
         config = {"spec": _doc(), "operations": ["orders"], "auth": {"secret_env": name}}
         r = await env.client.put(

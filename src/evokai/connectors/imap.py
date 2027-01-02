@@ -13,15 +13,12 @@ as their category, answered with a draft appended to ``drafts_folder``, and forw
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import email
 import email.policy
 import email.utils
 import hashlib
 import imaplib
 import re
-import socket
-import threading
 import time
 import unicodedata
 from collections.abc import Callable
@@ -41,11 +38,27 @@ from evokai.connectors.mailbox import (
     digest,
     encode_ref,
 )
-from evokai.connectors.text import html_text
 from evokai.core import outbound
-from evokai.mailbox.imap import capabilities, fetch_new, fetch_raw, folder_arg, quoted, select
+from evokai.mailbox.imap import (
+    capabilities,
+    fetch_new,
+    fetch_raw,
+    folder_arg,
+    open_imap,
+    quoted,
+    select,
+)
 from evokai.mailbox.ledger import Entry
-from evokai.mailbox.message import OWN_HEADER, Inbound, one_line, parse, thread_reply
+from evokai.mailbox.message import (
+    OWN_HEADER,
+    Inbound,
+    body_text,
+    message_of,
+    one_line,
+    parse,
+    people,
+    thread_reply,
+)
 from evokai.mailbox.smtp import NotSent, SmtpOutbound, smtp_send
 from evokai.mcp.client import McpTool
 
@@ -90,13 +103,7 @@ def _body(msg: EmailMessage, limit: int) -> tuple[str, list[str]]:
         (text, attachment names).
     """
     attachments = [p.get_filename() or "attachment" for p in msg.iter_attachments()]
-    part = msg.get_body(preferencelist=("plain", "html"))
-    if part is None:
-        return "", attachments
-    text = part.get_content()
-    if part.get_content_type() == "text/html":
-        text = html_text(text)
-    return str(text)[:limit], attachments
+    return body_text(msg)[:limit], attachments
 
 
 def keyword(category: str) -> str:
@@ -128,8 +135,8 @@ def read_view(msg: EmailMessage, limit: int) -> dict[str, Any]:
     text, attachments = _body(msg, limit)
     return {
         "from": str(msg.get("From", "")),
-        "to": str(msg.get("To", "")),
-        "cc": str(msg.get("Cc", "")),
+        "to": people(msg, "To"),
+        "cc": people(msg, "Cc"),
         "subject": str(msg.get("Subject", "")),
         "date": str(msg.get("Date", "")),
         "text": text,
@@ -141,63 +148,8 @@ Factory = Callable[["ImapConfig"], Any]
 """Opens a connection (tests pass a fake with the same methods as imaplib.IMAP4)."""
 
 
-SESSION_SECONDS = 180
-"""The longest a connection stays open. ``timeout_seconds`` starts again at every byte received, so
-alone it never ends a server that sends one now and then."""
-
-
-class _Limited:
-    """What makes an ``imaplib`` connection end at a given time, its greeting included."""
-
-    _timer: threading.Timer | None = None
-
-    def _limit(self, sock: socket.socket) -> socket.socket:
-        # A copy: wrapping the socket in TLS takes the first one's place.
-        held = sock.dup()
-
-        def end() -> None:
-            with contextlib.suppress(OSError):
-                held.shutdown(socket.SHUT_RDWR)
-
-        self._timer = threading.Timer(SESSION_SECONDS, end)
-        self._timer.daemon = True
-        self._timer.start()
-        self._held = held
-        return sock
-
-    def _free(self) -> None:
-        if self._timer is not None:
-            self._timer.cancel()
-            self._held.close()
-            self._timer = None
-
-
-class _Plain(_Limited, imaplib.IMAP4):
-    def _create_socket(self, timeout: float | None) -> socket.socket:
-        return self._limit(super()._create_socket(timeout))  # ty: ignore[missing-attribute]
-
-    def shutdown(self) -> None:
-        self._free()
-        super().shutdown()
-
-
-class _Tls(_Limited, imaplib.IMAP4_SSL):
-    def _create_socket(self, timeout: float | None) -> socket.socket:
-        sock = self._limit(imaplib.IMAP4._create_socket(self, timeout))  # ty: ignore[missing-attribute]
-        try:
-            return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
-        except BaseException:
-            self._free()
-            raise
-
-    def shutdown(self) -> None:
-        self._free()
-        super().shutdown()
-
-
 def _connect(cfg: ImapConfig) -> Any:
-    cls = _Tls if cfg.ssl else _Plain
-    conn = cls(cfg.host, cfg.port, timeout=cfg.timeout_seconds)
+    conn = open_imap(cfg.host, cfg.port, tls=cfg.ssl, timeout=cfg.timeout_seconds)
     user = cfg.username or secret(cfg.username_env, "IMAP connector", host=cfg.host)
     conn.login(user, secret(cfg.password_env, "IMAP connector", host=cfg.host))
     return conn
@@ -309,7 +261,7 @@ class ImapConnector(MailboxConnector):
             raw = fetch_raw(conn, uid)
             if raw is None:
                 raise LookupError("no such message")
-            msg = email.message_from_bytes(raw, policy=email.policy.default)
+            msg = message_of(raw)
             return {
                 "uid": uid,
                 "ref": self._ref(folder, validity, uid, raw, str(msg.get("Message-ID", ""))),
@@ -338,7 +290,10 @@ class ImapConnector(MailboxConnector):
         for uid in (data[0] or b"").split()[-limit:][::-1]:
             _, parts = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
             raw = next((p[1] for p in parts if isinstance(p, tuple)), b"")
-            h = email.message_from_bytes(raw, policy=email.policy.default)
+            try:
+                h = message_of(raw)
+            except ValueError:  # made to be slow: the others are still listed
+                h = EmailMessage()
             out.append({
                 "uid": uid.decode(),
                 "from": str(h.get("From", "")),

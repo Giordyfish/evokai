@@ -17,8 +17,6 @@ and, for a forward, the attachments.
 from __future__ import annotations
 
 import asyncio
-import email
-import email.policy
 import html
 import re
 import time
@@ -44,7 +42,7 @@ from evokai.connectors.mailbox import (
 from evokai.connectors.text import html_text
 from evokai.core.util import utcnow
 from evokai.mailbox.ledger import Entry
-from evokai.mailbox.message import UNNAMED, Inbound, parse
+from evokai.mailbox.message import UNNAMED, Inbound, message_of, parse
 from evokai.mcp.client import McpTool
 
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -331,7 +329,7 @@ class MicrosoftMailConnector(MailboxConnector):
             return await self._search(folder, args)
         ref = {"id": str(args.get("id") or "-")}
         await self._shared(ref)
-        msg = email.message_from_bytes(await self._raw(ref["id"]), policy=email.policy.default)
+        msg = await asyncio.to_thread(message_of, await self._raw(ref["id"]))
         return {
             "id": ref["id"],
             "ref": encode_ref(ref),

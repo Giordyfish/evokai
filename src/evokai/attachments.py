@@ -226,6 +226,7 @@ def _need(data: bytes, end: int) -> None:
         raise ValueError("truncated")
 
 
+_MARKER = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")
 _JPEG_KEEP_APP = {0xE0: b"JFIF\x00", 0xE2: b"ICC_PROFILE\x00", 0xEE: b"Adobe"}
 """APP segments that carry no metadata: JFIF, the colour profile and Adobe's colour transform."""
 
@@ -265,17 +266,11 @@ def _jpeg(data: bytes) -> bytes:
         i = end
         if marker == 0xDA:
             # Entropy-coded data up to the next marker that is not a stuffed byte or a restart.
-            j = i
-            while True:
-                j = data.index(b"\xff", j)
-                _need(data, j + 2)
-                nxt = data[j + 1]
-                if nxt == 0x00 or 0xD0 <= nxt <= 0xD7 or nxt == 0xFF:
-                    j += 1 if nxt == 0xFF else 2
-                    continue
-                break
-            out += data[i:j]
-            i = j
+            found = _MARKER.search(data, i)
+            if found is None:
+                raise ValueError("truncated")
+            out += data[i : found.start()]
+            i = found.start()
 
 
 _PNG_DROP = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}

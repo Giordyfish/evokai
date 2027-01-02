@@ -1739,6 +1739,7 @@ export const it: Messages = {
   'kb.linkHint': 'Il vostro indirizzo di un documento, per esempio con {documentId} e {page}. Vuoto: un link firmato al file, valido pochi minuti.',
   'kb.retention': 'Elimina i documenti non aggiornati da (giorni)',
   'kb.retentionHint': 'Vuoto: i documenti vengono conservati.',
+  'kb.sourceGroups': 'Solo questi gruppi leggono ciò che arriva da {name}: {groups}',
   'kb.sourcesTitle': 'Fonti da sincronizzare',
   'kb.urls': 'Indirizzi',
   'kb.urlsHint': 'Uno per riga, su questi domini: {domains}.',

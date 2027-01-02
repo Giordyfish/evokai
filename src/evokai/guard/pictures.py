@@ -25,10 +25,11 @@ import io
 import logging
 import os
 import re
+import struct
 import threading
 import time
 from collections import Counter, OrderedDict
-from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -47,6 +48,11 @@ _PHONE = "MPO"
 MAX_BYTES = 20_000_000
 MAX_POINTS = 40_000_000
 """The largest picture decoded (with the networks, 0.9 GB of memory while it is read)."""
+MAX_SCANS = 40
+"""Times a JPEG may draw itself again, finer: each goes over all of its points. Cameras and
+programs use some ten."""
+MAX_PARTS = 50_000
+"""Parts a picture's file may be made of."""
 MAX_SIDE = 20_000
 MORE = 0.12
 """How much larger than its text a painted area is, as a share of the line's height."""
@@ -114,6 +120,8 @@ class _Seen:
     kinds: tuple[tuple[str, int], ...]
     same: bool = False
     """The file goes as it came: nothing to cover, and nothing in it but what was read."""
+    bare: bool = False
+    """The same, once what it says of itself is taken out."""
 
 
 @dataclass
@@ -131,6 +139,8 @@ class Shown:
     """It was read now, not remembered."""
     held: bool = False
     """It must not go (``input.unread`` enforced, or a reason in ``HELD``)."""
+    bare: bool = False
+    """It is the file as it came, without what it says of itself."""
 
 
 class PictureReader:
@@ -271,6 +281,7 @@ class PictureReader:
         who: str = "",
         wait: float = WAIT,
         unless: str = "",
+        paint: bool = True,
     ) -> Shown:
         """A picture with what ``find`` returns painted over.
 
@@ -284,6 +295,7 @@ class PictureReader:
                 everybody else waiting.
             wait: Seconds it may wait for the others. The time to read it is counted apart.
             unless: Why not to read it now: only what is remembered of it is used.
+            paint: Whether there is time to cover it again, when it was read before.
 
         Returns:
             The picture to send, or the original with the reason it was not read.
@@ -302,16 +314,17 @@ class PictureReader:
             return Shown(data, media_type, unread="timeout")
         if seen.same:
             return Shown(data, media_type, dict(seen.kinds), fresh=fresh)
+        if not fresh and not paint and not seen.bare:
+            return Shown(data, media_type, unread=UNPAINTED)
         left = max(wait, self.timeout)
+        do = _bare if seen.bare else _paint
         try:
             async with self._turn(f"paint {who}", left):
-                shown = await self._run(
-                    self._brush, _paint, data, media_type, seen.areas, wait=left
-                )
+                shown = await self._run(self._brush, do, data, media_type, seen.areas, wait=left)
         except (ocr.NotRead, TimeoutError):
             return Shown(data, media_type, unread=UNPAINTED)
-        if shown.data is data and key in self._seen:
-            self._seen[key] = replace(seen, same=True)
+        if key in self._seen and (shown.data is data or shown.bare):
+            self._seen[key] = replace(seen, same=shown.data is data, bare=shown.bare)
         shown.kinds, shown.fresh = dict(seen.kinds), fresh
         return shown
 
@@ -411,6 +424,7 @@ def _open(data: bytes) -> tuple[Any, str, bool]:
 
     if len(data) > MAX_BYTES:
         raise ocr.NotRead("too_large")
+    data, turn, whole = _stripped(data)
     try:
         with Image.open(io.BytesIO(data), formats=tuple(FORMATS)) as picture:
             kind = str(picture.format)
@@ -419,13 +433,15 @@ def _open(data: bytes) -> tuple[Any, str, bool]:
             w, h = picture.size
             if w * h > MAX_POINTS or max(w, h) > MAX_SIDE:
                 raise ocr.NotRead("too_large")
-            if getattr(picture, "n_frames", 1) > 1 and not phone:
+            # Not how many: to count them, every one is opened.
+            if getattr(picture, "is_animated", False) and not phone:
                 raise ocr.NotRead("animated")
             picture.load()
             clear = picture.mode in ("RGBA", "LA", "PA") or "transparency" in picture.info
             # The pictures behind a phone's photo are not read: only the first one goes.
-            other = phone or clear or picture.mode not in ("RGB", "L", "1", "P")
-            upright = ImageOps.exif_transpose(picture)
+            known = whole and picture.mode in ("RGB", "L", "1", "P")
+            other = phone or clear or turn is not None or not known
+            upright = ImageOps.exif_transpose(picture) if turn is None else picture.transpose(turn)
             if clear:
                 full = upright.convert("RGBA")
                 flat = Image.new("RGBA", full.size, (255, 255, 255, 255))
@@ -440,23 +456,162 @@ def _open(data: bytes) -> tuple[Any, str, bool]:
         raise ocr.NotRead("damaged") from e
 
 
+_MAGIC = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8": "jpeg", b"GIF8": "gif"}
+_MARKER = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")
+"""Where the next segment of a JPEG begins: what is between two is its points."""
+_FRAMES = frozenset(range(0xC0, 0xD0)) - {0xC4, 0xC8, 0xCC}
+"""The segments of a JPEG that say how large it is."""
+_EXIF = b"Exif\x00\x00"
+_FEW = 20
+
+
+def _kind(data: bytes) -> str:
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return next((k for head, k in _MAGIC.items() if data.startswith(head)), "")
+
+
+def _segments(data: bytes) -> Iterator[tuple[int, int]]:
+    """The segments of a JPEG, as its decoder finds them.
+
+    Yields:
+        The code of each, and where its content begins.
+
+    Raises:
+        NotRead: There are too many.
+    """
+    at = 2
+    for _ in range(MAX_PARTS):
+        m = _MARKER.search(data, at)
+        code = data[m.end() - 1] if m else 0xD9
+        if m is None or code == 0xD9:
+            return
+        at = m.end()
+        if code in {0x01, 0xD8}:
+            continue
+        yield code, at + 2
+        at += max(2, int.from_bytes(data[at : at + 2]))
+    raise ocr.NotRead("too_large")
+
+
+def _webp_size(data: bytes) -> tuple[int, int]:
+    kind = data[12:16]
+    if kind == b"VP8X":
+        return int.from_bytes(data[24:27], "little") + 1, int.from_bytes(data[27:30], "little") + 1
+    if kind == b"VP8L":
+        bits = int.from_bytes(data[21:25], "little")
+        return (bits & 0x3FFF) + 1, (bits >> 14 & 0x3FFF) + 1
+    w, h = struct.unpack("<HH", data[26:30])
+    return w & 0x3FFF, h & 0x3FFF
+
+
+def _stripped(data: bytes) -> tuple[bytes, Any, bool]:
+    """A picture's file without what it says of itself: where, when and by whom, a small copy.
+
+    It goes before anything opens the file: a decoder keeps those words in a way that takes hours
+    when they are in a million pieces.
+
+    Returns:
+        The file (the same when it says nothing), how to turn its points upright, and whether it
+        could be taken apart: when not, only a new copy of its points may go.
+
+    Raises:
+        NotRead: It is damaged, or made to take for ever.
+    """
+    from evokai.attachments import AttachmentError, strip_metadata
+
+    kind, turn = _kind(data), None
+    if kind == "jpeg":
+        scans = 0
+        for code, at in _segments(data):
+            scans += code == 0xDA
+            if scans > MAX_SCANS:
+                raise ocr.NotRead("too_large")
+            if turn is None and code == 0xE1 and data.startswith(_EXIF, at):
+                turn = _turn_of(data[at : at + 65_533])
+    elif kind == "png":
+        turn = _png_turn(data)
+    elif kind == "webp" and (at := data.rfind(b"EXIF")) > 0:
+        turn = _turn_of(data[at + 8 : at + 8 + 65_533])
+    try:
+        bare = strip_metadata(kind, data)
+    except AttachmentError as e:
+        if kind != "jpeg" or data.count(_EXIF) > _FEW:
+            raise ocr.NotRead("damaged") from e
+        return data, turn, False  # cut at its end, as some programs leave them
+    return data if bare == data else bare, turn, True
+
+
+def _png_turn(data: bytes) -> Any:
+    at, turn = 8, None
+    for _ in range(MAX_PARTS):
+        size = int.from_bytes(data[at : at + 4])
+        if data[at + 4 : at + 8] == b"eXIf" and turn is None:
+            turn = _turn_of(data[at + 8 : at + 8 + min(size, 65_533)])
+        at += 12 + size
+        if at + 8 > len(data):
+            return turn
+    raise ocr.NotRead("too_large")
+
+
+def _turn_of(exif: bytes) -> Any:
+    """How to turn a picture upright, as its camera says.
+
+    Returns:
+        What Pillow calls it, or None when it is already.
+    """
+    from PIL import Image
+
+    how, said = Image.Transpose, Image.Exif()
+    try:
+        said.load(exif)
+        value = said.get(0x0112)
+    except Exception:  # words made to break their reader say nothing
+        return None
+    turns = {
+        2: how.FLIP_LEFT_RIGHT,
+        3: how.ROTATE_180,
+        4: how.FLIP_TOP_BOTTOM,
+        5: how.TRANSPOSE,
+        6: how.ROTATE_270,
+        7: how.TRANSVERSE,
+        8: how.ROTATE_90,
+    }
+    return turns.get(value) if isinstance(value, int) else None
+
+
+def _bare(data: bytes, media_type: str, _areas: Any = ()) -> Shown:
+    """A picture with nothing to cover.
+
+    Returns:
+        The file as it came, or without what it says of itself.
+    """
+    bare = _stripped(data)[0]
+    return Shown(bare, media_type, bare=bare is not data)
+
+
 def size_of(data: bytes) -> tuple[int, int] | None:
-    """The size of a picture, from its header: no point of it is decoded.
+    """The size of a picture, from the first bytes of its file: nothing of it is opened.
 
     Returns:
         Width and height; None for one that cannot be read or is too large.
     """
+    kind = _kind(data)
     try:
-        from PIL import Image
-    except ImportError:
+        if kind == "png":
+            w, h = struct.unpack(">II", data[16:24])
+        elif kind == "gif":
+            w, h = struct.unpack("<HH", data[6:10])
+        elif kind == "webp":
+            w, h = _webp_size(data)
+        elif kind == "jpeg":
+            at = next(at for code, at in _segments(data) if code in _FRAMES)
+            h, w = struct.unpack(">HH", data[at + 1 : at + 5])
+        else:
+            return None
+    except (struct.error, StopIteration, ocr.NotRead):
         return None
-
-    try:
-        with Image.open(io.BytesIO(data), formats=tuple(FORMATS)) as picture:
-            w, h = picture.size
-    except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
-        return None
-    return (w, h) if w * h <= MAX_POINTS and max(w, h) <= MAX_SIDE else None
+    return (w, h) if 0 < w * h <= MAX_POINTS and max(w, h) <= MAX_SIDE else None
 
 
 def _paint(data: bytes, media_type: str, areas: Sequence[Sequence[ocr.Point]]) -> Shown:
@@ -468,7 +623,7 @@ def _paint(data: bytes, media_type: str, areas: Sequence[Sequence[ocr.Point]]) -
     """
     picture, kind, other = _open(data)
     if not areas and not other:
-        return Shown(data, media_type)
+        return _bare(data, media_type, areas)
     from PIL import ImageDraw
 
     picture.info.clear()  # comments, profiles, descriptions: they would be written again

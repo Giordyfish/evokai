@@ -161,7 +161,7 @@ async def test_a_workflow_never_signs_with_another_application_s_secret(
     step = _steps(await _run(env, run["id"]))["n"]
     assert step["status"] == "failed" and "not this application's" in step["error"]
     # The operator may say whose it is, or share it.
-    monkeypatch.setattr(env.svc.settings, "workflow_secret_envs", ["shop:SHOP_*", "test:CRM_*"])
+    monkeypatch.setattr(env.svc.settings, "workflow_secret_envs", ["SHOP_*@shop", "CRM_*@test"])
     app = await env.svc.store.applications.get(env.app_id)
     assert app is not None
     assert "not in EVOKAI_WORKFLOW" in str(await svc.secret_problem(app, "SHOP_HOOK_SECRET"))
@@ -341,7 +341,7 @@ def test_an_imap_server_that_never_ends_its_greeting_is_left(
 
     from evokai.connectors import imap
 
-    monkeypatch.setattr(imap, "SESSION_SECONDS", 0.6)
+    monkeypatch.setattr("evokai.mailbox.imap.SESSION_SECONDS", 0.6)
     monkeypatch.setenv("MAIL_PASSWORD", "x")
     stop = threading.Event()
     with socket.create_server(("127.0.0.1", 0)) as server:

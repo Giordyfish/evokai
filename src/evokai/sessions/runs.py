@@ -73,6 +73,7 @@ from evokai.knowledge.tool import (
     CITE_NOTE,
     format_results,
     mark_sources,
+    passage_text,
     record_found,
     retrieval_span,
 )
@@ -935,7 +936,7 @@ class AgentRunner:
                 r = await toolbox.call(name, args)
                 if r.ok:
                     results.append((name, r.text))
-                text_out = clip(await guard.tool_result(name, r.text), chars)
+                text_out = clip(await guard.tool_result(name, r.text, chars), chars)
                 if span is not None:
                     span.set(outcome="ok" if r.ok else "error", resultChars=len(text_out))
                 return ToolResult(
@@ -1033,7 +1034,7 @@ class AgentRunner:
                 text = out.text
                 if out.charts:
                     text += "\n\nCharts are not delivered in server runs: " + NO_CHARTS
-                text_out = clip(await guard.tool_result(name, text), chars)
+                text_out = clip(await guard.tool_result(name, text, chars), chars)
                 if span is not None:
                     span.set(**out.attrs)
                 return ToolResult(
@@ -1237,7 +1238,11 @@ class AgentRunner:
             if n is None:
                 n = cited[f.chunk.id] = len(cited) + 1
                 result.citations.append(eng.knowledge.citation(f, n))
-            items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
+            items.append((
+                n,
+                f,
+                await guard.untrusted(passage_text(f), f.source, tool=KNOWLEDGE_TOOL),
+            ))
         result.searches.append(search_of(query, items))
         return mark_sources(
             await guard.protect(format_results(query, items), KNOWLEDGE_TOOL), guard.mark

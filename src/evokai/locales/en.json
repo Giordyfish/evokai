@@ -100,6 +100,7 @@
     "channel.cancelled": "Cancelled.",
     "channel.connect": "Connect {provider}",
     "channel.connectText": "To do this I need access to your {provider} account. Connect it, then ask me again.",
+    "channel.connectPrivately": "To do this I need access to your {provider} account. Write to me in a private chat and ask me there: the link to connect it is only for you.",
     "channel.connected": "{provider} is connected. You can ask me again now.",
     "channel.unknownUser": "I can't answer you here: your account is not enabled for this assistant.",
     "channel.tooMany": "Too many messages in a short time. Try again later.",

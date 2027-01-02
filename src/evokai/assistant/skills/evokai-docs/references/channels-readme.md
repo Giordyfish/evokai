@@ -29,6 +29,22 @@ The console's **Test** button checks a channel without sending anything to anyon
 variables, the grant, the agent, and a login at the provider (IMAP and SMTP login, a Graph or Bot Framework token,
 Slack's `auth.test`).
 
+## Secrets
+
+A channel names environment variables, never secrets, and a variable goes only where it is for:
+
+- what is sent to a **server the configuration chooses** (the IMAP and SMTP login, the mapping webhook's signing
+  secret) must be listed in `EVOKAI_CONNECTOR_SECRET_ENVS`, at best with its application and its server:
+  `SHOP_MAIL_PASSWORD@shop:imap.shop.example` ([connectors](../connectors/README.md#secrets));
+- what goes **only to Slack or Microsoft** needs no list, unless another application's channel or connector names the
+  same variable: then the operator lists it for both (`SLACK_BOT_TOKEN@shop`). Once the list is set, everything a
+  channel reads must be on it;
+- variables reserved to the deployment are never given.
+
+A channel already stored keeps the variables it sends where it sends them. IMAP and SMTP servers must be at a public
+address, or one the operator allows with `EVOKAI_OUTBOUND_PRIVATE_ALLOW`, and their certificate must be valid for the
+host (`SSL_CERT_FILE` adds a company's own authority).
+
 ## Who is writing: mapping a person to a subject
 
 Every channel has a `mapping`:

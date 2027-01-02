@@ -27,6 +27,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from xml.parsers import expat
 
+from evokai.core.inflate import Budget, InflateError, TooLarge
 from evokai.guard import pdf
 from evokai.guard.texts import TOKEN, Document, Unreadable, Values, spread, whole_in
 
@@ -39,7 +40,9 @@ MAX_XML = 80_000_000
 MAX_TAGS = 4_000_000
 """What of it may be read: opened, a tag takes some forty times its room."""
 MAX_SAID = 1_000_000
-"""Words in the attributes of its tags, which take more room still."""
+"""Words in the attributes of its tags and in its formulas, which take more room still."""
+MAX_FORMULA = 40_000
+"""A formula longer than this (Excel stops at 8,192 letters) is read, and not changed."""
 MAX_PARTS = 20_000
 ARCHIVES = frozenset(
     "docx docm dotx dotm xlsx xlsm xltx xltm pptx pptm potx potm ppsx ppsm odt ott ods ots odp otp "
@@ -54,11 +57,24 @@ TEXTS = frozenset(
 )
 _NOT_WORDS = frozenset("rtf ps eps svg mht mhtml eml msg".split())
 """Texts that hold other files, or their words in a way of their own."""
-_DRAWN = re.compile(r"data:image/[^;,\s]{1,40};base64,|\"image/(?:png|jpeg|gif)\"\s*:")
-"""A picture inside a text: a web page, a notebook."""
+_LETTERS = r"[A-Za-z0-9+/=]*+"
+_HELD = re.compile(
+    # A data address, of any kind and with any parameter.
+    rf"(?i)data:(?P<data>[^;,\s\"'<>]{{0,80}})(?:;[^;,\s\"'<>]{{1,80}}){{0,5}};base64,(?P<body>{_LETTERS})"
+    # What a notebook shows, when it is not text.
+    r"|\"(?P<shown>image/(?:png|jpeg|gif))\"\s*:"
+    rf"|\"(?P<output>[a-z]{{1,20}}/[\w.+-]{{1,80}})\"\s*+:\s*+(?:\[\s*+)?\"[A-Za-z0-9+/]{{64}}{_LETTERS}"
+    # An attachment of a calendar, a photo of a contact.
+    rf"|^(?P<line>[^:;\s]{{1,80}}+)[^:\n]{{0,1000}}?;(?:ENCODING=\"?(?:BASE64|B)|BASE64)\b[^:\n]{{0,1000}}:{_LETTERS}"
+    # The first bytes of a PDF, an archive, an old Office file or a picture, wherever they are.
+    r"|(?<![A-Za-z0-9+/])(?-i:JVBERi0|UEsDB|0M8R4KGx|H4sIA|(?P<bytes>iVBORw0KGgo|/9j/[24]|R0lGOD|UklGR))"
+    rf"[A-Za-z0-9+/]{{40}}{_LETTERS}",
+    re.MULTILINE,
+)
+"""A file written in letters inside a text: a web page, a notebook, a calendar, a contact."""
 _TOKENS = re.compile(
-    r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<!(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>"
-    r"|<(?:[^<>\"']|\"[^\"]*\"|'[^']*')*>|[^<]+",
+    r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<!(?:[^<>\"']++|\"[^\"]*+\"|'[^']*+')*+>"
+    r"|<(?:[^<>\"']++|\"[^\"]*+\"|'[^']*+')*+>|[^<]++",
     re.DOTALL,
 )
 _NAME = re.compile(r"</?\s*(?:[\w.-]+:)?([\w.-]+)")
@@ -71,17 +87,33 @@ _SAID = frozenset(
         "descr", "alt", "title", "tooltip", "author", "initials", "lastModifiedBy", "name",
         "displayName", "userId", "string-value", "stringValue", "href", "Target", "v", "display",
         "displayText", "instr", "prompt", "promptTitle", "error", "errorTitle", "caption",
+        "connection", "command", "sourceFile", "url", "refreshedBy", "userName", "user", "comment",
+        "uniqueName", "string", "formula", "label", "placeholder", "content", "summary",
+        "current-value", "connection-resource", "aria-label",
     }
 )  # fmt: skip
 """Attributes that hold words of the person's: a picture's description, who wrote a comment."""
+_LOOK = re.compile(
+    r"(?i)^(?:val|class|style|id|typeface|ascii|hAnsi|eastAsia|cs|hint|sqref|d|points|(?:enhanced-)?path"
+    r"|viewBox|transform|spans|Ignorable|Requires|ProcessContent|PreserveAttributes|formatCode|adj"
+    r"|(?:content-?|media-?|mime-?)?type|rel|schemaLocation|properties|rotation|values|keyTimes"
+    r"|(?:font|style|border|padding|margin|shadow|text-(?:underline|line-through|emphasize)|stroke"
+    r"|column|glyph|coord|wrap|language|country|script|rsid)[\w-]*)$"
+)
+"""Attributes that say how things look, in more than a word."""
+_LETTER, _SEVERAL = re.compile(r"[^\W\d_]"), re.compile(r"[\s;=\\]")
+"""What an attribute nobody knows has when it holds words, a path or a list of settings."""
 _VALUES = frozenset({"value"})
 """Attributes with a cell's number (OpenDocument): a phone number may be written as one."""
 _LINK = re.compile(r"(?i)^(?:mailto|tel|https?|file):")
 _CODE = frozenset({"f", "formula", "instrText"})
 """What makes a cell or a field: an address may be in it, in quotes."""
-_SETTINGS = frozenset({"alias", "tag", "docVar", "listItem"})
+_SETTINGS = frozenset(
+    "alias tag docVar listItem filter customFilter connectString query udl mailSubject default "
+    "statusText helpText attr inputCells".split()
+)
 """Elements whose ``val`` is a word of the person's, and not a look's name."""
-_QUOTED = re.compile(r"\"((?:[^\"]|\"\")*)\"")
+_QUOTED = re.compile(r"\"([^\"]*+(?:\"\"[^\"]*+)*+)(\"|\Z)")
 _UNREAD = (
     (re.compile(r"(?i)\.(?:png|jpe?g|gif|bmp|tiff?|webp|emf|wmf|svg|heic)$"), "image"),
     (re.compile(r"(?i)\.(?:mp3|m4a|wav|wma|mp4|mov|avi|wmv)$"), "media"),
@@ -163,7 +195,9 @@ def _decoded(data: bytes) -> tuple[str, str]:
     Raises:
         Unreadable: The file is no text.
     """
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+    if data.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")):
+        tries = ["utf-32-le" if data[:1] == b"\xff" else "utf-32-be"]
+    elif data.startswith((b"\xff\xfe", b"\xfe\xff")):
         tries = ["utf-16-le" if data[:1] == b"\xff" else "utf-16-be"]
     elif b"\x00" in data[:4096]:
         raise Unreadable("binary")
@@ -174,14 +208,66 @@ def _decoded(data: bytes) -> tuple[str, str]:
             text = data.decode(encoding)
         except UnicodeDecodeError:
             continue
+        if "\x00" in text:  # letters of two or four bytes, and the file does not say so
+            break
         if text.encode(encoding) == data:
             return text, encoding
     raise Unreadable("binary")
 
 
+_RUN = re.compile(rb"([\x80-\xff])(?!\1)[\x80-\xff]{3}")
+_SIGNS = r"\xa2\xa4-\xa7\xac\xaf\xb2\xb3\xb6\xb8-\xba\xbc-\xbf\u201a\u201e\u0192\u2020-\u2022\u2030"
+_MIXED = re.compile(
+    rf"[\x80-\x9f]|[^\W\d_][{_SIGNS}][^\W\d_]|(?<!\w)\xa3[^\W\d_]{{2}}"
+    r"|[^\W\d_][\u201a\u201e\u02c6\u02dc]|[\u02c6\u02dc][^\W\d_]|[a-z][\u0160\u017d\u0152\u0178]"
+)
+
+
+def _foreign(data: bytes, text: str) -> bool:
+    """Whether a text in an old encoding is not the Western European one it is read as.
+
+    Cyrillic, Greek, Hebrew, Arabic and the scripts of Asia are long runs of letters past ASCII.
+    The encodings of Central Europe and of DOS put a sign in the middle of a word.
+
+    Returns:
+        True when its words are others, which nobody has looked at.
+    """
+    if _RUN.search(data) or _MIXED.search(text):
+        return True
+    # In Czech and Slovak the signs are letters too, of languages that are not written together.
+    return ("\u00f8" in text and "\u00ec" in text) or (
+        len(re.findall(r"[\u0161\u017e]", text)) > 2
+        and re.search(r"[\u00e6\u00e8\u00ec]", text) is not None
+    )
+
+
+_PHOTOS = frozenset({"PHOTO", "LOGO"})
+_SHORT = 16
+
+
+def _held(text: str) -> Counter[str]:
+    """The files written in letters inside a text.
+
+    Returns:
+        How many, by kind.
+    """
+    found: Counter[str] = Counter()
+    for m in _HELD.finditer(text):
+        said = (m["data"] or m["shown"] or m["output"] or "").lower().replace("\\", "")
+        if said.startswith(("font/", "application/font", "application/x-font")):
+            continue
+        if m["body"] is not None and len(m["body"]) < _SHORT and not said.startswith("image/"):
+            continue  # a program that writes such an address
+        drawn = said.startswith("image/") or m["bytes"] or (m["line"] or "").upper() in _PHOTOS
+        found["image" if drawn else "file"] += 1
+    return found
+
+
 def _text(data: bytes, change: Change) -> Document:
     text, encoding = _decoded(data)
-    unread = Counter({"image": n} if (n := len(_DRAWN.findall(text))) else {})
+    unread = _held(text)
+    if encoding in {"cp1252", "latin-1"} and _foreign(data, text):
+        unread["file"] += 1
     [new] = change([text])
     if new == text:
         return Document(data, [text], unread)
@@ -229,12 +315,13 @@ def _archive(data: bytes, change: Change, values: Values) -> Document:
         unread: Counter[str] = Counter()
         read: list[tuple[zipfile.ZipInfo, _Xml]] = []
         tags = said = 0
+        budget = Budget(MAX_BYTES, each=MAX_XML)
         try:
             for part in parts:
                 if part.is_dir():
                     continue
                 if _xml(part):
-                    body = z.read(part)
+                    body = budget.read(z, part)
                     tags += body.count(b"<")
                     if tags > MAX_TAGS:
                         raise Unreadable("size")
@@ -259,7 +346,9 @@ def _archive(data: bytes, change: Change, values: Values) -> Document:
             }
             _gone(changed, texts, new, values)
             return Document(_zipped(z, parts, changed), texts, unread)
-        except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError) as e:
+        except TooLarge as e:
+            raise Unreadable("size") from e
+        except (InflateError, zipfile.BadZipFile, EOFError, OSError) as e:
             raise Unreadable("damaged") from e
 
 
@@ -288,6 +377,7 @@ _LONG = 4
 
 def _zipped(z: zipfile.ZipFile, parts: list[zipfile.ZipInfo], changed: dict[str, bytes]) -> bytes:
     out = io.BytesIO()
+    budget = Budget(MAX_BYTES)
     with zipfile.ZipFile(out, "w") as new:
         for part in parts:
             # The small picture of the first page shows the words that were there.
@@ -295,7 +385,7 @@ def _zipped(z: zipfile.ZipFile, parts: list[zipfile.ZipInfo], changed: dict[str,
                 body = _BLANK if part.filename.lower().endswith((".jpeg", ".jpg")) else b""
             else:
                 body = changed.get(part.filename)
-                body = z.read(part) if body is None else body
+                body = budget.read(z, part) if body is None else body
             info = zipfile.ZipInfo(part.filename, part.date_time)
             info.compress_type = part.compress_type
             info.external_attr = part.external_attr
@@ -339,15 +429,16 @@ class _Xml:
 
         Args:
             data: The part.
-            most: The words in attributes it may have.
+            most: The words in attributes and in formulas it may have.
 
         Raises:
             Unreadable: It is damaged, or written in a way that cannot be changed.
         """
         self.data = data
         self.encoding = self._check(data)
-        self.tokens = _TOKENS.findall(data.decode(self.encoding))
-        if "".join(self.tokens) != data.decode(self.encoding):
+        text = data.decode(self.encoding)
+        self.tokens = _TOKENS.findall(text)
+        if "\x00" in text or "".join(self.tokens) != text:
             raise Unreadable("damaged")
         self.encrypted = False
         self.drawn = 0
@@ -375,6 +466,8 @@ class _Xml:
             raise e if isinstance(e, Unreadable) else Unreadable("damaged") from e
         if data.startswith((b"\xff\xfe", b"\xfe\xff")):
             return "utf-16-le" if data[:1] == b"\xff" else "utf-16-be"
+        if data[:2] in {b"<\x00", b"\x00<"}:  # the same without its mark, as the parser reads it
+            return "utf-16-le" if data[:1] == b"<" else "utf-16-be"
         m = _ENCODING.match(data.removeprefix(b"\xef\xbb\xbf"))
         said = m[1].decode().lower() if m else "utf-8"
         return "utf-8" if said in {"utf8", "us-ascii", "ascii"} else said
@@ -433,8 +526,11 @@ class _Xml:
     def _formula(self, at: int, token: str) -> None:
         """The words in quotes of a formula can change; the rest can only be read."""
         rest, last = [], 0
-        for m in _QUOTED.finditer(text := token.replace("&quot;", '"')):
-            if m[1].strip() and len(text) == len(token):
+        text = token.replace("&quot;", '"')
+        found = _QUOTED.finditer(text) if len(text) == len(token) <= MAX_FORMULA else ()
+        for m in found:
+            if m[1].strip() and m[2]:
+                self._count()
                 words = html.unescape(m[1])
                 self.groups.append([_Piece(at, words, m.start(1), m.end(1))])
                 rest.append(text[last : m.start()])
@@ -452,8 +548,15 @@ class _Xml:
         if any(p.at >= 0 and p.text.strip() for p in group):
             self.groups.append(group)
 
+    def _count(self) -> None:
+        self.said += 1
+        if self.said > self._most:
+            raise Unreadable("size")
+
     def _attributes(self, at: int, element: str, token: str) -> None:
         for m in _ATTRIBUTE.finditer(token):
+            if "xmlns" in m[1]:
+                continue
             value = html.unescape(m[3][1:-1])
             if m[2] in {"href", "Target"}:
                 wanted = _LINK.match(value) is not None
@@ -463,11 +566,10 @@ class _Xml:
                     or (m[2] in _VALUES and value[:1].isdigit())
                     or (m[2] in {"val", "value"} and element in _SETTINGS)
                     or "@" in value
+                    or (not _LOOK.match(m[2]) and _SEVERAL.search(value) and _LETTER.search(value))
                 )
             if wanted and value.strip():
-                self.said += 1
-                if self.said > self._most:
-                    raise Unreadable("size")
+                self._count()
                 self.groups.append([_Piece(at, value, m.start(3) + 1, m.end(3) - 1)])
 
     @staticmethod
