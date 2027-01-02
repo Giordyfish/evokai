@@ -104,6 +104,7 @@ from evokai.gateway.proxy.identity import (
     needs_login,
     openai_identity,
 )
+from evokai.gateway.proxy.signed import Signatures, Word
 from evokai.gateway.proxy.sites import SiteList
 from evokai.gateway.proxy.status import SiteCounts
 from evokai.gateway.proxy.texts import Texts
@@ -376,6 +377,7 @@ class ProxyService:
         self.adapters = adapters if adapters is not None else http
         self.frames = frames if frames is not None else ws
         self.book = IdentityBook(svc.db, by_address=s.proxy_address_identity == "on")
+        self.signatures = Signatures(svc.http)
         self.max_body = int(s.proxy_max_body_mb) * 1024 * 1024
         self.clients = [ipaddress.ip_network(x, strict=False) for x in s.proxy_clients]
         self._proofs: dict[str, asyncio.Event] = {}
@@ -845,19 +847,43 @@ class ProxyService:
 
         A request that states its account (a ChatGPT or Microsoft JWT) and whose key is not bound
         yet stands for that account provisionally, where the provider looks at the login
-        (``identity.needs_login``): nothing is stored until it accepted the key (``confirm``).
+        (``identity.needs_login``): nothing is stored until it accepted the key (``confirm``). A
+        ChatGPT login OpenAI did not sign says nothing at all (``signed``).
 
         Returns:
             The binding (maybe provisional), or None.
         """
+        said = await self._signed(key)
+        if said == "forged":
+            return None
         binding = await self.book.lookup(key) if key else None
         if binding is not None:
             await self.book.seen(req.client, binding, self.clock())
-        elif key and claims and claims.email and needs_login(req.host, req.path):
+        elif (
+            key
+            and claims
+            and claims.email
+            and said != "unknown"
+            and needs_login(req.host, req.path)
+        ):
             binding = Binding(
                 key.digest, key.provider, claims.email, claims.account, claims.org, True
             )
         return binding
+
+    async def _signed(self, key: Key | None) -> Word | None:
+        """What OpenAI's published keys say of a ChatGPT login.
+
+        Returns:
+            The word, or None for any other login.
+        """
+        if key is None or (key.provider, key.kind) != ("openai", "jwt"):
+            return None
+        said = await self.signatures.check(key)
+        if said == "forged":
+            log.warning("proxy_login_forged")
+            self.refused("login_forged", "openai")
+        return said
 
     async def _sender(
         self, req: Request, adapter: Adapter | FrameAdapter, *, session: str | None = None
@@ -953,7 +979,7 @@ class ProxyService:
             await self._accepted(key, adapter.claims(upgrade))
 
     async def _accepted(self, key: Key, claims: Claims | None) -> None:
-        if claims is None or not claims.email:
+        if claims is None or not claims.email or await self._signed(key) == "forged":
             return
         if await self.book.lookup(key) is None and await self._bind_claims(key, claims):
             log.info("proxy_identity_learned", extra={"kind": f"{key.provider}_login"})

@@ -218,8 +218,10 @@ own: a person cannot claim a colleague's account by writing the colleague's id.
   `account`, `organization` and a digest of the new `access_token` are read; the refresh token is never read, and no
   token is logged or kept. A CLI signed in before it went through the proxy is recognised at its next token refresh
   (access tokens last hours) or after signing out and in.
-- **Codex and ChatGPT** need no identity answer: every request carries the ChatGPT login's JWT. Its claims are read,
-  and the signature is not verified here. Until the provider answered a request that needs the login (a 2xx answer, or
+- **Codex and ChatGPT** need no identity answer: every request carries the ChatGPT login's JWT. Its signature is
+  checked against the keys OpenAI publishes at `auth.openai.com`, which the proxy must reach: a login OpenAI did not sign names
+  nobody (`proxy_login_forged` in the log), and one signed with a key that is not published counts only once the provider
+  accepted it. When the keys cannot be read (`proxy_openai_keys_not_read`) the rule below decides alone. Until the provider answered a request that needs the login (a 2xx answer, or
   a model's answer on a WebSocket) they stand for the request in hand only and nothing is stored: a forged token is
   refused upstream and binds nothing. Once accepted, the token's digest is bound to its claims, and the same token cannot claim another account later. An OpenAI API key
   names nobody: such requests are unidentified.
@@ -250,7 +252,8 @@ whose label is their e-mail is found too. A person just added is recognised with
   message to restart the app or contact IT (`proxy.unidentified` event); `record` lets the request through on the
   **default gateway** (`EVOKAI_PROXY_DEFAULT_GATEWAY`, a slug or an id), recorded as `unidentified <e-mail>`: that
   gateway's rules, records and retention apply. **Without a default gateway, `record` blocks.**
-- **Apps that name nobody.** Microsoft 365 Copilot's token names the person. Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
+- **Apps that name nobody.** Microsoft 365 Copilot's token names the person; Microsoft signs it for its own service
+  and nobody else can check the signature, so the name counts only once Microsoft accepted the login. Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
   Kiro name nobody the proxy can read: with `EVOKAI_PROXY_ADDRESS_IDENTITY=on` they are attributed to the account seen last
   from the same PC, otherwise their requests are unidentified.
 - **Events need a gateway.** A proxy event (`proxy.format_unknown`, `proxy.org_refused`, `proxy.unidentified`) goes to
