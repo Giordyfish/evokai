@@ -24,6 +24,7 @@ import binascii
 import contextlib
 import json
 import logging
+import re
 import time
 import zlib
 from collections.abc import Awaitable, Callable
@@ -54,12 +55,29 @@ HOP_BY_HOP = frozenset({
 DESKTOP_HEADER = "x-evokai-desktop"
 """How Evokai Desktop knows its own lines in a tool's settings; it never reaches the provider."""
 REQUEST_DROP = HOP_BY_HOP | {"host", "content-length", KEY_HEADER, DESKTOP_HEADER, TOOL_HEADER}
+_OURS = re.compile(
+    r"x-forwarded-.*|forwarded|via|x-real-ip|x-original-.*|(?:x-|true-|x-true-|x-cluster-)?client-ip"
+    r"|x-correlation-id|x-amzn-trace-id|x-azure-(?:clientip|fdid|ref|requestchain|socketip)"
+    r"|x-envoy-.*|x-auth-request-.*|x-ms-(?:client-principal.*|token-aad-.*)|cookie"
+    r"|cf-(?:connecting-ip.*|ray|ipcountry|visitor|access-(?:jwt|authenticated).*)"
+)
+"""What a proxy in front of the gateway adds: who asks and from where is not for a provider, and no
+tool of the gateway has cookies."""
+_READABLE = ("gzip", "x-gzip", "deflate", "identity")
+"""The encodings of an answer whose tokens are counted."""
 RESPONSE_DROP = HOP_BY_HOP | {"date", "server"}
 _HTTPX_DEFAULTS = ("accept", "accept-encoding", "user-agent")
 """Headers httpx adds on its own: removed again when the tool did not send them."""
 _TELLS = (b'"usage"', b"message_stop", b"[DONE]", b'"usageMetadata"', b'"finishReason"')
+_ENDS = ("response.completed", "response.incomplete", "response.failed")
+"""The events that end a Responses stream, each with what it took."""
 MAX_JSON_USAGE = 4_000_000
-"""Bytes of a JSON (not streamed) answer read for its usage; a longer one is not parsed."""
+"""Bytes of an answer, or of an event of a stream, parsed for its usage."""
+TAIL = 256_000
+"""The last bytes of a longer one, where providers write the usage."""
+MOST_GUESSED = 64_000
+"""Output tokens recorded at most for an answer that does not say how many it took."""
+_COUNTS = re.compile(rb'(?<!\\)"(usage|usageMetadata)"\s*:\s*(?=\{)')
 
 
 def upstream_headers(raw: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
@@ -68,7 +86,24 @@ def upstream_headers(raw: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]
     Returns:
         (name, value) pairs.
     """
-    return [(k, v) for k, v in raw if k.decode("latin-1").lower() not in REQUEST_DROP]
+    out = []
+    for k, v in raw:
+        name = k.decode("latin-1").lower()
+        if name in REQUEST_DROP or _OURS.fullmatch(name):
+            continue
+        out.append((k, _encodings(v) if name == "accept-encoding" else v))
+    return out
+
+
+def _encodings(asked: bytes) -> bytes:
+    """The encodings a tool takes, without the ones in which the tokens could not be counted.
+
+    Returns:
+        The header's value.
+    """
+    known = [x.strip() for x in asked.decode("latin-1").split(",")]
+    known = [x for x in known if x.partition(";")[0].strip().lower() in _READABLE]
+    return ", ".join(known).encode("latin-1") or b"identity"
 
 
 def downstream_headers(raw: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
@@ -138,6 +173,11 @@ class Usage:
             self.sse or self.json or self._sniff
         )
         self._buf = b""
+        self._long = False
+        """What is in the buffer is the end of something longer than ``MAX_JSON_USAGE``."""
+        self._unread = self.off and (self.sse or self.json or self._sniff)
+        self._events = 0
+        self._seen = False
         self.input_tokens = 0
         self.output_tokens = 0
         self.cache_read = 0
@@ -152,12 +192,21 @@ class Usage:
         self.bytes += len(chunk)
         if self.off:
             return
-        if self._inflate is not None:
+        if self._inflate is None:
+            self._read(chunk)
+            return
+        while chunk and not self.off:
             try:
-                chunk = self._inflate.decompress(chunk, MAX_JSON_USAGE)
+                out = self._inflate.decompress(chunk, MAX_JSON_USAGE)
             except zlib.error:
-                self.off = True
+                self.off = self._unread = True
                 return
+            chunk = self._inflate.unconsumed_tail
+            if not out:
+                break
+            self._read(out)
+
+    def _read(self, chunk: bytes) -> None:
         if self._sniff:
             head = (self._buf + chunk).lstrip()
             if not head:
@@ -171,11 +220,8 @@ class Usage:
             if self.off:
                 return
         if self.json:
-            if len(self._buf) + len(chunk) > MAX_JSON_USAGE:
-                self.off = True
-                self._buf = b""
-                return
             self._buf += chunk
+            self._shorten()
             return
         self._buf += chunk
         while True:
@@ -183,20 +229,59 @@ class Usage:
             if cut is None:
                 break
             event, self._buf = self._buf[: cut[0]], self._buf[cut[1] :]
-            if any(mark in event for mark in _TELLS):
+            long, self._long = self._long, False
+            self._events += 1
+            if long:
+                self._tail(event)
+            elif any(mark in event for mark in _TELLS):
                 self._event(event)
-        if len(self._buf) > MAX_JSON_USAGE:
-            # An event this long carries text, not usage: what is left of it is skipped.
-            self._buf = b""
+        self._shorten()
+
+    def _shorten(self) -> None:
+        """Keep only the end of what is too long to parse: a last event has the whole answer."""
+        if len(self._buf) > (2 * TAIL if self._long else MAX_JSON_USAGE):
+            self._buf, self._long = self._buf[-TAIL:], True
+
+    def _tail(self, data: bytes) -> None:
+        """Take the counts at the end of something too long to parse."""
+        for m in reversed(list(_COUNTS.finditer(data))):
+            text = data[m.end() : m.end() + 20_000].decode("utf-8", "replace")
+            try:
+                found = json.JSONDecoder().raw_decode(text)[0]
+            except (ValueError, RecursionError):
+                continue
+            if m[1] == b"usage":
+                self._usage(found)
+            else:
+                self._gemini({"usageMetadata": found})
+            if self._seen:
+                return
 
     def finish(self) -> None:
-        """The answer ended: read a JSON body, or the last SSE event without its blank line."""
+        """The answer ended: read a JSON body, or the last SSE event without its blank line.
+
+        One that does not say what it took counts for about what it is long, not for nothing.
+        """
+        self._last()
+        self._buf = b""
+        if self._seen:
+            return
+        if self.sse and not self.off:  # an event has about one token
+            self.output_tokens = min(self._events, MOST_GUESSED)
+        elif self._unread:
+            self.output_tokens = min(self.bytes // 4, MOST_GUESSED)
+
+    def _last(self) -> None:
         if self.off:
             return
-        if self.json and self._buf:
+        if self._long:
+            self._tail(self._buf)
+            self._unread = True
+        elif self.json and self._buf:
             try:
                 data = json.loads(self._buf)
-            except ValueError:
+            except (ValueError, RecursionError):
+                self._unread = True
                 return
             for piece in data if isinstance(data, list) else ():
                 self._gemini(piece)
@@ -207,7 +292,6 @@ class Usage:
                     self._usage(data["response"].get("usage"))
         elif self._buf and any(mark in self._buf for mark in _TELLS):
             self._event(self._buf)
-        self._buf = b""
 
     def _event(self, event: bytes) -> None:
         data = b"\n".join(
@@ -218,7 +302,7 @@ class Usage:
             return
         try:
             payload = json.loads(data)
-        except ValueError:
+        except (ValueError, RecursionError):
             return
         if not isinstance(payload, dict):
             return
@@ -234,7 +318,7 @@ class Usage:
             self._usage(payload.get("usage"))
         elif kind == "message_stop":
             self.complete = True
-        elif kind == "response.completed" and isinstance(payload.get("response"), dict):
+        elif kind in _ENDS and isinstance(payload.get("response"), dict):
             self._usage(payload["response"].get("usage"))
             self.complete = True
 
@@ -248,6 +332,7 @@ class Usage:
             return False
         u = piece.get("usageMetadata")
         if isinstance(u, dict):
+            self._seen = True
 
             def num(*names: str) -> int:
                 found = [u.get(n) for n in names]
@@ -265,6 +350,7 @@ class Usage:
         """Take the counts a usage object states (later events state the running totals)."""
         if not isinstance(u, dict):
             return
+        self._seen = True
 
         def num(v: Any) -> int | None:
             return int(v) if isinstance(v, int | float) and not isinstance(v, bool) else None

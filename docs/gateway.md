@@ -100,7 +100,8 @@ the longest the gateway waits for the provider's next bytes.
 
 What goes up: the body bytes as they came, the query, and every header except the hop-by-hop ones (`connection`,
 `keep-alive`, `transfer-encoding`, `te`, `trailer`, `upgrade`, `proxy-*`), `host` and `content-length` (recomputed
-for the same bytes) and `x-evokai-key`. `authorization` (the person's login), every `anthropic-*` header
+for the same bytes), `x-evokai-key`, cookies and what a proxy in front of Evokai adds (`x-forwarded-*`, `via` and the
+like); `accept-encoding` keeps the encodings whose tokens can be counted. `authorization` (the person's login), every `anthropic-*` header
 (`anthropic-beta` carries the login's capability: stripping it fails the request) and `x-claude-code-*` go through
 unchanged, as the [Claude Code gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol.md) requires.
 
@@ -319,6 +320,10 @@ Limits:
 - A value the model writes itself (not a placeholder) is masked in the history of the next request: the model then
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
+- A placeholder in the address of a link or a picture of another site is not put back: opening it would send the value
+  there. Mail and phone links, addresses of this computer and code blocks get theirs.
+- A name or an address that a shell would run (`$(...)`, a backtick, a `;`) is not put back in the arguments of a tool that
+  runs commands.
 - What the declared tools say of themselves (names, descriptions, schemas) is not masked: only the person's own words are, in
   [Evokai Desktop](desktop.md#your-words).
 - PDFs and files sent as bytes (or by a provider file id) are neither read nor masked, nor are images unless
