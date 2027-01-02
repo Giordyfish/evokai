@@ -96,7 +96,8 @@ class Inspection:
     """The new text the checks look at."""
     model: str = ""
     check_model: bool = True
-    """False when the surface names no model in its requests."""
+    """False when the surface names no model in its requests. True without a ``model``: it could
+    have named one, and is refused where only some are allowed."""
     count: bool = False
     """A token count: not a model call (no rate, no record)."""
     record: bool = True
@@ -121,6 +122,10 @@ class Inspection:
     """Every model a request that is a batch names: each must be allowed."""
     blind: bool = False
     """Nothing of it was read: it goes on because the policy lets it."""
+    quiet: bool = False
+    """Nobody is asked about it: what follows on the same connection would wait with it."""
+    capped: bool = False
+    """Held to its person's token caps, though it is not counted (``count``)."""
 
 
 @dataclass
@@ -310,6 +315,9 @@ class FrameAdapter:
     """The message format ``gateway.action: mask`` can mask and restore; empty: refuse."""
     hides: ClassVar[str] = ""
     """The format a proxy that keeps the values between requests can mask as well."""
+    asks: ClassVar[bool] = False
+    """What the app sends here asks a model something, also in a shape this adapter does not
+    know."""
 
     def provider_on(self, host: str) -> str:  # ruff: ignore[unused-method-parameter] (most surfaces have one provider)
         """The gateway provider of a WebSocket on a host.

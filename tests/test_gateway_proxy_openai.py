@@ -205,8 +205,9 @@ def test_chatgpt_rewrites_the_newest_message_and_drops_its_attachments() -> None
     assert msg["content"]["parts"][0].startswith("Reply by repeating exactly")
     assert "attachments" not in msg["metadata"] and fx.SECRET not in out.body.decode()
     assert new["conversation_id"] == fx.chatgpt_conversation("x")["conversation_id"]
-    # A regenerate sends no new message; a changed shape is refused.
-    assert a.inspect(req("POST", "chatgpt.com", path, {"action": "variant"})) is None
+    # A regenerate sends no new message, and is a request all the same; a changed shape is refused.
+    again = a.inspect(req("POST", "chatgpt.com", path, {"action": "variant", "model": "m"}))
+    assert again is not None and again.record and (again.text, again.model) == ("", "m")
     with pytest.raises(FormatUnknown):
         a.inspect(req("POST", "chatgpt.com", path, {"action": "next", "messages": "x"}))
     bad = fx.chatgpt_conversation("x")
@@ -267,7 +268,7 @@ def test_copilot_completions_check_the_code_and_answer_nothing() -> None:
     r = req("POST", "api.githubcopilot.com", path, fx.copilot_completion("key = ", fx.SECRET))
     found = a.inspect(r)
     assert found is not None and fx.SECRET in found.text
-    assert found.count and not found.record and not found.check_model
+    assert found.count and not found.record and found.capped and found.check_model
     again = a.inspect(req("POST", "x", path, fx.copilot_completion("key = more", fx.SECRET)))
     assert again is not None and again.fingerprint == found.fingerprint  # one event per file
     events = sse_events(a.refuse(r, found, Texts(), "no").body)

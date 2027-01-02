@@ -288,7 +288,7 @@ async def test_a_message_too_long_closes_its_websocket(tmp_path: Path) -> None:
             ssl=client_ssl(s.ca.root),
             max_size=None,
         ) as ws:
-            fits = json.dumps({"type": "pong", "x": "y" * 500_000})
+            fits = json.dumps({"type": "pong", "x": [0] * 250_000})
             await ws.send([fits[:1000], *[fits[1000:]]])
             assert await asyncio.wait_for(ws.recv(), 5) == fits
             with pytest.raises(websockets.ConnectionClosed) as closed:

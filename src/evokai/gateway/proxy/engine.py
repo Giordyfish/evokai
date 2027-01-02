@@ -925,6 +925,8 @@ class EvokaiAddon:
         ended = flow.websocket is None or flow.websocket.timestamp_end is not None
         if new is not None and self.send is not None and not ended:
             self.send(flow, new, text)
+        elif ended:
+            await self.websocket_end(flow)  # it ended before this one: no answer will come
 
     async def _checked(self, flow: http.HTTPFlow, adapter: Any, content: bytes) -> bytes | None:
         """A message of the app, as it goes.

@@ -145,6 +145,8 @@ class Block:
     """Where the person can decide to send it anyway, on a server (``evokai.gateway.force``)."""
     cancelled: bool = False
     """The person chose not to send it, before something in it was hidden."""
+    history: bool = False
+    """What it is about is in an earlier message of the conversation."""
 
 
 @dataclass
@@ -499,8 +501,12 @@ def name_of_piece(piece: Any) -> str:
     return name_of("input.unread", json.dumps(plain(piece), sort_keys=True))
 
 
-def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
+def unread_names(body: dict[str, Any], *, old: bool = False) -> tuple[str, ...]:
     """What names each piece of a request's last turn that cannot be read, by its content.
+
+    Args:
+        body: The request.
+        old: Those of the turns before it instead.
 
     Returns:
         ``force.name_of`` each image, file or tool's result that holds one.
@@ -508,12 +514,18 @@ def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
     messages = body.get("messages")
     if isinstance(messages, list):
         pieces: list[Any] = []
-        for m in last_messages(messages):
+        chosen = last_messages(messages)
+        if old:
+            new = {id(m) for m in chosen}
+            chosen = [m for m in messages if isinstance(m, dict) and id(m) not in new]
+        for m in chosen:
             said = m.get("content")
             pieces += said if isinstance(said, list) else [said]
     else:
         items = body.get("input")
-        pieces = items[last_items(items) :] if isinstance(items, list) else []
+        items = items if isinstance(items, list) else []
+        start = last_items(items)
+        pieces = items[:start] if old else items[start:]
     held = [p for p in pieces if content_strings(p)[1]]
     return tuple(dict.fromkeys(name_of_piece(p) for p in held))
 

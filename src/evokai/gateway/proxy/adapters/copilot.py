@@ -9,9 +9,10 @@
   when not streaming), Responses events, or Anthropic Messages events.
 - ``github.copilot_completions``: the inline suggestions,
   ``POST .../v1/engines/{engine}/completions`` or ``.../completions`` on the Copilot hosts.
-  Checked: ``prompt`` and ``suffix`` (the code around the cursor). A refusal is an **empty
-  completion** (no suggestion) and a security event. They are not recorded as usage rows, nor
-  counted by the rate limit (one per keystroke pause).
+  Checked: ``prompt`` and ``suffix`` (the code around the cursor) and every other text of the
+  body, and the model it names. A refusal is an **empty completion** (no suggestion) and a
+  security event. They are not recorded as usage rows, nor counted by the rate limit (one per
+  keystroke pause), but stop where their person's token cap is used up.
 
 Identity: the Copilot token (its digest), bound from ``api.github.com``'s answers
 (``evokai.gateway.proxy.identity``).
@@ -26,7 +27,7 @@ import time
 import uuid
 from typing import Any, ClassVar
 
-from evokai.gateway import chat_formats, checks
+from evokai.gateway import chat_formats, checks, masking
 from evokai.gateway.proxy.adapters import anthropic as anthropic_format
 from evokai.gateway.proxy.adapters import openai as openai_format
 from evokai.gateway.proxy.adapters.base import (
@@ -49,7 +50,7 @@ CHAT_PATHS = {
     "/v1/responses": "responses",
     "/v1/messages": "messages",
 }
-COMPLETIONS = re.compile(r"^(?:/v1/engines/[^/]+)?/(?:v1/)?completions$")
+COMPLETIONS = re.compile(r"^(?:/v1/engines/([^/]+))?/(?:v1/)?completions$")
 
 
 def copilot_host(host: str) -> bool:
@@ -282,7 +283,7 @@ class Completions(Adapter):
         return copilot_key(req.header("authorization"))
 
     def inspect(self, req: Request) -> Inspection | None:
-        """The code around the cursor (``prompt`` and ``suffix``).
+        """The code around the cursor (``prompt`` and ``suffix``), and the files beside it.
 
         Not a recorded model request and not rate limited: its content is checked, as a token
         count's is. Repeats in the same file share a fingerprint (one event every few minutes): the
@@ -299,16 +300,25 @@ class Completions(Adapter):
         suffix = body.get("suffix") or ""
         if not isinstance(prompt, str) or not isinstance(suffix, str):
             raise FormatUnknown("no prompt")
+        beside, unread = masking.content_strings({
+            k: v for k, v in body.items() if k not in ("prompt", "suffix", "model")
+        })
+        engine = COMPLETIONS.match(req.path)
+        named = (body.get("model"), engine[1] if engine else None)
+        models = tuple(dict.fromkeys(str(m) for m in named if m))
         extra = body.get("extra")
         extra = extra if isinstance(extra, dict) else {}
         first = prompt.split("\n", 1)[0][:300]
         head = f"{extra.get('language', '')}\x00{first}".encode("utf-8", "surrogatepass")
         return Inspection(
-            text=prompt + "\n" + suffix,
-            model=str(body.get("model") or ""),
-            check_model=False,
+            text="\n".join([prompt, suffix, *beside]),
+            model=models[0] if models else "",
+            models=models,
+            check_model=bool(models),
             count=True,
             record=False,
+            capped=True,
+            unread=dict(unread),
             surface="copilot",
             data=body,
             fingerprint="completion:" + hashlib.sha256(head).hexdigest()[:24],

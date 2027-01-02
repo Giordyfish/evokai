@@ -332,6 +332,8 @@ STORAGE = _Storage()
 class OnePerson(ProxyService):
     """The proxy's decisions for the one person of this computer."""
 
+    reads_uploads = True
+
     def __init__(self, svc: Any, person: GatewayPerson, kept: Kept | None = None) -> None:
         """Wire the proxy to the person's gateway (called on the service's loop)."""
         super().__init__(svc)
@@ -844,6 +846,7 @@ class OnePerson(ProxyService):
             try:
                 body = await asyncio.to_thread(back, now.body, whole=not _stopped.get())
             except ValueError:
+                self.dropped(decision)
                 log.warning("file_out_of_place", extra={"adapter": adapter.name})
                 said = await self._said("file_changed")
                 return Decision(adapter.failed(req, said), adapter=adapter.name)
@@ -924,7 +927,7 @@ class OnePerson(ProxyService):
         Returns:
             The masked request.
         """
-        if found.count or not isinstance(found.data, dict):
+        if found.count or found.quiet or not isinstance(found.data, dict):
             return masked
         site, talk = _talk.get()
         files, talk = site in self.hid_file, talk or str(found.data.get("conversation_id") or "")

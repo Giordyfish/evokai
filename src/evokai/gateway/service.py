@@ -1295,6 +1295,10 @@ class GatewayService:
             out.block = await self._before_it(
                 gw, person, policy, view, kind, parts, provider, record
             )
+        if self.asker is None and not count and kind in masking.FORMATS and body:
+            out.block = await self._came_back(
+                gw, person, policy, view, kind, parts, unread_names, provider, record, out.block
+            )
         if out.block is None:
             if out.mask is None and body and masking.without_marks(kind, body):
                 out.changed = True
@@ -1427,9 +1431,67 @@ class GatewayService:
                 if block is not None:
                     record(block.control, "history", "blocked", {})
                     said = Texts(gw).get("refused.history")
-                    return dataclasses.replace(block, message=f"{block.message} {said}")
+                    said = f"{block.message} {said}"
+                    return dataclasses.replace(block, message=said, history=True)
             self._clean.set(n, True)
         return None
+
+    async def _came_back(
+        self,
+        gw: m.Application,
+        person: GatewayPerson,
+        policy: Any,
+        view: dict[str, Any],
+        kind: str,
+        parts: list[str],
+        unread: tuple[str, ...],
+        provider: str,
+        record: Any,
+        block: Block | None,
+    ) -> Block | None:
+        """Keep out of the history a topic or a file that was refused when it was new.
+
+        A tool shows a refusal as the model's answer, and sends what was refused again as history.
+        What no check refused when it was new, or the person chose to send, goes on as before.
+
+        Returns:
+            The block: the request's own, or the one of what comes back.
+        """
+
+        def name(said: str) -> str:
+            return f"gw:stopped:{self.svc.guard.keyed('gateway-stopped', person.key_id, said)}"
+
+        shared = self.svc.shared
+        said = [p for p in parts if checks.topics(policy, p)]
+        if block is not None:
+            new = {"scope": said, "input.unread": unread}.get(block.control, ())
+            for one in new:
+                await shared.set(name(one), "1", HISTORY_SECONDS)
+            return block
+        for one in (*said, *unread):
+            await shared.delete(name(one))
+        if policy.enforced("scope"):
+            for text in checks.old_parts(view, kind):
+                if checks.topics(policy, text) and await shared.get(name(text)):
+                    # Only for its topics: of its values, ``_before_it`` and masking take care.
+                    block = checks.text_checks(
+                        policy,
+                        text,
+                        provider=provider,
+                        own=person.own(),
+                        mask=True,
+                        personal={},
+                        skip={"input.size"},
+                    )
+        if policy.enforced("input.unread") and block is None:
+            for one in checks.unread_names(view, old=True):
+                if await shared.get(name(one)):
+                    block = checks.UNREAD
+        if block is None:
+            return None
+        record(block.control, "history", "blocked", {})
+        message = f"{block.message} {Texts(gw).get('refused.history')}"
+        return dataclasses.replace(block, message=message, history=True)
 
     @staticmethod
     def _topics(policy: Any) -> set[str]:

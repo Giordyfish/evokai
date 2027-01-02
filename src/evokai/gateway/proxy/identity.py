@@ -236,7 +236,7 @@ def two_logins(req: Request) -> bool:
         True when it does.
     """
     said = {v.strip() for v in req.all("authorization") if v.strip()}
-    if "access_token=" in req.query:
+    if req.query:
         said = {bearer_token(v) or v for v in said}
         said |= {t.strip() for t in parse_qs(req.query).get("access_token") or [] if t.strip()}
     return len(said) > 1
@@ -537,15 +537,13 @@ def session_key(session: str) -> Key:
 
 
 def session_in(*values: str) -> str | None:
-    """The first Cowork session id (``cse_...``) in some values (a path, a query, headers).
+    """The Cowork session id (``cse_...``) in some values (a path, a query, headers).
 
     Returns:
-        The id, or None.
+        The id, or None when they name none, or more than one.
     """
-    for value in values:
-        if found := _SESSION_ID.search(value or ""):
-            return found.group(0)
-    return None
+    found = {sid for value in values for sid in _SESSION_ID.findall(value or "")}
+    return found.pop() if len(found) == 1 else None
 
 
 def address_key(address: str) -> Key:

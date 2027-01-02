@@ -3596,7 +3596,7 @@ export const it: Messages = {
   "gw.ownerOnly": "Solo un proprietario cambia le impostazioni del gateway.",
   "gw.status": "Stato",
   "gw.models": "Modelli consentiti",
-  "gw.modelsHint": "Nomi di modello o schemi, separati da virgole (claude-*). Vuoto: ogni modello degli strumenti attivi.",
+  "gw.modelsHint": "Nomi di modello o schemi, separati da virgole (claude-*). Vuoto: ogni modello degli strumenti attivi. Un sito che non dice quale modello usa (come Microsoft 365 Copilot o Gemini) non viene controllato.",
   "gw.caps": "Tetti di token per persona",
   "gw.capsHint": "Token in ingresso e in uscita per persona, al giorno e al mese (UTC). Vuoto: nessun tetto.",
   "gw.perDay": "Al giorno",

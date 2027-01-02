@@ -35,18 +35,24 @@ from evokai.gateway.proxy.adapters.base import (
     Verdict,
     json_answer,
 )
-from evokai.gateway.proxy.adapters.claude import _AUTH_PATH, Mask
-from evokai.gateway.proxy.identity import Claims, Key, microsoft_identity
+from evokai.gateway.proxy.adapters.claude import Mask, signs_in
+from evokai.gateway.proxy.identity import Claims, Key, bearer_token, microsoft_identity
 from evokai.gateway.proxy.texts import Texts
 
 _MODEL = re.compile(
     r"(?i)(?:chat|completion|streamgenerate|generateassistant|agentservice/run|bidiappend"
-    r"|streamcpp|/messages|/responses|conversations/new)"
+    r"|streamcpp|sendmessage|/messages|/responses|conversations/new)"
 )
 """Paths that ask a model something: the others (settings, telemetry, titles) are read the same
 way, and are no request in the usage."""
 _NO_MODEL = re.compile(r"/batchexecute$|/cspreport$")
 """Paths of Gemini's site that ask nothing: its own name has ``Chat`` in it."""
+_TARGET = re.compile(
+    r"(?i)(?:^|\.)(?:list|get|describe|create|update|delete|put|send(?!message)|tag|untag"
+    r"|batchget|register|stop|resume|push|associate|disassociate|validate)\w*$"
+)
+"""Operations of Amazon's JSON protocol that ask a model nothing. The path of such a request says
+nothing: any other operation counts as a question."""
 _ASKS_ON_A_SOCKET = re.compile(r"(?:^|\.)cloud\.microsoft$")
 """Microsoft 365 Copilot's page: a question goes on a WebSocket, what it posts is the page's own."""
 _SURFACE = {catalogue.GOOGLE: "gemini", catalogue.MISTRAL: "le_chat"}
@@ -64,6 +70,17 @@ def asks(path: str) -> bool:
         True when it looks like it.
     """
     return _NO_MODEL.search(path) is None and _MODEL.search(path) is not None
+
+
+def asks_model(req: Request) -> bool:
+    """Whether a write asks a model something, as its address or its operation says.
+
+    Returns:
+        True when it does.
+    """
+    if target := req.header("x-amz-target"):
+        return _TARGET.search(target) is None
+    return asks(req.path) and _ASKS_ON_A_SOCKET.search(req.host) is None
 
 
 def surface_of(host: str) -> str:
@@ -138,17 +155,48 @@ def stand_in(req: Request, surface: str) -> Inspection | None:
     except wire.Unreadable:
         return None
     found = _inspection(body, surface, asks_=True)
-    model = _named_model(req.body)
-    found.model, found.check_model = model, bool(model)
+    _with_models(found, _loaded(req.body))
     return found
 
 
-def _named_model(body: bytes) -> str:
+def _loaded(body: bytes) -> Any:
     try:
-        model = json.loads(body).get("model")
-    except (ValueError, AttributeError):
-        return ""
-    return model if isinstance(model, str) else ""
+        return json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+
+
+_MODEL_KEYS = frozenset({"modelid", "modelname", "modelslug"})
+"""Names, without their underscores, that only a model has wherever they are; ``model`` at the top
+of a request is one too, further inside it may be a telephone's."""
+MODEL_DEPTH = 8
+MAX_MODELS = 50
+"""Different models read from one request."""
+
+
+def _with_models(found: Inspection, *said: Any) -> None:
+    """Read the models a request names, each of which must be allowed.
+
+    Args:
+        found: What was read of the request, which is given them.
+        said: Its JSON.
+    """
+    out: dict[str, None] = {}
+    left = [(one, 0) for one in said]
+    while left and len(out) < MAX_MODELS:
+        value, depth = left.pop()
+        if isinstance(value, dict):
+            for key, v in value.items():
+                named = (key == "model" and not depth) or key.replace(
+                    "_", ""
+                ).lower() in _MODEL_KEYS
+                if named and isinstance(v, str) and v:
+                    out[v] = None
+        if isinstance(value, dict | list) and depth < MODEL_DEPTH:
+            inside = value.values() if isinstance(value, dict) else value
+            left += [(v, depth + 1) for v in inside if isinstance(v, dict | list)]
+    found.models = tuple(out)
+    found.model, found.check_model = next(iter(out), ""), bool(out)
 
 
 def nothing_read(surface: str, *, record: bool) -> Inspection:
@@ -187,7 +235,7 @@ class Anything(Adapter):
         return (
             method in ("POST", "PUT", "PATCH")
             and catalogue.provider_of(host) in catalogue.GENERIC
-            and not _AUTH_PATH.search(path)
+            and not signs_in(path)
             and not _AUTH_HOST.search(host)
             and ((only := catalogue.ONLY.get(host)) is None or only.search(path) is not None)
         )
@@ -211,7 +259,7 @@ class Anything(Adapter):
         return found[1] if found else None
 
     def inspect(self, req: Request) -> Inspection | None:
-        """Every text of the body.
+        """Every text of the body, and the models it names, if it does.
 
         Returns:
             What to check, or None for an empty body.
@@ -225,8 +273,11 @@ class Anything(Adapter):
             body = wire.read(req.body, req.header("content-type"), inner_encoding(req))
         except wire.Unreadable as e:
             raise FormatUnknown(str(e)) from e
-        asked = asks(req.path) and _ASKS_ON_A_SOCKET.search(req.host) is None
-        return _inspection(body, surface_of(req.host), asks_=asked)
+        asked = asks_model(req)
+        found = _inspection(body, surface_of(req.host), asks_=asked)
+        if asked:
+            _with_models(found, _loaded(req.body))
+        return found
 
     def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """An error with the refusal, in the transport's own shape.
@@ -292,8 +343,15 @@ class Gemini(Anything):
 
         Returns:
             What to check, or None when the form holds none.
+
+        Raises:
+            FormatUnknown: Something is in a field nobody knows: every text is then looked for.
         """
         form = _gemini(req)
+        known = form.messages.keys()
+        for i, (name, value) in enumerate(form.fields):
+            if i not in known and value and name not in _GEMINI_OWN and not value.isdigit():
+                raise FormatUnknown("a form with another field")
         if not form.messages:
             return None
         asked = form.prompt is not None
@@ -333,6 +391,10 @@ class Gemini(Anything):
         return Rewrite(form.write(texts.instruction(refusal), [""] * len(form.rest)))
 
 
+_GEMINI_OWN = frozenset({"count", "ofs"})
+"""The fields of Gemini's form that only number its messages."""
+
+
 def _gemini(req: Request) -> chat_answers.GeminiForm:
     try:
         return chat_answers.GeminiForm(req.body)
@@ -368,8 +430,13 @@ def _microsoft(req: Request) -> tuple[Key, Claims | None] | None:
     if catalogue.provider_of(req.host) != catalogue.MICROSOFT:
         return None
     # A browser cannot set a header on a WebSocket: the token is then in its address.
-    in_address = (parse_qs(req.query).get("access_token") or [""])[0]
-    return microsoft_identity(req.header("authorization") or f"Bearer {in_address}")
+    # Where both are, the service takes the one in the address: a header that says another is
+    # not its sender's.
+    in_address = {v.strip() for v in parse_qs(req.query).get("access_token") or [] if v.strip()}
+    if not in_address:
+        return microsoft_identity(req.header("authorization"))
+    said = {bearer_token(v) for v in req.all("authorization")} | in_address
+    return microsoft_identity(f"Bearer {in_address.pop()}") if len(said) == 1 else None
 
 
 _PING = 20
@@ -518,8 +585,13 @@ class AnySocket(FrameAdapter):
         """
         return bool(typed_on(content))
 
-    def read(self, upgrade: Request, content: bytes) -> Inspection | None:
-        """Every text of a message.
+    def read(self, upgrade: Request, content: bytes, *, asks_: bool = False) -> Inspection | None:
+        """Every text of a message, and the models it names when it asks one something.
+
+        Args:
+            upgrade: The request that opened the WebSocket.
+            content: The message.
+            asks_: Whether it surely does (``FrameAdapter.asks``).
 
         Returns:
             What to check, or None when it holds no text.
@@ -533,11 +605,13 @@ class AnySocket(FrameAdapter):
             raise FormatUnknown(str(e)) from e
         if not body.texts and not body.unread:
             return None
-        found = _inspection(body, surface_of(upgrade.host), asks_=False)
         # A message with something written in it is a request; a ping or a receipt is not.
-        found.record = any(" " in t.strip() for t in body.texts)
-        if self.typed(content):
-            found.count, found.record = False, True  # the person wrote it: they can be asked
+        typed = self.typed(content)
+        asked = asks_ or typed or any(" " in t.strip() for t in body.texts)
+        found = _inspection(body, surface_of(upgrade.host), asks_=asked)
+        found.quiet = not typed
+        if asked:
+            _with_models(found, *(_messages(content) or [_loaded(content)]))
         return found
 
     def inspect(self, content: bytes) -> Inspection | None:
