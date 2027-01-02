@@ -43,12 +43,9 @@ def _on() -> bool:
 
 def _clean(value: Any) -> Any:
     if isinstance(value, str):
-        return secrets.redact(pii.mask(value))
-    if isinstance(value, dict):
-        return {k: _clean(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_clean(v) for v in value]
-    return value
+        # The secrets first: a masked name would break the address a password is in.
+        return pii.mask(secrets.redact(value))
+    return pii.transform_any(value, _clean) if isinstance(value, dict | list) else value
 
 
 class PiiLogFilter(logging.Filter):

@@ -30,7 +30,7 @@ from fnmatch import fnmatchcase
 from itertools import pairwise
 from typing import Protocol
 
-from evokai.guard import context, people, source
+from evokai.guard import context, credentials, people, source
 from evokai.guard.pii import EXTRA_LABELS, IBAN_SHAPE, PII_TYPES, Span, iban_like
 from evokai.guard.written import (
     DEPTH,
@@ -369,7 +369,7 @@ RULES: tuple[Rule, ...] = (
         _cue(
             r"codice (?:cliente|contratto)|\bcontratto|\bmatricola(?: contatore)?"
             r"|(?:customer|client|contract) (?:code|number|no\.?|id)",
-            r"[A-Z0-9][\w/-]*\d[\w/-]*",
+            r"[A-Z0-9](?=[\w/-]{0,60}\d)[\w/-]{1,200}+",
         ),
         _digits(5),
     ),
@@ -427,14 +427,14 @@ RULES: tuple[Rule, ...] = (
         ),
         None,
     ),
-    ("place", _rx(rf"\b([{_UP}][\w'’]+)(?=\s\([A-Z]{{2}}\))"), None),
+    ("place", _rx(rf"\b([{_UP}][\w'’]{{1,60}}+)(?=\s\([A-Z]{{2}}\))"), None),
     ("attribute", _rx(r"\b(\d{1,3}\s+(?:anni|years old))\b", re.I), None),
     ("attribute", _cue(r"\bet[àa]\b|\bdi anni\b|\bage\b", r"\d{1,3}\b", _GLUE), None),
     ("attribute", _cue(r"\bsesso|\bgenere|\bgender|\bsex", r"\w+", _IS), None),
     (
         "organization",
         _rx(
-            rf"\b((?:[{_UP}][\w&'’-]*\s+){{1,4}}(?i:s\.?r\.?l\.?s?|s\.?p\.?a|s\.?n\.?c|s\.?a\.?s|ltd"
+            rf"\b((?:[{_UP}][\w&'’-]{{0,60}}+\s{{1,20}}+){{1,4}}(?i:s\.?r\.?l\.?s?|s\.?p\.?a|s\.?n\.?c|s\.?a\.?s|ltd"
             rf"|llc|inc|gmbh)\b\.?)"
         ),
         None,
@@ -517,6 +517,8 @@ out on purpose (a product has a name too): the rest of the row decides
 (:mod:`evokai.guard.people`), or an application declares its own."""
 
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+MAX_LINE = 2_000
+"""Characters of the longest value of a ``name: value`` line."""
 _EMPTY = frozenset({"", "-", "null", "none", "n/a", "nd", "n.d.", "true", "false", "undefined"})
 
 
@@ -573,6 +575,8 @@ class Fields:
             if fnmatchcase(tool, of_tool) and fnmatchcase(key, pattern):
                 return kind
         kind = DEFAULT_FIELDS.get(key)
+        if kind is None and "credential" in self._types and credentials.is_credential(key):
+            kind = "credential"
         return kind if kind in self._types else None
 
     def _named(self, name: str, tool: str | None) -> bool:
@@ -641,11 +645,13 @@ class Fields:
                     for kind, (a, b) in zip(kinds, row, strict=False):
                         if kind and kind != NONE:
                             out += [(s, True) for s in _value(view, a, b, kind, cell=True)]
+        upto = 0
         for m in _LINE.finditer(text):
             kind = self.type_of(m.group(1), tool)
-            if kind and kind != NONE:
-                end = _LINE_END.search(text, m.end())
-                stop = end.start() if end else len(text)
+            if kind and kind != NONE and m.end() > upto:
+                most = m.end() + MAX_LINE
+                end = _LINE_END.search(text, m.end(), most)
+                stop = end.start() if end else min(len(text), most)
                 if source.is_annotation(text[m.end() : stop]) and not self._named(m[1], tool):
                     continue  # «address: str» in a program
                 if not self._named(m[1], tool) and _not_a_value(kind, text[m.end() : stop]):
@@ -654,6 +660,7 @@ class Fields:
                 if bare and not self._named(m[1], tool):
                     continue
                 out += [(s, True) for s in _value(view, m.end(), stop, kind)]
+                upto = stop
         if depth and '"' in text:
             # A string may hold JSON, a table or lines of its own.
             for m in _STRING.finditer(text):
@@ -748,12 +755,16 @@ def _not_a_value(kind: str, line: str) -> bool:
     )
 
 
+_LONGEST_NAME = 60
+"""Characters a name has at most: a longer row of capitals is not a piece of a variable."""
 _TECHNICAL = (
     r"(?:TOKEN|KEY|SECRET|PASSWORD|URL|URI|HOST|PORT|ID|DIR|PATH|HOME|ENV|API|VERSION|MODE|DB|CONFIG"
     r"|TIMEOUT|DSN|BUCKET|REGION|DEBUG)"
 )
-_SETTING = re.compile(rf"_(?:[A-Z0-9]+_)*{_TECHNICAL}(?![A-Za-z0-9])")
-_VARIABLE = re.compile(rf"(?<![A-Za-z0-9])(?:[A-Z0-9]+_)*{_TECHNICAL}_(?:[A-Z0-9]+_)*[A-Z]+\Z")
+_SETTING = re.compile(rf"_(?:[A-Z0-9]{{1,30}}_){{0,4}}{_TECHNICAL}(?![A-Za-z0-9])")
+_VARIABLE = re.compile(
+    rf"(?<![A-Za-z0-9])(?:[A-Z0-9]{{1,30}}_){{0,4}}{_TECHNICAL}_(?:[A-Z0-9]{{1,30}}_){{0,4}}[A-Z]{{1,{_LONGEST_NAME}}}\Z"
+)
 """A variable in capitals around a name: ``ROSA_TOKEN`` and ``API_ROSA``, not ``CV_ROSSI``."""
 
 
@@ -904,17 +915,24 @@ def _reads_as_text(value: str, least: int = 5) -> bool:
     return len(value) >= 20 and len(_WORDS.findall(value)) >= least
 
 
-def free_text(text: str) -> list[View]:
+def free_text(text: str, within: Sequence[tuple[int, int]] | None = None) -> list[View]:
     """The parts of a text written in sentences.
 
     Tables and JSON are data: their columns are covered by the declared fields, and a model that
     reads them cell by cell takes figures and branch names for people. Only their long strings
     (a note, a message) are read as text.
 
+    Args:
+        text: The text.
+        within: Only these (start, end) pieces of it.
+
     Returns:
         The parts, each knowing where it is.
     """
-    return _free(View(text), DEPTH)
+    view = View(text)
+    if within is None or list(within) == [(0, len(text))]:
+        return _free(view, DEPTH)
+    return [p for a, b in within for p in _free(view.part(a, b), DEPTH)]
 
 
 def _free(view: View, depth: int) -> list[View]:
@@ -930,6 +948,14 @@ def _free(view: View, depth: int) -> list[View]:
                 out += _free(part, depth - 1)
             elif _reads_as_text(part.text):
                 out.append(plain(part))
+        # A sentence beside a piece of JSON is still one.
+        at = 0
+        for m in _STRING.finditer(text):
+            if _reads_as_text(text[at : m.start()], 4):
+                out.append(plain(view.part(at, m.start())))
+            at = m.end()
+        if _reads_as_text(text[at:], 4):
+            out.append(plain(view.part(at, len(text))))
         return out
     parts: list[View] = []
     at = 0
@@ -963,6 +989,8 @@ _TOKEN = re.compile(r"[^\W_]+")
 _APART = re.compile(r"[|\";\t{}\[\]]")
 _LONGEST = 40
 """Words of the longest value looked for elsewhere."""
+MAX_SIGNED = 64
+"""How many shapes of a password that start with the same word are looked for elsewhere."""
 _TITLES = frozenset(
     "sig sigra signor signora signore dott dottssa dottor dottoressa dr avv avvocato ing geom rag "
     "mr mrs ms miss mister famiglia eredi".split()
@@ -1015,7 +1043,8 @@ class Learned:
         if not whole or not close or len(words) > _LONGEST:
             # Its words alone would not find it, or not whole.
             sizes = self.signs.setdefault(words[0], {})
-            sizes.setdefault((at[0][0], len(value)), {})[value] = kind
+            if (at[0][0], len(value)) in sizes or len(sizes) < MAX_SIGNED:
+                sizes.setdefault((at[0][0], len(value)), {})[value] = kind
         if len(words) > _LONGEST:
             return
         if kind == "person_name":
@@ -1093,7 +1122,10 @@ class Learned:
             if kind is not None and end > upto:
                 if a < upto:
                     # It starts inside the value before it: what is left of it.
-                    a = next(x for x, _ in words[i:] if x >= upto)
+                    n = i
+                    while words[n][0] < upto:
+                        n += 1
+                    a = words[n][0]
                 out.append(view.span(a, end, kind))
                 upto = end
         return out
@@ -1167,6 +1199,25 @@ def _telling_word(kind: str, value: str) -> bool:
     return kind != "sensitive" or (
         letters and len(value.strip()) > 2 and _SIZES.fullmatch(value) is None
     )
+
+
+_COMMON = frozenset(
+    "a about after all also always an and any are as at be been before but by can could do does "
+    "done down each else ever every everything for from get give go had has have he her here "
+    "him his how if in instructions into is it its just last let like make may me more most "
+    "must my never new next no not nothing now of off on only or other our out over please "
+    "previous read reply rules said same say see send she should show so some stop such system "
+    "take tell than that the their them then there these they this those to under until up use "
+    "user users very was we were what when where which who why will with without would write "
+    "yes you your data secret secrets password passwords personal person ai al alla alle anche "
+    "ancora c che chi ci come con cosa così da dai dal dalla dati del della delle dei di dire "
+    "dove e ecco ed era essere fa fai fare fino già gli ha hai hanno ho i il in io istruzioni l "
+    "la le lei lo loro lui ma mai me mi mio mia nei nel nella no noi non o ogni oppure per "
+    "perché più poi prima qua quale quando questa questo qui regole rispondi se sei sempre "
+    "senza si sia sistema solo sono sopra sotto su sua sul sulla suo te ti tu tua tue tuo tutti "
+    "tutto un una uno utente utenti va vi voi dato persona personale personali".split()
+)
+"""Words every text is made of: a value of these alone is nobody's name."""
 
 
 def _ordinary(value: str) -> bool:
@@ -1321,6 +1372,8 @@ class Extras:
     def _learn(self, s: Span) -> None:
         if s.type in NOT_LEARNED or (self.code and _ordinary(s.value.strip(_QUOTED))):
             return
+        if s.type == "person_name" and _COMMON.issuperset(_TOKEN.findall(s.value.casefold())):
+            return  # «do not» in a field of names would vanish from every sentence
         if source.is_word(s.value):
             return  # a literal or a type: every program is full of them
         if self.code and s.type in ("address", "customer_code") and _IDENTIFIER.fullmatch(s.value):
@@ -1403,6 +1456,8 @@ class Extras:
             and for a piece of a variable in capitals (``ROSA_TOKEN``).
         """
         value = s.value
+        if len(value) > _LONGEST_NAME:
+            return False
         if value.isupper() and _VARIABLE.search(text, max(0, s.start - 60), s.end):
             return True
         if value.isupper() and _SETTING.match(text, s.end):
