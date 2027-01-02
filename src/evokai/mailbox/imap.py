@@ -6,8 +6,63 @@ import base64
 import contextlib
 import imaplib
 import re
+import socket
 import ssl
+import threading
 from typing import Any
+
+SESSION_SECONDS = 180
+"""The longest a connection stays open. ``timeout_seconds`` starts again at every byte received, so
+alone it never ends a server that sends one now and then."""
+
+
+class _Limited:
+    """What makes an ``imaplib`` connection end at a given time, its greeting included."""
+
+    _timer: threading.Timer | None = None
+
+    def _limit(self, sock: socket.socket) -> socket.socket:
+        # A copy: wrapping the socket in TLS takes the first one's place.
+        held = sock.dup()
+
+        def end() -> None:
+            with contextlib.suppress(OSError):
+                held.shutdown(socket.SHUT_RDWR)
+
+        self._timer = threading.Timer(SESSION_SECONDS, end)
+        self._timer.daemon = True
+        self._timer.start()
+        self._held = held
+        return sock
+
+    def _free(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._held.close()
+            self._timer = None
+
+
+class _Plain(_Limited, imaplib.IMAP4):
+    def _create_socket(self, timeout: float | None) -> socket.socket:
+        return self._limit(super()._create_socket(timeout))  # ty: ignore[missing-attribute]
+
+    def shutdown(self) -> None:
+        self._free()
+        super().shutdown()
+
+
+class _Tls(_Limited, imaplib.IMAP4_SSL):
+    def _create_socket(self, timeout: float | None) -> socket.socket:
+        sock = self._limit(imaplib.IMAP4._create_socket(self, timeout))  # ty: ignore[missing-attribute]
+        try:
+            return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            self._free()
+            raise
+
+    def shutdown(self) -> None:
+        self._free()
+        super().shutdown()
 
 
 def open_imap(host: str, port: int, *, tls: bool, timeout: float) -> imaplib.IMAP4:
@@ -17,8 +72,8 @@ def open_imap(host: str, port: int, *, tls: bool, timeout: float) -> imaplib.IMA
         The connection, before the login.
     """
     if not tls:
-        return imaplib.IMAP4(host, port, timeout=timeout)
-    return imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context(), timeout=timeout)
+        return _Plain(host, port, timeout=timeout)
+    return _Tls(host, port, ssl_context=ssl.create_default_context(), timeout=timeout)
 
 
 def quoted(text: str) -> str:

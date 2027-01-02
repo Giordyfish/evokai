@@ -456,12 +456,12 @@ async def transcribe(
     engine = s.claims.speech_stt or st.voice_stt
     check_speech(st, app, grants, stt=engine)
 
-    from evokai.audio.voice.oneshot import decode_audio
+    from evokai.audio.voice.oneshot import decode
     from evokai.audio.voice.oneshot import transcribe as run
     from evokai.audio.voice.providers import make_stt, stt_caps
 
     try:
-        pcm = await asyncio.to_thread(decode_audio, bytes(data), 16_000, st.transcribe_max_seconds)
+        pcm = await decode(bytes(data), 16_000, st.transcribe_max_seconds)
     except ValueError as e:
         if str(e) == "too long":
             raise BadRequest(

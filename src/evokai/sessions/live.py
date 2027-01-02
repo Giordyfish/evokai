@@ -66,6 +66,8 @@ class _Call:
     """What the filter let through."""
     sent: dict[str, Any] | None = None
     at: float = 0.0
+    stopped: bool = False
+    """What it says repeats the agent's instructions: no more of it is shown."""
 
 
 @dataclass
@@ -132,13 +134,16 @@ class LiveStep:
         call.text += call.filter.push(piece) if piece else ""
         if last:
             call.text += call.filter.flush()
-        if call.filter.blocked:
+        if call.filter.blocked or call.stopped:
             return
         now = time.monotonic()
         if not last and now - call.at < ARGS_EVERY:
             return
         value = partial_object(call.text)
         if value is None or value == call.sent:
+            return
+        if self._repeats(value):
+            call.stopped = True
             return
         call.sent, call.at = value, now
         self.emit({
@@ -148,6 +153,29 @@ class LiveStep:
             "status": "args",
             "args": value,
         })
+
+    def _repeats(self, value: Any) -> bool:
+        """Whether what an object says so far repeats the agent's instructions.
+
+        The filter above reads JSON, where a line end is two characters that join two words.
+
+        Returns:
+            True when it does.
+        """
+        said: list[str] = []
+
+        def walk(v: Any) -> None:
+            if isinstance(v, str):
+                said.append(v)
+            elif isinstance(v, (list, dict)):
+                for x in v.values() if isinstance(v, dict) else v:
+                    walk(x)
+
+        walk(value)
+        f = self.guard.output_filter()
+        f.push("\n".join(said))
+        f.flush()
+        return bool(f.blocked)
 
     def finish(self) -> dict[str, str]:
         """The end of the step: what was held back goes, the checks are recorded.

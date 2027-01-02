@@ -9,18 +9,18 @@ data, so it is offered only with ``writes: true`` and asks the user to confirm.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from pathlib import Path
 from typing import Any, ClassVar, Literal, cast
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
-import yaml
 from pydantic import BaseModel, Field, model_validator
 
 from evokai.connectors.base import Connector, ConnectorConfig, secret
-from evokai.core import outbound
+from evokai.core import outbound, yamls
 from evokai.core.errors import ConfigError
 from evokai.mcp.client import McpTool
 
@@ -87,28 +87,99 @@ class Operation(BaseModel):
     body: dict[str, Any] | None
 
 
-def _resolve(node: Any, root: dict[str, Any], depth: int = 0) -> Any:
-    """Inline local ``$ref``s (depth-limited: recursive schemas stop as plain objects).
+MAX_DOCUMENT = 10_000_000
+"""The longest document, in characters."""
+MAX_VALUES = 1_000_000
+"""The most values a YAML document holds with its aliases written out."""
+MAX_RESOLVED = 50_000
+"""The most values the arguments of one operation hold once its references are written out."""
+
+
+def _read(text: str) -> Any:
+    """A document: JSON, or YAML whose aliases are counted.
 
     Returns:
-        The node without references.
+        Its value.
+
+    Raises:
+        ValueError: It is neither, or too large.
     """
-    if depth > 8:
-        return {"type": "object"}
-    if isinstance(node, dict):
-        if isinstance(node.get("$ref"), str) and node["$ref"].startswith("#/"):
-            target: Any = root
-            for part in node["$ref"][2:].split("/"):
-                target = (
-                    target.get(part.replace("~1", "/").replace("~0", "~"), {})
-                    if isinstance(target, dict)
-                    else {}
-                )
-            return _resolve(target, root, depth + 1)
-        return {k: _resolve(v, root, depth + 1) for k, v in node.items()}
-    if isinstance(node, list):
-        return [_resolve(v, root, depth + 1) for v in node]
-    return node
+    if len(text) > MAX_DOCUMENT:
+        raise ValueError("the document is too long")
+    if text.lstrip()[:1] == "{":
+        try:
+            return json.loads(text)
+        except (ValueError, RecursionError):
+            pass  # YAML may begin like that too
+    return yamls.load(text, max_chars=MAX_DOCUMENT, max_nodes=MAX_VALUES)
+
+
+class _Resolver:
+    """Writes out the local ``$ref``s of one operation, up to a number of values."""
+
+    def __init__(self, root: dict[str, Any]) -> None:
+        self.root = root
+        self.left = MAX_RESOLVED
+
+    def resolve(self, node: Any, depth: int = 0, above: tuple[str, ...] = ()) -> Any:
+        """A node without references (a schema that holds itself stops as a plain object).
+
+        Args:
+            node: The node.
+            depth: How deep it is.
+            above: The references being written out around it.
+
+        Returns:
+            A copy.
+
+        Raises:
+            ValueError: There are too many values.
+        """
+        self.left -= 1
+        if self.left < 0:
+            raise ValueError("an operation's references are too large once written out")
+        if depth > 8:
+            return {"type": "object"}
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/"):
+                if ref in above:
+                    return {"type": "object"}
+                target: Any = self.root
+                for part in ref[2:].split("/"):
+                    target = (
+                        target.get(part.replace("~1", "/").replace("~0", "~"), {})
+                        if isinstance(target, dict)
+                        else {}
+                    )
+                return self.resolve(target, depth + 1, (*above, ref))
+            return {k: self.resolve(v, depth + 1, above) for k, v in node.items()}
+        if isinstance(node, list):
+            return [self.resolve(v, depth + 1, above) for v in node]
+        return node
+
+
+def _path(op: Operation, values: dict[str, str]) -> str:
+    """An operation's path with its values.
+
+    Args:
+        op: The operation.
+        values: Its path parameters by name.
+
+    Returns:
+        The path, each value inside its own segment.
+
+    Raises:
+        ValueError: A value is empty or made of dots, which would reach another path.
+    """
+    path = op.path
+    for name, value in values.items():
+        if not value:
+            raise ValueError(f"{name} is empty")
+        path = path.replace("{" + name + "}", quote(value, safe=""))
+    if {".", ".."} & set(path.partition("?")[0].split("/")):
+        raise ValueError("a path parameter cannot be . or ..")
+    return path
 
 
 def _tool_name(op_id: str) -> str:
@@ -132,6 +203,13 @@ class OpenApiConnector(Connector):
         self._ops: dict[str, Operation] | None = None
         self._base = ""
 
+    async def _document(self, text: str) -> Any:
+        try:
+            # In a thread: a long YAML document takes seconds.
+            return await asyncio.to_thread(_read, text)
+        except ValueError as e:
+            raise ConfigError(f"openapi connector {self.name}: {e}") from e
+
     async def load(self) -> dict[str, Operation]:
         """The selected operations, from the document.
 
@@ -146,7 +224,7 @@ class OpenApiConnector(Connector):
         doc = self.cfg.spec
         if doc is None and self.cfg.spec_file:
             text = Path(self.cfg.spec_file).read_text(encoding="utf-8")
-            doc = yaml.safe_load(text)
+            doc = await self._document(text)
         elif doc is None:
             r = await outbound.request(
                 self.http,
@@ -156,7 +234,7 @@ class OpenApiConnector(Connector):
                 what=f"openapi connector {self.name}: spec_url",
             )
             r.raise_for_status()
-            doc = yaml.safe_load(r.text)
+            doc = await self._document(r.text)
         if not isinstance(doc, dict):
             raise ConfigError(f"openapi connector {self.name}: the document is not an object")
         servers = doc.get("servers") or []
@@ -172,18 +250,21 @@ class OpenApiConnector(Connector):
                 op = item.get(method)
                 if not isinstance(op, dict) or op.get("operationId") not in self.cfg.operations:
                     continue
-                params = [_resolve(p, doc) for p in [*shared, *(op.get("parameters") or [])]]
+                write = _Resolver(doc).resolve
+                try:
+                    params = [write(p) for p in [*shared, *(op.get("parameters") or [])]]
+                    content = write(op.get("requestBody") or {}).get("content") or {}
+                except ValueError as e:
+                    raise ConfigError(f"openapi connector {self.name}: {e}") from e
                 body = None
-                content = _resolve(op.get("requestBody") or {}, doc).get("content") or {}
+                said = [x for x in (op.get("summary"), op.get("description")) if x]
                 if "application/json" in content:
                     body = content["application/json"].get("schema") or {"type": "object"}
                 found[_tool_name(op["operationId"])] = Operation(
                     id=op["operationId"],
                     method=method,
                     path=path,
-                    summary=str(op.get("summary") or op.get("description") or op["operationId"])[
-                        :500
-                    ],
+                    summary=next((x for x in said if isinstance(x, str)), op["operationId"])[:500],
                     params=[p for p in params if p.get("in") in {"path", "query", "header"}],
                     body=body,
                 )
@@ -278,7 +359,7 @@ class OpenApiConnector(Connector):
         op = (await self.load())[tool_name]
         if op.method not in READS and not self.cfg.writes:
             raise PermissionError("this API is read-only here")
-        path = op.path
+        places: dict[str, str] = {}
         query: dict[str, Any] = {}
         headers = {"Accept": "application/json", **self.cfg.headers}
         for p in op.params:
@@ -290,20 +371,21 @@ class OpenApiConnector(Connector):
                     raise ValueError(f"{p['name']} is required")
                 continue
             if p["in"] == "path":
-                path = path.replace("{" + p["name"] + "}", quote(str(v), safe=""))
+                places[p["name"]] = str(v)
             elif p["in"] == "query":
                 query[p["name"]] = v
             else:
                 headers[p["name"]] = str(v)
+        url = f"{self._base}/{_path(op, places).lstrip('/')}"
+        if not self.allowed(url):
+            raise PermissionError(f"host not allowed: {urlparse(url).hostname}")
         if a := self.cfg.auth:
-            value = secret(a.secret_env, f"openapi connector {self.name}")
+            host = urlparse(url).hostname
+            value = secret(a.secret_env, f"openapi connector {self.name}", host=host)
             if a.query:
                 query[a.query] = value
             else:
                 headers[a.header or "Authorization"] = f"{a.prefix}{value}"
-        url = urljoin(self._base + "/", path.lstrip("/"))
-        if not self.allowed(url):
-            raise PermissionError(f"host not allowed: {urlparse(url).hostname}")
         r = await outbound.request(
             self.http,
             op.method.upper(),

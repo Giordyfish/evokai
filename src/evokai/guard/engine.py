@@ -1087,14 +1087,16 @@ class TurnGuard:
         inert = self.neutralise or (lambda t: t)
         return self._model_pii()(inert(name or "file"), {})
 
-    def protect_text(self, text: str, tool: str | None = None) -> str:
+    def protect_text(self, text: str, tool: str | None = None, key: Sequence[str] = ()) -> str:
         """Protect one text on its way to the model (page text, a run's input).
+
+        ``key`` names the argument it is the value of, innermost first.
 
         Returns:
             The text with identifiers tokenised or masked, as the policy says.
         """
         found: dict[str, int] = {}
-        out = self._model_pii()(text, found, tool)
+        out = self._model_pii()(text, found, tool, key)
         self._pii_event("pii.model", found, add=True)
         return out
 

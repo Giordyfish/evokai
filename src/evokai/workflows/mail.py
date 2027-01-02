@@ -49,7 +49,11 @@ EVERY = 5.0
 PAGE = 20
 TOGETHER = 5
 """Mailboxes read at the same time."""
+EACH = 2
+"""Mailboxes of one application read at the same time."""
 LOCK_SECONDS = 300
+POLL_SECONDS = 270
+"""The longest one reading may take: less than its lock lasts."""
 MAX_BACKOFF = 900
 HELD_FOR = timedelta(minutes=5)
 ALWAYS_SKIPPED = frozenset({"own", "auto_submitted", "autoreply", "report", "bounce"})
@@ -136,21 +140,38 @@ class MailTriggers:
         self.svc = workflows.svc
         self.repo = workflows.svc.store.mail
         self.mapper = Mapper(self.svc.http, self.svc.keyring.hash_key)
+        self._reading: dict[str, asyncio.Task[int]] = {}
+        """The folders being read, by watch."""
+        self._gate = asyncio.Semaphore(TOGETHER)
+        self._gates: dict[str, asyncio.Semaphore] = {}
+        """The same for each application, so that one never takes every place."""
 
     async def run(self) -> None:
         """Poll for ever."""
-        while True:
-            try:
-                await self.tick()
-            except Exception as e:
-                log.warning("mail_triggers_failed", extra={"error": type(e).__name__})
-            await asyncio.sleep(EVERY)
+        try:
+            while True:
+                try:
+                    await self.look()
+                except Exception as e:
+                    log.warning("mail_triggers_failed", extra={"error": type(e).__name__})
+                await asyncio.sleep(EVERY)
+        finally:
+            for task in self._reading.values():
+                task.cancel()
 
     async def tick(self, now: datetime | None = None) -> int:
-        """Read the folders that are due.
+        """Read the folders that are due, and wait for them.
 
         Returns:
             How many runs were started.
+        """
+        return sum(await asyncio.gather(*await self.look(now)))
+
+    async def look(self, now: datetime | None = None) -> list[asyncio.Task[int]]:
+        """Start to read the folders that are due, each on its own: none waits for a slow one.
+
+        Returns:
+            The readings started.
         """
         now = now or self.workflows.now()
         wanted: set[str] = set()
@@ -181,15 +202,37 @@ class MailTriggers:
                 if _aware(watch.next_at) is None or (_aware(watch.next_at) or now) <= now:
                     due.append((rec, defn, trig, watch))
         await self.repo.forget([w.id for w in known if w.id not in wanted])
-        if not due:
+        started = []
+        for item in due:
+            watch_id = item[3].id
+            if watch_id in self._reading:
+                continue
+            task = asyncio.create_task(self._one(*item, now))
+            self._reading[watch_id] = task
+            task.add_done_callback(lambda _, at=watch_id: self._reading.pop(at, None))
+            started.append(task)
+        return started
+
+    async def _one(
+        self,
+        rec: m.WorkflowRecord,
+        defn: WorkflowDef,
+        trig: Trigger,
+        watch: m.MailWatch,
+        now: datetime,
+    ) -> int:
+        """Read one folder when there is a place for it.
+
+        Returns:
+            How many runs were started.
+        """
+        own = self._gates.setdefault(rec.application_id, asyncio.Semaphore(EACH))
+        try:
+            async with own, self._gate:
+                return await self._locked(rec, defn, trig, watch, now)
+        except Exception as e:
+            log.warning("mail_triggers_failed", extra={"error": type(e).__name__})
             return 0
-        gate = asyncio.Semaphore(TOGETHER)
-
-        async def one(item: tuple[Any, Any, Any, Any]) -> int:
-            async with gate:
-                return await self._locked(*item, now)
-
-        return sum(await asyncio.gather(*(one(x) for x in due)))
 
     async def _locked(
         self,
@@ -211,7 +254,7 @@ class MailTriggers:
             fresh = await self.repo.watch(watch.id)
             if fresh is None or ((at := _aware(fresh.next_at)) is not None and at > now):
                 return 0
-            return await self._poll(rec, defn, trig, fresh, now)
+            return await asyncio.wait_for(self._poll(rec, defn, trig, fresh, now), POLL_SECONDS)
         except Exception as e:
             await self._failed(watch.id, trig, diagnose(e), now)
             return 0

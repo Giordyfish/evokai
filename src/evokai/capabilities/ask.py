@@ -26,6 +26,7 @@ from pydantic_ai_harness.ask_user._types import Questions
 
 from evokai.core.util import utcnow
 from evokai.engine.state import RunState, StopRun
+from evokai.tools import visuals
 
 NO_ONE_TO_ASK = (
     "No person can answer questions in this run: make a reasonable choice and say which one you "
@@ -150,8 +151,12 @@ class EvokaiAskToolset(AskUserToolset[RunState]):
         if not self.can_ask:
             return NO_ONE_TO_ASK
         call_id = ctx.tool_call_id or ""
-        first, rest = questions[0], list(questions[1:])
-        event = event_of(first, call_id, 0)
+        events: list[dict[str, Any]] = []
+        for i, q in enumerate(questions):
+            if (shown := visuals.checked(st.guard, event_of(q, call_id, i))) is None:
+                return visuals.NOT_SHOWN
+            events.append(shown)
+        event, rest = events[0], events[1:]
         st.show(event)
         if st.say is not None:
             st.say(event["question"])
@@ -169,7 +174,15 @@ class EvokaiAskToolset(AskUserToolset[RunState]):
         await self.queue.save({
             "callId": call_id,
             "asked": [{"question": event["question"], "event": event}],
-            "pending": [q.model_dump(mode="json") for q in rest],
+            # As checked: a question is shown later without the model.
+            "pending": [
+                {
+                    "question": e["question"],
+                    "options": [{"label": o} for o in e["options"]],
+                    "multi_select": e["multiple"],
+                }
+                for e in rest
+            ],
         })
         return (
             f"Question 1 of {len(questions)} shown. The person answers each question as a message "

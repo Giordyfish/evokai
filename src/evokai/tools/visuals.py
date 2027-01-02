@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from evokai.guard import TurnGuard
 
 CHART_TYPES = ["bar", "column", "line", "area", "donut", "stacked", "kpi"]
 MAX_POINTS = 24
@@ -263,6 +266,43 @@ ASK_QUESTION_MAX = 2000
 """A guard against a runaway ``ui_ask``, not a length for questions (those are one sentence)."""
 ASK_OPTION_MAX = 200
 """The same guard for an answer (those are a few words)."""
+
+
+NOT_SHOWN = (
+    "Not shown: it repeats your instructions, which the person may not read. Write only what the "
+    "person needs."
+)
+"""What the model reads when a card it wrote repeats its instructions."""
+
+_OWN_WORDS = frozenset({"type", "kind", "state", "unit", "askId"})
+"""Keys of a card whose values are Evokai's own words, not the model's text."""
+
+
+def checked(guard: TurnGuard | None, card: dict[str, Any]) -> dict[str, Any] | None:
+    """A card the model wrote (a question, a chart, a diagram), with the answer's own checks.
+
+    Returns:
+        The card with secrets, identifiers and addresses hidden as the policy says for an answer,
+        or None when it repeats the agent's instructions.
+    """
+    if guard is None:
+        return card
+    said: list[str] = []
+    mask = guard.card_mask
+
+    def clean(v: Any, key: str = "") -> Any:
+        if isinstance(v, dict):
+            return {k: clean(x, k) for k, x in v.items()}
+        if isinstance(v, list):
+            return [clean(x, key) for x in v]
+        if not isinstance(v, str) or not v or key in _OWN_WORDS:
+            return v
+        said.append(v)
+        text, _ = guard.without_links(guard.hide_secrets(v))
+        return mask(text) if mask is not None else text
+
+    out = clean(card)
+    return None if said and guard.component_leaks("\n".join(said)) else out
 
 
 def to_ask(data: dict[str, Any]) -> dict[str, Any] | None:

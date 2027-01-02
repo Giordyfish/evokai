@@ -65,7 +65,8 @@ suit a few sessions; for more, run the model as a server of its own (Piper's HTT
   use every speech engine the deployment offers, voice by voice.
 - Every engine must pass the application's data protection profile (403 `data_protection`).
 - Characters synthesised and seconds transcribed are recorded as usage (kinds `tts` and `stt`) at the catalog's price,
-  and the caps apply before each request (429 `limit`). Browsers only ever see shares of the caps.
+  and the caps apply before each request (429 `limit`). A WebRTC session records both every minute and at its end,
+  and ends when a cap is reached. Browsers only ever see shares of the caps.
 - The text is made speakable and its personal identifiers redacted exactly as a `say` segment is. The application
   setting `speech_redaction: false` speaks e-mails, phone numbers, IBANs and tax codes as written instead (the
   application's own identifiers are still said as they ask).
@@ -177,7 +178,8 @@ A stream with more audio than `EVOKAI_TRANSCRIBE_STREAM_MAX_SECONDS` (300), or o
 `EVOKAI_TRANSCRIBE_STREAM_IDLE_SECONDS` (30) with code `idle` (text messages do not count); at the session token's
 expiry with `expired` and 4401. The close reason is the code.
 A synthesis that takes longer than `EVOKAI_SPEECH_TIMEOUT_SECONDS` (60) ends with an `error` event (`tts_failed`).
-A recording is decoded only up to its maximum length. Engines that transcribe whole utterances (`elevenlabs`, `openai`) stream through their realtime
+A recording is a WAV, MP3, Ogg, WebM, MP4/M4A, FLAC or AAC file with a sample rate from 8 to 192 kHz, and is decoded
+only up to its maximum length. Engines that transcribe whole utterances (`elevenlabs`, `openai`) stream through their realtime
 variants.
 
 ### Speech start and end

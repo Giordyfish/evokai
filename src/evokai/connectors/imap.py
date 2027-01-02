@@ -150,8 +150,8 @@ Factory = Callable[["ImapConfig"], Any]
 
 def _connect(cfg: ImapConfig) -> Any:
     conn = open_imap(cfg.host, cfg.port, tls=cfg.ssl, timeout=cfg.timeout_seconds)
-    user = cfg.username or secret(cfg.username_env, "IMAP connector")
-    conn.login(user, secret(cfg.password_env, "IMAP connector"))
+    user = cfg.username or secret(cfg.username_env, "IMAP connector", host=cfg.host)
+    conn.login(user, secret(cfg.password_env, "IMAP connector", host=cfg.host))
     return conn
 
 

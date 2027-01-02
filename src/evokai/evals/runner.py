@@ -46,6 +46,7 @@ from evokai.evals.checks import (
     run_checks,
     score_of,
 )
+from evokai.guard import secrets
 from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of
 from evokai.llm.catalog import bare
@@ -664,8 +665,9 @@ class EvalService:
     ) -> Ask | None:
         """The calls of the application's judge model, within the eval budget (see ``judge``).
 
-        With ``sources`` it compares answers with what was read: longer replies, and only a model
-        the application's data protection allows.
+        With ``sources`` it compares answers with what was read: longer replies. Only a model the
+        application's data protection allows is asked, and it reads the texts with secrets and
+        personal data hidden as the agent's policy says.
 
         Returns:
             What asks it, or None when the application has no judge model.
@@ -673,13 +675,31 @@ class EvalService:
         name = (app.defaults or {}).get("eval_judge_model")
         if not name or not self.svc.catalog.allowed(str(name)):
             return None
-        if sources and not self.svc.engine._allowed(app, str(name)):
+        if not self.svc.engine._allowed(app, str(name)):
             return None
         svc = self.svc
+
+        async def protected(text: str) -> str:
+            record = await svc.store.agents.active(app.id, agent)
+            guard = svc.guard.turn(
+                app,
+                await svc.agents.effective(app.id, record) if record is not None else None,
+                subject=subject_of(agent),
+                session_id=None,
+                turn_id=None,
+                channel="browser",
+            )
+            text = await guard.protect(secrets.redact(text, known=svc.guard.known_secrets))
+            if guard.extras is not None and text in guard.extras.unchecked:
+                if guard.policy.enforced("pii.model"):
+                    raise ValueError("the personal data could not be checked")
+            await guard.flush()
+            return text
 
         async def ask(prompt: str, content: str) -> str:
             if not await self._budget_left(app):
                 raise EvalLimit()
+            content = await protected(content)
             response = await model_request(
                 svc.models.model(app, str(name)),
                 [

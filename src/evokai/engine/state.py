@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from evokai.core.config import Settings
     from evokai.engine.tools import ToolSpec
     from evokai.guard import TurnGuard
+    from evokai.guard.config import Effective
     from evokai.observability.tracing import Span, Trace
 
 
@@ -120,6 +121,11 @@ class RunState:
     approvals: Any = None
     """Where a call a rule sends to a manager is asked (``evokai.sessions.approvals.Desk``); None
     where nobody can come back to run it (server runs, evaluations): such a call is refused."""
+    can_confirm: bool = True
+    """Whether somebody can be asked to confirm a call. Without it (the application or the shared
+    page does not grant confirmations) no tool that may wait for the person is offered."""
+    also: Effective | None = None
+    """A second policy every tool call must satisfy: a subagent's own, beside its caller's."""
     label: Callable[[str, dict[str, Any]], dict[str, Any]] | None = None
     """The confirmation card of a mutating call (``evokai.tools.labels.confirm_card``)."""
     health: Any = None

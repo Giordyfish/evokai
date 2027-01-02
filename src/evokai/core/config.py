@@ -587,7 +587,8 @@ class Settings(BaseSettings):
     workflows_enabled: bool = True
     """Run workflow steps and schedules in this process (the routes stay on when off)."""
     workflow_workers: int = Field(default=2, ge=1, le=32)
-    """Steps one process runs at the same time."""
+    """Steps one process runs at the same time (two more, for applications that have none under
+    way while these are busy)."""
     workflow_poll_seconds: float = Field(default=1.0, ge=0.05, le=60)
     """How often an idle worker looks for due steps (new steps in this process wake it at once)."""
     workflow_lease_seconds: int = Field(default=60, ge=5, le=3_600)
@@ -597,6 +598,10 @@ class Settings(BaseSettings):
     """How often schedules are checked (each occurrence starts one run, whatever the instances)."""
     workflow_notify_allow: list[str] = Field(default_factory=list)
     """Domains ``notify`` steps may call (a domain allows its subdomains). Empty: notify is off."""
+    workflow_secret_envs: list[str] = Field(default_factory=list)
+    """Environment variables workflows may sign and verify webhooks with, each with the application
+    it belongs to: ``BOOKSHOP_*@bookshop``; without an application it is everybody's. Empty: any
+    variable that is not reserved, but one that another application's workflow uses."""
     workflow_hook_tolerance: int = Field(default=300, ge=30, le=3_600)
     """Seconds an inbound webhook's signed timestamp may differ from now."""
     workflow_durable_agents: bool = False

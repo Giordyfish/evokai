@@ -87,6 +87,14 @@ class Pattern:
         """
         return self._run("search", text)
 
+    def match(self, text: str) -> bool:
+        """Whether it matches the start of a text (``PatternError``: it took too long).
+
+        Returns:
+            True when it does.
+        """
+        return self._run("match", text)
+
     def fullmatch(self, text: str) -> bool:
         """Whether it matches a whole text (``PatternError``: it took too long).
 
