@@ -534,7 +534,7 @@ first one.
   is a set of rules, not a review: read what you publish.
 - **For everyone, or for some**: a skill is for everyone in the gateway, or only for the people whose rules name it (`skills`).
 - **How it arrives** (`install`): `ask`, the default, waits for each person's yes; `auto` installs and updates by itself, and
-  tells the person.
+  tells the person. Who joined before you chose `auto` is asked once on their computer, and until then each skill waits for their yes.
 
 A name has small letters, digits and `-`, at most 64 characters; a skill has at most 50 files besides `SKILL.md` and 1 MB in all.
 Versions are never changed; the last 50 are kept. Applications' own skills are another thing: they stay on the server.

@@ -25,7 +25,7 @@ import secrets
 import sys
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from typing import Any
@@ -40,9 +40,10 @@ from evokai.core.errors import BadRequest, Conflict
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.desktop import company_skills, managed, mcp_servers, profile
+from evokai.desktop.judge import LOCAL
+from evokai.gateway import checks, levels, masking, model_rules
 from evokai.gateway import mcp_servers as decisions
-from evokai.gateway import model_rules
-from evokai.gateway.desktops import MAX_ROWS, PULSE_SECONDS
+from evokai.gateway.desktops import MAX_ROWS, PULSE_SECONDS, SETTINGS
 from evokai.gateway.relay import KEY_HEADER
 from evokai.gateway.rules import (
     SHARED,
@@ -54,9 +55,10 @@ from evokai.gateway.rules import (
     policy,
     shown,
 )
-from evokai.gateway.skills import SkillFile
+from evokai.gateway.skills import SkillFile, digest
 from evokai.gateway.tools import DATA, DOOR, PROVIDERS_OF, TOOLS
 from evokai.guard import SecurityPolicy, pii_files
+from evokai.guard.config import resolve
 from evokai.guard.words import KIND
 from evokai.identity.models import GatewayPerson
 from evokai.protection import DataProtection
@@ -79,6 +81,15 @@ SIGN_IN_SECONDS = 600
 ANSWER_SECONDS = 30
 ANSWER_BYTES = 4_000_000
 """What a server's answer may take and weigh: whoever holds the address decides neither."""
+AGREED = ("supervisor", "skills", "instructions")
+"""What a company's rules may do that a person must have read: a model of its server reads what
+their coding tools do, its skills are installed by themselves, and its own instructions are added to
+every conversation."""
+ALWAYS_HIDDEN = {
+    "modes": {"input.secrets": "enforce", "pii.model": "enforce"},
+    "pii": {"model": {"level": "light"}},
+}
+"""What never leaves for the company's server, whatever its rules hide from the AI."""
 SYSTEM = {"linux": "linux", "win32": "windows", "darwin": "macos"}
 
 
@@ -256,6 +267,71 @@ def checked(said: Any) -> dict[str, Any]:
     return said
 
 
+def disclosed(said: dict[str, Any] | None) -> dict[str, Any]:
+    """What of a company's rules a person must have read (``AGREED``), wherever it is in them.
+
+    Returns:
+        supervisor and skills (whether they are on) and instructions (the texts).
+    """
+    texts: list[str] = []
+    asked = False
+    left: list[Any] = [(said or {}).get(k) for k in ("system", "gateway", "settings", "own")]
+    left.append((said or {}).get(model_rules.SETTING))
+    while left:
+        x = left.pop(0)
+        if isinstance(x, list):
+            left += x
+        if not isinstance(x, dict):
+            continue
+        for k, v in x.items():
+            if k == "instructions" and isinstance(v, str) and v.strip():
+                texts += [v] if v not in texts else []
+            elif k == "supervisor" and isinstance(v, dict) and v.get("mode") in _ASKS:
+                asked = asked or str(v.get("model") or "").partition(":")[0] not in LOCAL
+            else:
+                left.append(v)
+    skills = (said or {}).get("skills")
+    auto = isinstance(skills, dict) and skills.get("install") == "auto"
+    return {"supervisor": asked, "skills": auto, "instructions": texts}
+
+
+_ASKS = ("monitor", "enforce")
+
+
+def mark_of(said: dict[str, Any]) -> str:
+    """Which :func:`disclosed` this is: a yes is for what was on the page.
+
+    Returns:
+        A hash.
+    """
+    return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()
+
+
+def news_of(said: dict[str, Any], agreed: dict[str, Any]) -> list[str]:
+    """What the person has not read yet.
+
+    Args:
+        said: What the rules do (:func:`disclosed`).
+        agreed: What they read.
+
+    Returns:
+        Its names, in ``AGREED`` order; nothing for what is not there any more.
+    """
+    return [k for k in AGREED if said[k] and said[k] != agreed.get(k)]
+
+
+def _same_host(one: str, other: str) -> bool:
+    """Whether two addresses are of one host: what stands before a server may change the rest.
+
+    Returns:
+        True when they are.
+    """
+    try:
+        return urlsplit(one).hostname == urlsplit(other).hostname
+    except ValueError:
+        return False
+
+
 @dataclass
 class SignIn:
     """A sign-in in the browser, from the click to the person's yes."""
@@ -289,6 +365,9 @@ class Company:
         """The MCP servers of the tools here, while the company lists them."""
         self.skills = company_skills.Skills(desk.home)
         self._told: list[str] = []
+        self._unread: list[str] = []
+        self._read: dict[str, dict[str, Any]] = {}
+        """What a person was shown of a server's rules before they joined, by address."""
 
     # What holds now
 
@@ -326,7 +405,9 @@ class Company:
             ``tool``, or ``provider`` when it is their provider that is not enabled). While the
             person decides, only ``ended`` (a name) when a company has just let this computer go,
             and ``invited``
-            (an address) when who manages this computer said which company it belongs to.
+            (an address) when who manages this computer said which company it belongs to. And
+            supervisor, instructions (``disclosed``), news (which of them, or ``skills``, the person
+            has not read yet) and shown (what a yes is about: :meth:`agree`).
         """
         said = self.rules
         if said is None:
@@ -337,7 +418,12 @@ class Company:
             }
             return out or None
         own = GatewayPerson(gw.id, "", "", rules=said["own"])
+        does = disclosed(said)
         return {
+            "supervisor": does["supervisor"],
+            "instructions": does["instructions"],
+            "news": self.news,
+            "shown": mark_of(does),
             "name": said["company"],
             "group": said["group"],
             "person": said["person"],
@@ -352,6 +438,31 @@ class Company:
             "refuses": {t: why for t in TOOLS if (why := _refused(said, own, t))},
             "mcp": self.servers.servers if self.servers is not None else None,
         }
+
+    @property
+    def news(self) -> list[str]:
+        """What the company's rules do and the person has not read (``AGREED``).
+
+        Returns:
+            Its names.
+        """
+        return news_of(disclosed(self.rules), self.state.get("agreed") or {})
+
+    async def agree(self, shown: str) -> None:
+        """The person read what the company's rules do.
+
+        Args:
+            shown: What was on their page (``shown`` of :meth:`view`).
+
+        Raises:
+            Conflict: The rules changed meanwhile, or no company is followed.
+        """
+        async with self._lock:
+            now = disclosed(self.rules)
+            if self.rules is None or mark_of(now) != shown:
+                raise Conflict("The rules changed. Read them again.", code="company_changed")
+            await self._save(agreed=now)
+        await self._skills()
 
     @property
     def host(self) -> str:
@@ -405,16 +516,64 @@ class Company:
         return json.loads(body)
 
     async def judge(self, tool: str, text: str) -> str:
-        """Ask the company's supervisor about an action, its data already hidden.
+        """Ask the company's supervisor about an action.
+
+        Its server gets no personal data and no keys, also where the rules hide nothing from the
+        AI, and the person's own words only once they know it.
 
         Returns:
             The model's answer.
         """
+        text, values = await self._covered(text)
         said = await self._call("POST", *self._link(), "/judge", json={"tool": tool, "text": text})
-        return str(said["answer"])
+        # The answer is JSON, and so is what goes back in it.
+        return masking.TOKEN.sub(
+            lambda m: json.dumps(values[m[0]])[1:-1] if m[0] in values else m[0],
+            str(said["answer"]),
+        )
+
+    async def _covered(self, text: str) -> tuple[str, dict[str, str]]:
+        """A supervisor's question without the person's data.
+
+        Returns:
+            It, and what was hidden now: placeholder to value.
+        """
+        gw = await self.desk._gateway()
+        guard = self.svc.guard
+        policy = resolve(ALWAYS_HIDDEN)
+        key = bytes.fromhex(guard.keyed("gateway-mask", gw.id, await self.desk._key_id()))
+        plan = checks.find_plan(policy, key=key, known=guard.known_secrets)
+        plan = replace(plan or masking.Plan(key, True, frozenset()), words=guard.words)
+        level = levels.open_(policy, chat=True)
+        try:
+            said = json.loads(text)
+        except ValueError:
+            said = text
+        if isinstance(said, dict) and "asked" in said:
+            if "supervisor" in self.news:
+                said["asked"] = ""
+        rows = said if isinstance(said, dict) else {"": text}
+        names = [k for k, v in rows.items() if isinstance(v, str)]
+        texts = [rows[k] for k in names]
+        if level is not None:
+            await level.learn(texts, guard.detector)
+        masker = masking.Masker(plan, level=level)
+        rows |= zip(names, await asyncio.to_thread(masker.texts, texts), strict=True)
+        out = json.dumps(rows, ensure_ascii=False) if isinstance(said, dict) else rows[""]
+        return out, masker.values
 
     async def look(self, url: str, key: str) -> tuple[str, dict[str, Any]]:
-        """Ask a server for a person's rules, before anything changes here.
+        """Ask a server for a person's rules, to show them before anything changes here.
+
+        Returns:
+            The address that answered, and the rules.
+        """
+        at, said = await self._rules(url, key)
+        self._read = {at: disclosed(said)}
+        return at, said
+
+    async def _rules(self, url: str, key: str) -> tuple[str, dict[str, Any]]:
+        """Ask a server for a person's rules.
 
         Returns:
             The address that answered, and the rules.
@@ -486,8 +645,14 @@ class Company:
                 return f"{at}/data/computer?{urlencode(q)}"
         raise CannotJoin("This server has no sign-in for computers.", code="company_signin")
 
-    async def returned(self, state: str, code: str) -> bool:
+    async def returned(self, state: str, code: str, issuer: str = "") -> bool:
         """The browser came back from the company's page.
+
+        Args:
+            state: What this computer gave the page.
+            code: What the page gives back.
+            issuer: The server the page is of; empty from one of an older version. A server that
+                sends the browser on to another one's page would get that one's code.
 
         Returns:
             Whether this computer had asked, and the server gave it its key.
@@ -498,6 +663,10 @@ class Company:
         if not secrets.compare_digest(s.state.encode(), state.encode()):
             return False
         s.state = secrets.token_urlsafe(32)  # once
+        if issuer and not _same_host(issuer, s.server):
+            log.warning("company_sign_in_elsewhere")
+            s.problem = "company_elsewhere"
+            return False
         try:
             said = await self._call(
                 "POST", s.server, "", "/enter", json={"code": code, "verifier": s.verifier}
@@ -565,6 +734,10 @@ class Company:
         """Take up what was left at the last quit, and follow the server again."""
         self.state = await self.svc.store.console_settings.get(SETTING) or {}
         if self.rules is not None:
+            if "agreed" not in self.state:
+                # Joined with a version that did not ask: what works goes on, and they read it now.
+                skills = disclosed(self.rules)["skills"]
+                await self._save(agreed={"skills": skills})
             try:
                 await self._apply()
             except Exception:  # what was applied last is still in the database
@@ -603,7 +776,7 @@ class Company:
         await self.desk.apply()
 
     async def _join(self, url: str, key: str) -> None:
-        at, said = await self.look(url, key)
+        at, said = await self._rules(url, key)
         now = utcnow().isoformat()
         async with self._lock:
             self.not_joined()  # another click, while the server answered
@@ -619,6 +792,7 @@ class Company:
                 seen=now,
                 rows=now,
                 events=now,
+                agreed=self._read.pop(at, {}),
                 own={
                     "gateway": {k: getattr(gw, k) for k in KEPT},
                     "system": policies.system().content().stored(),
@@ -683,7 +857,8 @@ class Company:
             said = lowered(said)
         gw = await self.desk._gateway()
         apps = self.svc.store.applications
-        settings = {**said["settings"], "personal": False, "contact": said["contact"]}
+        settings = {k: v for k, v in said["settings"].items() if k in SETTINGS}
+        settings |= {"personal": False, "contact": said["contact"]}
         if on_models := said.get(model_rules.SETTING):
             settings[model_rules.SETTING] = on_models
         if shared := (gw.gateway or {}).get(SHARED):
@@ -718,8 +893,16 @@ class Company:
                 await asyncio.to_thread(self.keeper.restore)
         except Exception:  # a file nobody foresaw: the other rules hold all the same
             log.exception("mcp_servers_not_read")
+            if self.servers is None and self.rules is not None and not ended:
+                # What was blocked the last time still is, also after a new start.
+                was = self.state.get("blocked_servers") or {}
+                self.svc.gateway.blocked_servers = {t: frozenset(n) for t, n in was.items()}
+                return
         self.svc.gateway.blocked_servers = self.servers.names if self.servers else {}
         self.svc.gateway.allowed_servers = self.servers.allowed if self.servers else {}
+        names = {t: sorted(n) for t, n in self.svc.gateway.blocked_servers.items()}
+        if self.rules is not None and not ended and names != self.state.get("blocked_servers", {}):
+            await self._save(blocked_servers=names)
 
     async def fetch_skill(self, name: str, version: int) -> list[dict[str, str]]:
         """The files of a company skill, from its server.
@@ -749,14 +932,22 @@ class Company:
         except (httpx.HTTPError, Revoked) as e:
             raise CannotJoin("The server cannot be reached.", code="company_unreachable") from e
 
-    async def install_skill(self, name: str, version: int) -> None:
+    async def install_skill(self, name: str, version: int, sha256: str) -> None:
         """Write a skill after the person's yes.
 
+        Args:
+            name: The skill.
+            version: The version they read.
+            sha256: The hash of what they read: a server may give other files under that version.
+
         Raises:
+            Conflict: It is not what the company offers now.
             BadRequest: A folder cannot be written.
         """
         async with self._lock:
             files = await self.skill_files(name, version)
+            if digest(files) != sha256:
+                raise Conflict("The company offers other files now.", code="skill_changed")
             try:
                 await asyncio.to_thread(self.skills.install, name, files)
             except OSError as e:
@@ -773,7 +964,9 @@ class Company:
             if self.rules is None:
                 return
             try:
-                await self.skills.follow(self.rules.get("skills"), self.fetch_skill)
+                await self.skills.follow(
+                    self.rules.get("skills"), self.fetch_skill, agreed="skills" not in self.news
+                )
             except Exception:  # a folder nobody foresaw: the rules hold all the same
                 log.exception("company_skills_not_followed")
             news = self.skills.view()["news"]
@@ -865,6 +1058,9 @@ class Company:
             await self._apply()  # a choice made here meanwhile gives way too
         await self._skills()
         if changed:
+            before, self._unread = self._unread, self.news
+            if set(self._unread) - set(before):
+                self.desk.window.say("company")
             await self.desk.apply()
 
     async def _reach(self, follow: Callable[[str, str], Awaitable[None]]) -> None:
@@ -926,7 +1122,7 @@ class Company:
                 json={
                     "state": state,
                     "rows": [_row(r) for r in rows],
-                    "events": [_event(e) for e in events],
+                    "events": [said for e in events if (said := _event(e))],
                 },
             )
             # The last one is sent again the next time: the server keeps it once.
@@ -1008,16 +1204,20 @@ def _row(r: m.GatewayRequest) -> dict[str, Any]:
     }
 
 
-def _event(e: m.SecurityEvent) -> dict[str, Any]:
+def _event(e: m.SecurityEvent) -> dict[str, Any] | None:
     """What a rule did, as the server takes it: kinds and counts.
 
     Returns:
-        The event.
+        The event; None when only the person's own words are in it, which are not the company's.
     """
     details = e.details or {}
     types = details.get("types")
     if not isinstance(types, dict):
         types = {"secret": int(details["count"])} if details.get("count") else {}
+    elif KIND in types:
+        types = {k: v for k, v in types.items() if k != KIND}
+        if not types:
+            return None
     return {
         "id": e.id.replace("-", ""),
         "at": _iso(e.created_at),

@@ -277,8 +277,12 @@ async def test_through_the_program(desk: Desk, monkeypatch: pytest.MonkeyPatch) 
     shown = await desk.get("/skills/release?version=1")
     assert shown["runs"]["scripts"] == ["scripts/go"] and shown["files"][0]["path"] == "SKILL.md"
     assert not folder.exists()
-    await desk.put("/skills/release", {"version": 2}, status=409)  # not the one they read
-    view = await desk.put("/skills/release", {"version": 1})
+    await desk.put(
+        "/skills/release", {"version": 2, "sha256": sha}, status=409
+    )  # not the one they read
+    other = {"version": 1, "sha256": digest(made(extra="Other files.\n"))}
+    await desk.put("/skills/release", other, status=409)
+    view = await desk.put("/skills/release", {"version": 1, "sha256": shown["sha256"]})
     assert view["items"][0]["state"] == "installed" and (folder / "release/SKILL.md").exists()
     r = await desk.client.delete("/agent/v1/desktop/company", headers=desk.operator)
     assert r.status_code == 200 and not (folder / "release").exists()

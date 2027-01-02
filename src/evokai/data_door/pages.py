@@ -701,7 +701,9 @@ class Pages:
             return who
         await self._form(request, who.id, f"computer:{request.url.query}")
         code = await self.svc.store.desktops.code(self.svc.shared, who.person.key_id, challenge)
-        return RedirectResponse(f"{_back(port)}?{urlencode({'state': state, 'code': code})}", 303)
+        # Who gives the code: the computer hands it to nobody else.
+        said = {"state": state, "code": code, "iss": self.door.public(request)}
+        return RedirectResponse(f"{_back(port)}?{urlencode(said)}", 303)
 
     # A message a control stopped
 

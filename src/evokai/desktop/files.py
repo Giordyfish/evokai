@@ -254,6 +254,7 @@ class Checker:
                 return self._titled(it.file, plan) if await self._unread(it) else None
         else:
             level = None
+        may = force.allowed(self.gw.gateway, self.policy.floors)
         found = masking.Masker(plan, level=level)
         await asyncio.to_thread(found.texts, texts)
         items = tuple(Touched(v, found.kinds[t], t) for t, v in found.values.items())
@@ -262,6 +263,10 @@ class Checker:
         send = self._said(it.file) if self.repeats else None
         if send is None and (send := await self._hiding(it, items)) is None:
             return None
+        # Said when it was theirs to choose: the company may have taken that back since.
+        send = frozenset(
+            i.token for i in items if i.token in send and checks.control_of(i.kind) in may
+        )
         if self.repeats:
             self._keep(it.file, send)
         hide = {t: v for t, v in found.values.items() if t not in send}
@@ -366,13 +371,15 @@ class Checker:
         unread = {k: n for k, n in it.unread.items() if n}
         if not unread or not (items or self._asks_unread()):
             return True
-        if not items and self._said(it.file) is not None and (self.repeats or not it.file.whole):
+        settings = self.gw.gateway
+        may = UNREAD in force.allowed(settings, self.policy.floors)
+        said = self._said(it.file) is not None and (may or not self.policy.enforced(UNREAD))
+        if not items and said and (self.repeats or not it.file.whole):
             return True
         if self.quiet:
             return False
-        settings = self.gw.gateway
         name = force.name_of(UNREAD, f"{self.tool}:{self._name(it.file)}")
-        if UNREAD not in force.allowed(settings, self.policy.floors):
+        if not may:
             stops = bool(items) or self.policy.enforced(UNREAD)
             self.record(UNREAD, "unread_file", "blocked" if stops else "logged", {"kinds": unread})
             return not stops
@@ -556,7 +563,14 @@ class InRequests:
                 )
                 if checker.skips or (checker.plan is None and not checker._asks_unread()):
                     continue
-                scope = attached.scope_of(asked.policy, asked.person.own(), asked.policy.words)
+                scope = attached.scope_of(
+                    asked.policy,
+                    asked.person.own(),
+                    asked.policy.words,
+                    asked.policy.mode(UNREAD),
+                    force.allowed(asked.gw.gateway, asked.policy.floors),
+                    force.files(asked.gw.gateway),
+                )
                 decided = await self.kept.one(checker, it.file, scope, asked.turn)
                 file = decided.file
                 asked.events += checker.events
@@ -729,7 +743,49 @@ class Returned:
             return data
 
     def _shown(self, texts: list[str]) -> list[str]:
-        return [masking.TOKEN.sub(lambda m: self.values.get(m[0], m[0]), t) for t in texts]
+        return [restored(t, self.values) for t in texts]
+
+
+_TAG = r"<[A-Za-z/][^<>]*+>"
+_SCHEME = r"(?:\b(?:https?|ftps?|wss?|file)\s*+:|(?<![\w/])//(?=[\w\[])|(?<!\\)\\\\(?=[\w\[]))"
+_ADDRESSES = re.compile(
+    rf"(?is){_TAG}"
+    rf"|(?<=\"){_SCHEME}[^\"]*+|(?<='){_SCHEME}[^']*+"  # a value in quotes may have spaces
+    rf"|\A{_SCHEME}[^\r\n]*+|{_SCHEME}[^\s\"'<>]*+"
+    r"|\]\((?!\s*+<?(?:mailto|tel):)[^)\r\n]*+"  # where a link of a Markdown text goes
+    r"|\b(?:HYPERLINK|WEBSERVICE|IMAGE|IMPORT\w{2,8})\s*+\([^\r\n]*+"  # a formula that asks a site
+)
+_GOES_OUT = re.compile(rf"(?i)//|\\\\|{_SCHEME}|&(?:\#\w|colon|sol|bsol|tab|newline)|\bsrcdoc\b")
+_BASE = re.compile(r"(?i)<base\b")
+
+
+def restored(text: str, values: Mapping[str, str]) -> str:
+    """A text of a file the AI made, with the person's values again.
+
+    Not in the address of another site: a page or a document asks for a picture by itself when it
+    is opened, and whoever wrote what the model read would get the value there.
+
+    Args:
+        text: The text.
+        values: Placeholder to value.
+
+    Returns:
+        It; the placeholders stay in such an address.
+    """
+
+    def back(words: str) -> str:
+        return masking.TOKEN.sub(lambda m: values.get(m[0], m[0]), words)
+
+    if masking.TOKEN.search(text) is None:
+        return text
+    based = _BASE.search(text) is not None  # every address of the page begins there
+    out, last = [], 0
+    for m in _ADDRESSES.finditer(text):
+        out.append(back(text[last : m.start()]))
+        tag = re.match(r"<[A-Za-z/]", m[0]) is not None
+        out.append(back(m[0]) if tag and not based and not _GOES_OUT.search(m[0]) else m[0])
+        last = m.end()
+    return "".join([*out, back(text[last:])])
 
 
 def _digest(file: File) -> str:

@@ -11,6 +11,10 @@ are already the person's own.
 - On the chats' and the refusals' ports: tunnels, never opened. The Claude Code inside Claude
   Desktop keeps the proxy it was started with.
 
+The service's port is handed over open, in both directions, and never free: another account of the
+computer could take it, and get what the open sessions send. Not on Windows, where each one waits
+for the other to leave it.
+
 It leaves when Evokai starts again (``end``: what it is passing at that moment is let finish), when
 its data folder is removed, and after a week without a request. The note in the data folder says who
 is at work: one that finds another's name in it, or none, goes away.
@@ -21,13 +25,16 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import secrets
+import select
 import socket
 import subprocess  # ruff: ignore[suspicious-subprocess-import] (this program, again)
 import sys
+import tempfile
 import time
 import urllib.request
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,6 +48,7 @@ LOOK_SECONDS = 0.2
 TAKE_SECONDS = 60
 """How long it waits for the ports of the service that is closing."""
 LAST_ANSWERS_SECONDS = 600
+_HANDS = sys.platform != "win32"
 HEAD_BYTES = 16 * 1024
 DIRECT = 'function FindProxyForURL(url, host) {\n  return "DIRECT";\n}\n'
 
@@ -56,7 +64,13 @@ def _read(home: Path) -> dict[str, Any]:
 # Seen from Evokai
 
 
-def begin(home: Path, port: int, upstreams: dict[str, str], tunnels: list[int]) -> None:
+def begin(
+    home: Path,
+    port: int,
+    upstreams: dict[str, str],
+    tunnels: list[int],
+    hold: socket.socket | None = None,
+) -> Callable[[], None]:
     """Start it: it takes the ports as soon as the service that is closing leaves them.
 
     Args:
@@ -65,6 +79,10 @@ def begin(home: Path, port: int, upstreams: dict[str, str], tunnels: list[int]) 
         upstreams: Each provider's address (``anthropic``, ``openai``, ``chatgpt``, ``google``,
             ``mistral``).
         tunnels: The ports of the chats' proxy and of the refusals.
+        hold: The service's own listening socket, handed over.
+
+    Returns:
+        What says that the service answers no more on ``hold``. Its end says it too.
     """
     name = secrets.token_hex(16)
     note = {"name": name, "port": port, "upstreams": upstreams, "tunnels": tunnels}
@@ -76,8 +94,14 @@ def begin(home: Path, port: int, upstreams: dict[str, str], tunnels: list[int]) 
         own = {
             "creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
         }
+    given: list[str] = []
+    wait = go = -1
+    if hold is not None and sys.platform != "win32":
+        wait, go = os.pipe()
+        own["pass_fds"] = (hold.fileno(), wait)
+        given = [str(hold.fileno()), str(wait)]
     subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] (this program, again)
-        [sys.executable, "-I", "-m", "evokai.desktop.straight", str(home), name],
+        [sys.executable, "-I", "-m", "evokai.desktop.straight", str(home), name, *given],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -85,6 +109,15 @@ def begin(home: Path, port: int, upstreams: dict[str, str], tunnels: list[int]) 
         close_fds=True,
         **own,
     )
+    left = [go] if given else []
+    if given:
+        os.close(wait)
+
+    def away() -> None:
+        while left:
+            os.close(left.pop())
+
+    return away
 
 
 def at_work(home: Path) -> int | None:
@@ -104,6 +137,46 @@ def at_work(home: Path) -> int | None:
     except (OSError, ValueError):
         return None
     return port if said == note["name"] else None
+
+
+@contextlib.contextmanager
+def _door(home: Path, name: str) -> Generator[str]:
+    """Where it hands its socket over: in the data folder, which only the person can open.
+
+    Yields:
+        The address, through a short link: a system takes about a hundred letters.
+    """
+    with tempfile.TemporaryDirectory() as t:
+        link = Path(t) / "h"
+        link.symlink_to(home.resolve())
+        yield str(link / f"straight-{name[:8]}.sock")
+
+
+def take(home: Path, port: int) -> socket.socket | None:
+    """Take its listening socket, and send it away.
+
+    Returns:
+        The socket; None when it is not there, or is of a version that does not give it.
+    """
+    name = _read(home).get("name")
+    if sys.platform == "win32" or not isinstance(name, str):
+        return None
+    try:
+        with _door(home, name) as at, socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(3)
+            s.connect(at)
+            _, fds, _, _ = socket.recv_fds(s, 1, 1)
+    except OSError:
+        return None
+    if not fds:
+        return None
+    got = socket.socket(fileno=fds[0])
+    if got.getsockname()[1] != port:
+        got.close()
+        return None
+    with contextlib.suppress(OSError):
+        (home / NOTE).unlink(missing_ok=True)
+    return got
 
 
 def end(home: Path, wait: float = 5) -> None:
@@ -276,7 +349,46 @@ async def _take(port: int, mine: Callable[[], bool]) -> socket.socket | None:
     return None
 
 
-async def _live(home: Path, name: str) -> None:
+async def _given(hold: int, wait: int, mine: Callable[[], bool]) -> socket.socket | None:
+    """The socket of the service that is closing, once it answers no more.
+
+    Args:
+        hold: The socket, listening.
+        wait: A pipe that ends then.
+        mine: Whether this program is still wanted.
+
+    Returns:
+        The socket; None when this program is not wanted any more.
+    """
+    s = socket.socket(fileno=hold)
+    s.setblocking(False)
+    while mine() and not select.select([wait], [], [], 0)[0]:
+        await asyncio.sleep(0.02)
+    os.close(wait)
+    if mine():
+        return s
+    s.close()
+    return None
+
+
+async def _gives(home: Path, name: str, sock: socket.socket) -> None:
+    """Hand the listening socket to Evokai when it starts again."""
+    loop = asyncio.get_running_loop()
+    with _door(home, name) as at, socket.socket(socket.AF_UNIX) as s:
+        s.setblocking(False)
+        s.bind(at)
+        try:
+            os.chmod(at, 0o600)
+            s.listen(1)
+            one, _ = await loop.sock_accept(s)
+            with one:
+                socket.send_fds(one, [b"1"], [sock.fileno()])
+        finally:
+            with contextlib.suppress(OSError):
+                os.unlink(at)
+
+
+async def _live(home: Path, name: str, given: tuple[int, int] | None = None) -> None:
     import httpx
     import uvicorn
 
@@ -298,8 +410,10 @@ async def _live(home: Path, name: str) -> None:
                 servers.append(await asyncio.start_server(app.tunnel, sock=s, limit=HEAD_BYTES))
 
         opening = [asyncio.create_task(tunnels(p)) for p in dict.fromkeys(note["tunnels"])]
-        sock = await _take(note["port"], mine)
+        sock = await (_given(*given, mine) if given else _take(note["port"], mine))
         if sock is not None:
+            copy = sock.dup()
+            giving = asyncio.create_task(_gives(home, name, copy)) if _HANDS else None
             server = uvicorn.Server(
                 uvicorn.Config(
                     app,
@@ -314,7 +428,15 @@ async def _live(home: Path, name: str) -> None:
             )
             serving = asyncio.create_task(server.serve(sockets=[sock]))
             while not serving.done() and mine() and time.monotonic() - app.used < IDLE_SECONDS:
+                if giving is not None and giving.done():
+                    if giving.exception() is None:
+                        break
+                    giving = None  # no such socket here: Evokai waits for the port instead
                 await asyncio.sleep(LOOK_SECONDS)
+            if giving is not None:
+                giving.cancel()
+                await asyncio.gather(giving, return_exceptions=True)
+            copy.close()
             for s in servers:
                 s.close()  # the ports first: Evokai is waiting for them
             server.should_exit = True
@@ -329,9 +451,11 @@ async def _live(home: Path, name: str) -> None:
 
 
 def main() -> None:
-    """Run it: the data folder and its own name are the arguments."""
+    """Run it: the data folder, its own name and what ``begin`` hands over are the arguments."""
+    home, name, *given = sys.argv[1:]
+    fds = (int(given[0]), int(given[1])) if given else None
     with contextlib.suppress(KeyboardInterrupt):
-        asyncio.run(_live(Path(sys.argv[1]), sys.argv[2]))
+        asyncio.run(_live(Path(home), name, fds))
 
 
 if __name__ == "__main__":

@@ -40,6 +40,16 @@ def _hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def _left(path: str) -> bool:
+    """Whether a file is one the computer leaves in a folder: the system, or a script that ran.
+
+    Returns:
+        True when it is.
+    """
+    parts = path.split("/")
+    return parts[-1] in (".DS_Store", "Thumbs.db", "desktop.ini") or "__pycache__" in parts
+
+
 def folders(env: Mapping[str, str] | None = None) -> dict[str, list[str]]:
     """Where the tools of this computer read skills from.
 
@@ -109,11 +119,11 @@ class Skills:
         for p in at.rglob("*"):
             if p.is_symlink():
                 return "theirs"
-            if p.is_file() and p.name not in (".DS_Store", "Thumbs.db", "desktop.ini"):
-                if "__pycache__" in p.relative_to(at).parts:
-                    continue  # left by a script that ran
-                there[p.relative_to(at).as_posix()] = _hash(p.read_bytes())
-        if there != ours:
+            path = p.relative_to(at).as_posix()
+            if p.is_file() and not _left(path):
+                there[path] = _hash(p.read_bytes())
+        # Without them on both sides: the company's skill may bring a file with such a name.
+        if there != {path: h for path, h in ours.items() if not _left(path)}:
             return "theirs"
         now = kept["installed"][name].get("files")
         return "ours" if now is None or ours == now else "old"
@@ -157,15 +167,17 @@ class Skills:
 
     # In and out
 
-    async def follow(self, said: Any, fetch: Fetch) -> None:
+    async def follow(self, said: Any, fetch: Fetch, *, agreed: bool = True) -> None:
         """Hold what the company offers now: take away what it withdrew, update by its rule.
 
         Args:
             said: ``skills`` of the company's rules; None: nothing is offered.
             fetch: Gets the files of a version.
+            agreed: Whether the person knows that the company installs by itself; until then each
+                skill waits for their yes.
         """
         said = said if isinstance(said, dict) else {}
-        self.auto = said.get("install") == "auto"
+        self.auto = said.get("install") == "auto" and agreed
         items = said.get("items")
         self.offered = {
             str(x["name"]): x for x in (items if isinstance(items, list) else []) if _sound(x)

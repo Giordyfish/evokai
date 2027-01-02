@@ -87,6 +87,7 @@ from evokai.gateway.proxy.texts import Texts, unasked
 from evokai.gateway.service import GatewayPerson
 from evokai.gateway.tools import tool_of
 from evokai.guard import attached, documents
+from evokai.guard.words import KIND
 
 log = logging.getLogger("evokai.desktop")
 
@@ -1247,11 +1248,15 @@ class OnePerson(ProxyService):
             return self.texts(who.gw).refusal("pii.model")
         events, record = checks.event_rows(who.gw.id, who.person.shown, provider, "")
         for control in force.VALUES:
-            some = sorted({k for k in kinds.values() if checks.control_of(k) == control})
+            some = sorted({
+                k for k in kinds.values() if checks.control_of(k) == control and k != KIND
+            })
             if not some:
                 continue
             named = {"types" if control == "pii.model" else "rules": some}
             record(control, min(some), "redacted", named)
+        if KIND in kinds.values():  # apart: they are the person's own, and no company's
+            record(checks.control_of(KIND), KIND, "redacted", {})
         await self._keep(req, found.text, who, who.gw, events)
         if texts == found.data.texts:
             return None
