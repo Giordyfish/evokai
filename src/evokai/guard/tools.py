@@ -33,7 +33,7 @@ _HOSTLIKE = re.compile(
 )
 """A value that is a host without a scheme: ``www.example.com``, ``example.com/path``,
 ``example.com:8080``, ``//example.com``, an IP address (not a file name)."""
-_A_HOST = re.compile(r"[^\s/@]+(?:\.[^\s/@]+)+\Z")
+_A_HOST = re.compile(r"(?=[^\s/@]+\Z).+?\..")
 _NAMES_A_HOST = re.compile(
     r"(?:^|_)(?:url|uri|href|link|host|hostname|domain|endpoint|server|site|webhook|proxy|origin"
     r"|base_url|callback)s?(?:$|_)"

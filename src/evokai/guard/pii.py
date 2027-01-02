@@ -141,7 +141,8 @@ _BESIDE = 30
 _BREAK = r"\s\"'`,;:<>(){}|=\[\]"
 _LEFT = re.compile(rf"[^{_BREAK}]*\Z")
 _RIGHT = re.compile(rf"[^{_BREAK}]*")
-_IN_A_PATH = re.compile(r"[^\W\d_][^/\\]*[/\\]|[/\\][^/\\]*[^\W\d_]")
+_SLASH = re.compile(r"[/\\]")
+_LETTER = re.compile(r"[^\W\d_]")
 _OF_PEOPLE = re.compile(
     r"(?:\A|[/\\])(?:clienti?|customers?|clients?|utent[ei]|users?|people|persone|contatt[oi]"
     r"|contacts?|rubrica|pazienti?|patients?|tel|telefon[oi]|(?:tele)?phones?|mobile|cell\w*|fax"
@@ -183,7 +184,8 @@ def in_a_name(before: str, value: str, after: str) -> bool:
     # A slash or two also divide a name from its number: «Rossi/333...», «Rossi/333.../Milano».
     path = f"{a}0{b}"
     whole = path[0] in "/\\.~" or "://" in path or len(re.findall(r"[/\\]+", path)) > 2
-    return whole and not _OF_PEOPLE.search(a) and _IN_A_PATH.search(path) is not None
+    named = _SLASH.search(path) is not None and _LETTER.search(path) is not None
+    return whole and not _OF_PEOPLE.search(a) and named
 
 
 def _among_numbers(before: str, value: str, after: str) -> bool:

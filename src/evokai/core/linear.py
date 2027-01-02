@@ -28,7 +28,7 @@ MAX_SLOW_TEXT = 20_000
 """The longest text a pattern RE2 cannot run is tried on."""
 MAX_LETTERS = 200_000
 """The longest text with other letters than English ones whose classes are read right."""
-_PARTS = re.compile(r"(?s)\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$")
+_PARTS = re.compile(r"(?s)\\.|\[\^?\]?(?:\\.|[^\]\\])*+(?:\]|\Z)|\$")
 _CLASSES = re.compile(r"(?s)\\(?:([wWbBdDsS])|.)")
 
 
