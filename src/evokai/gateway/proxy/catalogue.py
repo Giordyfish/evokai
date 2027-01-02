@@ -276,7 +276,8 @@ def pac(
         "// everything else direct.",
         *_table(services),
         "function FindProxyForURL(url, host) {",
-        "  host = host.toLowerCase();",
+        # The dot that ends a full name is not a way around the proxy.
+        '  host = host.toLowerCase().replace(/\\.$/, "");',
     ]
     if any(r == https_only for _, r in exact + domains):
         lines.append('  var https = shExpMatch(url, "https:*");')
@@ -284,7 +285,7 @@ def pac(
     lines += [f'  if (dnsDomainIs(host, "{name}")) return {r};' for name, r in domains]
     if services:
         lines += [
-            '  for (var name = host.replace(/\\.$/, ""); name; ) {',
+            "  for (var name = host; name; ) {",
             f'    if (ais[name] === 1) return "PROXY {refuser or address}";',
             "    if (ais[name] === 0) break;",
             '    var dot = name.indexOf(".");',

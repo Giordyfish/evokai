@@ -190,8 +190,13 @@ def material(value: str | None, what: str) -> bytes:
         return text.replace("\\n", "\n").encode()
     try:
         return Path(text).expanduser().read_bytes()
-    except OSError as e:
-        raise CaError(f"{what}: cannot read {text} ({type(e).__name__})") from e
+    except (OSError, ValueError, RuntimeError) as e:
+        # Never what it holds, nor the error that quotes it: it may be the key itself, badly
+        # written, and this ends in the logs.
+        raise CaError(
+            f"{what}: neither a PEM (it begins with -----BEGIN) nor a file that can be read "
+            f"({type(e).__name__})"
+        ) from None
 
 
 def certificates(pem: bytes) -> list[x509.Certificate]:
