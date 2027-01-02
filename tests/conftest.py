@@ -664,6 +664,34 @@ def pytest_configure(config: pytest.Config) -> None:
     _bounded_loop_close()
 
 
+_memories: dict[str, list[Any]] = {}
+"""The memories of each module that remembers functions, by its name."""
+
+
+def _memories_of(module: str) -> list[Any]:
+    if module not in _memories:
+        values = vars(sys.modules[module]).items()
+        _memories[module] = [
+            getattr(v, "cache_clear", None) or v.clear
+            for k, v in values
+            if hasattr(v, "cache_clear") or (isinstance(v, dict) and k.endswith("_cache"))
+        ]
+    return _memories[module]
+
+
+def pytest_runtest_logfinish() -> None:
+    """Let go of the test's service.
+
+    FastMCP and what it uses remember the functions of their tools, and with them every service a
+    test started: after some hundred tests Python stopped for seconds to go through ten million
+    objects, in the middle of whatever was being timed.
+    """
+    for module in list(sys.modules):
+        if module.startswith(("fastmcp.", "uncalled_for.")):
+            for clear in _memories_of(module):
+                clear()
+
+
 @pytest.fixture
 async def env(tmp_path: Path) -> AsyncIterator[Env]:
     async with make_env(tmp_path) as e:

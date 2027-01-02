@@ -276,3 +276,20 @@ def test_each_is_counted_however_it_is_written() -> None:
 def test_yaml_is_read_by_the_shared_reader() -> None:
     with pytest.raises(yamls.YamlError):
         yamls.load(_bomb("x"))
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_a_pause_in_the_middle_does_not_refuse_a_good_schema(
+    monkeypatch: pytest.MonkeyPatch, remote: bool
+) -> None:
+    clock, pauses = [0.0], [30.0]
+
+    def spent() -> float:
+        # Python stops once for half a minute, as when it cleans its memory.
+        clock[0] += pauses.pop() if pauses and clock[0] else 0.000_001
+        return clock[0]
+
+    monkeypatch.setattr(schemas.time, "thread_time", spent)
+    schema = {"type": "object", "properties": {f"pause_{remote}": {"type": "string"}}}
+    (schemas.check_remote if remote else schemas.check)(schema)
+    assert not pauses

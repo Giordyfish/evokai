@@ -59,19 +59,40 @@ class _Late(Exception):
 
 
 _until: ContextVar[float] = ContextVar("evokai_schema_until")
-"""When the schema at work must have ended."""
+"""When the schema at work must have ended, in the time this thread has worked."""
 _remote: ContextVar[bool] = ContextVar("evokai_schema_remote", default=False)
 """Whether the schema at work is a remote server's."""
 
 
 def _in_time() -> None:
-    if time.monotonic() > _until.get():
+    if time.thread_time() > _until.get():
         raise _Late
+
+
+class _TooSlow(SchemaError):
+    """The schema took longer than it may."""
+
+
+def _within[T](work: Callable[[], T], seconds: float, *, remote: bool) -> T:
+    """Do the work in its time, which is this thread's own: a busy computer is no fault of a schema.
+
+    What is late is tried once more. Python may stop to clean its memory in the middle of a schema
+    that costs nothing, and would do so again only much later.
+
+    Returns:
+        What the work returns. :class:`SchemaError` when it is late twice.
+    """
+    try:
+        with _budget(seconds, remote=remote):
+            return work()
+    except _TooSlow:
+        with _budget(seconds, remote=remote):
+            return work()
 
 
 @contextmanager
 def _budget(seconds: float, *, remote: bool) -> Generator[None]:
-    until = _until.set(time.monotonic() + seconds)
+    until = _until.set(time.thread_time() + seconds)
     whose = _remote.set(remote)
     try:
         yield
@@ -323,12 +344,13 @@ def _run(kind: Any, schema: Any, value: Any) -> list[ValidationError]:
         The errors.
 
     Raises:
-        SchemaError: Something did.
+        _TooSlow: The time was over.
+        SchemaError: Something else did.
     """
     try:
         return list(kind(schema, registry=Registry()).iter_errors(value))
     except _Late:
-        raise SchemaError("the schema takes too long to apply") from None
+        raise _TooSlow("the schema takes too long to apply") from None
     except SchemaError:
         raise
     except Exception as e:
@@ -351,8 +373,7 @@ def check(schema: Any) -> None:
 
     :class:`SchemaError` when it is not a valid schema, or refers to another document.
     """
-    with _budget(OWN_SECONDS, remote=False):
-        _well_formed(_OWN, schema)
+    _within(lambda: _well_formed(_OWN, schema), OWN_SECONDS, remote=False)
 
 
 def errors(schema: dict[str, Any], value: Any) -> list[ValidationError]:
@@ -363,8 +384,7 @@ def errors(schema: dict[str, Any], value: Any) -> list[ValidationError]:
         cannot be applied, or takes too long.
     """
     _only_local(schema)
-    with _budget(OWN_SECONDS, remote=False):
-        return _sorted(_run(_OWN, schema, value))
+    return _sorted(_within(lambda: _run(_OWN, schema, value), OWN_SECONDS, remote=False))
 
 
 def remote_errors(schema: Any, value: Any) -> list[ValidationError]:
@@ -382,8 +402,7 @@ def remote_errors(schema: Any, value: Any) -> list[ValidationError]:
         cannot be used (see :func:`check_remote`).
     """
     check_remote(schema)
-    with _budget(SECONDS, remote=True):
-        return _sorted(_run(_REMOTE, schema, value))
+    return _sorted(_within(lambda: _run(_REMOTE, schema, value), SECONDS, remote=True))
 
 
 def check_remote(schema: Any) -> None:
@@ -402,8 +421,7 @@ def check_remote(schema: Any) -> None:
     why = _verdicts.get(key)
     if why is None:
         try:
-            with _budget(SECONDS, remote=True):
-                _well_formed(_REMOTE, schema)
+            _within(lambda: _well_formed(_REMOTE, schema), SECONDS, remote=True)
             why = ""
         except SchemaError as e:
             why = str(e)
