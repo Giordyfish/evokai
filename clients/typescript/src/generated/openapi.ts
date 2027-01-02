@@ -209,6 +209,8 @@ export interface paths {
          *
          *     Raises:
          *         BadRequest: Not a version of this agent (``unknown_version``).
+         *         Forbidden: A version with another security policy than the one in production, by somebody
+         *             who does not own the application: tools act for real in test too.
          */
         put: operations["set_test_agent_v1_admin_agents__agent__environments_test_put"];
         post?: never;
@@ -794,6 +796,8 @@ export interface paths {
          *     Returns:
          *         id, name, description, before (the old name, when renamed) and references.
          *
+         *     Another name for an agent with a security policy of its own is for owners (403 ``role``).
+         *
          *     Raises:
          *         NotFound: Unknown agent (``unknown_agent``).
          */
@@ -1342,7 +1346,8 @@ export interface paths {
          *         The channel, as in the list.
          *
          *     Raises:
-         *         BadRequest: An invalid name or configuration (or a secret in clear).
+         *         BadRequest: An invalid name or configuration (or a secret in clear), an environment
+         *             variable that is not for this channel, or an address that may not be called.
          *         NotFound: The application is gone.
          */
         put: operations["put_channel_agent_v1_admin_channels__kind___name__put"];
@@ -2330,11 +2335,16 @@ export interface paths {
          * Add Person
          * @description Give a person their personal gateway key (operators). The key is shown only now.
          *
+         *     What an owner set for a person goes with them: a new key at the same address has the rules
+         *     and the profiles of their last one. Where owners set rules for single people, a key without an
+         *     address could be anybody's, so an owner makes it. An e-mail (or a label that is one) that has
+         *     a live key already, on this gateway or another, is refused (409, ``email_taken``).
+         *
          *     Returns:
          *         id, label, email, key.
          *
          *     Raises:
-         *         Conflict: The e-mail already has a live key, on this gateway or another.
+         *         BadRequest: An operator gives no address on a gateway with rules for single people.
          */
         post: operations["add_person_agent_v1_admin_gateways__gateway_id__people_post"];
         delete?: never;
@@ -2370,15 +2380,17 @@ export interface paths {
          * Change Person
          * @description Change a person's name, work e-mail or rules; their key stays the same.
          *
-         *     Operators change the name and the e-mail, owners the rules (a part of the policy).
+         *     Operators change the name and the e-mail, owners the rules (a part of the policy), and an
+         *     address that would give the key other profiles (``role``). Refused with 409: an e-mail (or a
+         *     label that is one) with another live key, on this gateway or another (``email_taken``), and one
+         *     the company's directory does not know on the key of somebody it knows (``other_person``).
          *
          *     Returns:
          *         id, label, email, rules.
          *
          *     Raises:
          *         NotFound: Unknown or revoked key.
-         *         Conflict: The e-mail already has another live key, on this gateway or another.
-         *         Forbidden: An operator changing the rules.
+         *         Forbidden: An operator changing the rules, or the profiles by the address.
          */
         patch: operations["change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch"];
         trace?: never;
@@ -3192,6 +3204,8 @@ export interface paths {
          *             leaves it out), neither or both of url and connector, an address the outbound policy
          *             refuses (``outbound_address``), or an invalid connector configuration (a secret in
          *             clear, an environment variable a connector may not read, ``spec_file``).
+         *         Forbidden: A server that would receive each person's own credential at an address none
+         *             had, by somebody who does not own the application (``role``).
          */
         put: operations["put_mcp_agent_v1_admin_mcp_servers__name__put"];
         post?: never;
@@ -5135,6 +5149,7 @@ export interface paths {
          *
          *     Raises:
          *         NotFound: Unknown application.
+         *         NotGranted: ``store`` where conversations are kept by the application.
          *         BadRequest: An unknown locale, or a prompt module choice that is refused.
          */
         post: operations["run_agent_agent_v1_agents__name__run_post"];
@@ -5595,7 +5610,8 @@ export interface paths {
          * @description The service's health as this login may see it.
          *
          *     With ``check=true`` the database is timed and every MCP server that needs no user credential
-         *     is listed now; servers called as the user show what was seen at their last use or test.
+         *     is listed now; servers called as the user show what was seen at their last use or test. Testing
+         *     a server takes the operator role on its application, and one check at a time for each login.
          *
          *     Returns:
          *         database, models, mcp, voice, sharedState (memory or redis, answering), otel, purge, build.
@@ -5653,6 +5669,9 @@ export interface paths {
          *     Raises:
          *         Unauthorized: Not an admin or operator key (``key``), or an unknown, expired or used
          *             code (``login_code``).
+         *         Forbidden: On a person's computer, a page that did not say its own value.
+         *         Conflict: A code of another login than the one of this browser (``signed_in``): a link
+         *             somebody sent changes nobody's session.
          */
         post: operations["login_agent_v1_console_login_post"];
         delete?: never;
@@ -5703,7 +5722,7 @@ export interface paths {
         put?: never;
         /**
          * Logout
-         * @description End the console login.
+         * @description End the console login, also for a copy of its cookie.
          */
         post: operations["logout_agent_v1_console_logout_post"];
         delete?: never;
@@ -5938,6 +5957,10 @@ export interface paths {
          *
          *     Returns:
          *         The new configuration, as ``GET`` shows it.
+         *
+         *     Raises:
+         *         BadRequest: Another issuer or client without its secret, where one is stored: a secret is
+         *             sent only to the provider it was given for.
          */
         put: operations["put_sso_config_agent_v1_console_sso_config_put"];
         post?: never;
@@ -7768,6 +7791,9 @@ export interface paths {
          *
          *     Returns:
          *         The decided approval.
+         *
+         *     Raises:
+         *         Forbidden: A console login: nobody vouches there for somebody else (``server_key``).
          */
         post: operations["server_decide_agent_v1_workflows_approvals__approval_id__post"];
         delete?: never;
@@ -11194,7 +11220,7 @@ export interface components {
              */
             cacheWriteTokens?: number;
             /** Costusd */
-            costUsd: number;
+            costUsd: number | null;
             /** Inputtokens */
             inputTokens: number;
             /** Outputtokens */

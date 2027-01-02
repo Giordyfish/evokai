@@ -11,6 +11,7 @@ policy's minimums and what it or the gateway locks hold whatever a rule says
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal, get_args
@@ -251,7 +252,13 @@ def cap(settings: dict[str, Any], person: Any, field: str) -> int:
 
 
 def policy(
-    guard: Any, gw: Any, person: Any = None, tool: str = "", *, sure: bool = True
+    guard: Any,
+    gw: Any,
+    person: Any = None,
+    tool: str = "",
+    *,
+    sure: bool = True,
+    named: bool = False,
 ) -> Effective:
     """The policy of a request: the system's, the gateway's, the tool's, then the person's.
 
@@ -264,12 +271,17 @@ def policy(
         tool: The tool they use, when known.
         sure: False when the tool only says which one it is, or does not say: then it gets the
             strictest rules of any tool, whatever it says, and never less than the gateway's.
+        named: The request itself names the tool: its rules count where they ask for more than
+            the gateway's, and take nothing away.
 
     Returns:
         The policy.
     """
     settings = getattr(gw, "gateway", None) or {}
-    said = of_tool(settings, tool) if sure else _strictest(settings, shown(guard.policy(gw)))
+    if sure and not named:
+        said = of_tool(settings, tool)
+    else:
+        said = _strictest(settings, guard.policy(gw), (tool,) if sure else TOOLS)
     over: dict[str, Any] = {}
     for part in (
         said.security(),
@@ -283,17 +295,73 @@ def policy(
     return replace(found, words=words) if words else found
 
 
-def _strictest(settings: dict[str, Any], base: dict[str, Any]) -> Rules:
-    """What hides most among the rules of every tool, where it hides more than the gateway does.
+_MODES = ("off", "monitor", "enforce")
+_NOWHERE = "nowhere.invalid"
+"""The only address left when two lists of allowed ones have none in common."""
+
+
+def _common(lists: list[list[str]]) -> list[str] | None:
+    """The addresses every list allows.
+
+    Returns:
+        Them; None without a list.
+    """
+    lists = [x for x in lists if x]
+    if not lists:
+        return None
+    return [h for h in lists[0] if all(h in x for x in lists[1:])] or [_NOWHERE]
+
+
+def _strictest(settings: dict[str, Any], p: Effective, tools: Iterable[str]) -> Rules:
+    """What holds most among the rules of some tools, where it holds more than the gateway's.
 
     Returns:
         The rules.
     """
+    base = shown(p)
     order = get_args(Hide)
-    every = [of_tool(settings, tool) for tool in TOOLS]
+    every = [of_tool(settings, tool) for tool in tools]
     level = max((r.level for r in every if r.level is not None), key=order.index, default=None)
     more = level is not None and order.index(level) > order.index(base["level"])
-    return Rules(level=level if more else None, secrets=any(r.secrets for r in every) or None)
+    s = p.settings
+    controls: dict[str, Mode] = {}
+    for r in every:
+        for control, mode in (r.controls or {}).items():
+            if _MODES.index(mode) > _MODES.index(controls.get(control) or applied(p, control)):
+                controls[control] = mode
+    topics = [t for r in every for t in r.topics or []]
+    commands = [c for r in every for c in r.commands or []]
+    hosts = [r.hosts for r in every if r.hosts]
+    links = [r.links for r in every if r.links]
+    sizes = [r.max_chars for r in every if r.max_chars]
+    rates = [r.requests_per_minute for r in every if r.requests_per_minute]
+    asked = [r.supervisor for r in every if r.supervisor and r.supervisor.mode not in (None, "off")]
+    asked.sort(key=lambda a: _MODES.index(a.mode or "off"))
+    return Rules.model_validate({
+        "level": level if more else None,
+        "secrets": any(r.secrets for r in every) or None,
+        "controls": controls or None,
+        "topics": list(dict.fromkeys([*((s.scope and s.scope.deny) or ()), *topics]))
+        if topics
+        else None,
+        "commands": list(dict.fromkeys([*((s.tools and s.tools.commands) or ()), *commands]))
+        if commands
+        else None,
+        "hosts": _common([list(s.tools.egress_allow or ()) if s.tools else [], *hosts])
+        if hosts
+        else None,
+        "links": _common([list(s.links.allow or ()) if s.links else [], *links]) if links else None,
+        "max_chars": min([*sizes, *([s.input.max_chars] if s.input and s.input.max_chars else [])])
+        if sizes
+        else None,
+        "requests_per_minute": min([
+            *rates,
+            *([s.abuse.requests_per_minute] if s.abuse and s.abuse.requests_per_minute else []),
+        ])
+        if rates
+        else None,
+        "supervisor": asked[-1] if asked and not supervisor_of(p) else None,
+    })
 
 
 def shown(p: Effective) -> dict[str, Any]:

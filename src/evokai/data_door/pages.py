@@ -10,7 +10,9 @@ alone never allows or confirms anything.
 
 from __future__ import annotations
 
+import hashlib
 import html
+import json
 import re
 import secrets
 import time
@@ -43,6 +45,7 @@ from evokai.gateway.desktops import company
 from evokai.gateway.tools import NAMES
 from evokai.identity import directory, provisioning, sso
 from evokai.identity.models import GatewayPerson
+from evokai.shared_pages.policy import network
 
 if TYPE_CHECKING:
     from evokai.data_door.server import DataDoor
@@ -150,6 +153,17 @@ class Ask:
         return apps.of_connection(said, self.name)
 
 
+def _sure(lang: str, key: str) -> str:
+    """A box to tick before a yes: one stray click, however it came here, gives none.
+
+    Returns:
+        Its HTML.
+    """
+    return (
+        f'<label><input type="checkbox" name="sure" value="yes" required> {_t(lang, key)}</label>'
+    )
+
+
 def _e(text: str) -> str:
     return html.escape(text, quote=True)
 
@@ -237,8 +251,18 @@ class Pages:
         home = f"{self.base}/data"
         if not wanted or len(wanted) > 6_000 or "\\" in wanted or not wanted.isprintable():
             return home
-        parts = urlsplit(wanted)
-        if parts.scheme or parts.netloc or parts.fragment or not wanted.startswith("/"):
+        try:
+            parts = urlsplit(wanted)
+        except ValueError:
+            return home
+        # Two slashes at the start are another host for a browser, and so are three.
+        if (
+            parts.scheme
+            or parts.netloc
+            or parts.fragment
+            or not wanted.startswith("/")
+            or wanted.startswith("//")
+        ):
             return home
         ours = parts.path in {home, self.base + COMPUTER, f"{self.base}/oauth/authorize"} or (
             parts.path.startswith(f"{home}/confirm/")
@@ -365,15 +389,15 @@ class Pages:
         cfg, _ = await sso.configured(self.svc.store, self.svc.settings, self.svc.keyring)
         label = cfg.label if cfg else None
         here = request.client.host if request.client else "?"
-        failures = f"data:failures:{self.svc.keyring.mac(here)[:40]}"
-        if await self.svc.shared.count(failures) >= MAX_FAILURES:
-            raise Refused("many", 429)
+        failures = f"data:failures:{self.svc.keyring.mac(network(here))[:40]}"
         reason = ""
         person = None
         try:
             person = await self.svc.auth.gateway((form.get("key") or "").strip())
         except Unauthorized:
-            await self.svc.shared.incr(failures, FAILURE_SECONDS)
+            # A right key always opens: nobody guesses one, and many people may share an address.
+            if await self.svc.shared.incr(failures, FAILURE_SECONDS) > MAX_FAILURES:
+                raise Refused("many", 429) from None
             reason = "key"
         if person is not None and label and _email(person):
             reason = "sso"  # a key somebody copied is not enough where people have an account
@@ -434,7 +458,9 @@ class Pages:
             raise sso.SsoError("unknown_person")
         person, key = found[0], keys[0]
         row = await provisioning.admit(self.svc, claims, console=False)
-        if row is not None and not provisioning.same_person(row, key, claims):
+        # A key the directory knows whose it is opens for that person alone.
+        known = key.directory_id is not None if row is None else True
+        if known and (row is None or not provisioning.same_person(row, key, claims)):
             raise sso.SsoError("unknown_person")
         if row is not None and key.directory_id is None:
             await self.svc.store.directory.link_key(key.id, row.id)
@@ -466,7 +492,23 @@ class Pages:
 
     # An app asks
 
-    async def _asked(self, request: Request) -> Ask:
+    async def _asking(self, request: Request) -> tuple[Ask, Session] | Response:
+        """What the app asks, and who is signed in.
+
+        An app's document is read only for somebody signed in: a stranger does not use up what
+        people may ask for. Until then its address alone is known.
+
+        Returns:
+            The request and the session, or the way to the sign-in.
+        """
+        who = await self._signed_in(request)
+        said = request.query_params.get("client_id", "")
+        if isinstance(who, Response) and self.door.provider.documents.is_cimd_client_id(said):
+            return who
+        ask = await self._asked(request, who)
+        return who if isinstance(who, Response) else (ask, who)
+
+    async def _asked(self, request: Request, who: Session | Response) -> Ask:
         """What the app asks, checked. Nothing here sends the browser anywhere.
 
         Returns:
@@ -479,8 +521,8 @@ class Pages:
         q = dict(pairs)
         if len({k for k, _ in pairs if k != "resource"}) != sum(k != "resource" for k, _ in pairs):
             raise Refused("request")
-        here = request.client.host if request.client else "?"
-        client = await self.door.provider.asking(q.get("client_id", ""), here)
+        by = who.person.key_id if isinstance(who, Session) else ""
+        client = await self.door.provider.asking(q.get("client_id", ""), by)
         if client is None:
             raise Refused("client")
         given = q.get("redirect_uri")
@@ -509,10 +551,10 @@ class Pages:
         Returns:
             The page.
         """
-        ask = await self._asked(request)
-        who = await self._signed_in(request)
-        if isinstance(who, Response):
-            return who
+        asking = await self._asking(request)
+        if isinstance(asking, Response):
+            return asking
+        ask, who = asking
         lang = language(request.headers.get("accept-language", ""))
         app = ask.app
         name = app.name if app.sure else label(ask.name)
@@ -535,28 +577,45 @@ class Pages:
             local = is_loopback_host(host) or host.endswith(":")
             body += f'<p class="note">{_t(lang, "allow.local" if local else "allow.unknown")}</p>'
         yes = f'<button class="go" name="answer" value="yes">{_t(lang, "allow.yes")}</button>'
-        no = f'<button name="answer" value="no">{_t(lang, "allow.no")}</button>'
+        no = f'<button name="answer" value="no" formnovalidate>{_t(lang, "allow.no")}</button>'
         body += self._send(
             f"/oauth/authorize?{request.url.query}",
             who.id,
-            f"allow:{request.url.query}",
-            f'<div class="acts">{yes if closed is None else ""}{no}</div>',
+            self._allowing(request, ask),
+            (_sure(lang, "allow.sure") if closed is None else "")
+            + f'<div class="acts">{yes if closed is None else ""}{no}</div>',
         )
         return self._html(lang, body, who=who, to=ask.redirect_uri)
+
+    def _allowing(self, request: Request, ask: Ask) -> str:
+        """What a yes is about: the question, and the app and the address the page showed.
+
+        An app known by its document can change it between the page and the answer.
+
+        Returns:
+            What the form's signature covers.
+        """
+        seen = json.dumps([ask.client.client_id, ask.name, ask.redirect_uri, ask.explicit])
+        return f"allow:{hashlib.sha256(seen.encode()).hexdigest()}:{request.url.query}"
 
     async def allow(self, request: Request) -> Response:
         """The person's answer: only now does the browser go back to the app.
 
         Returns:
             The redirect, with a code or ``access_denied``.
+
+        Raises:
+            Refused: The box was not ticked.
         """
-        ask = await self._asked(request)
-        who = await self._signed_in(request)
-        if isinstance(who, Response):
-            return who
-        form = await self._form(request, who.id, f"allow:{request.url.query}")
+        asking = await self._asking(request)
+        if isinstance(asking, Response):
+            return asking
+        ask, who = asking
+        form = await self._form(request, who.id, self._allowing(request, ask))
         params = {} if ask.state is None else {"state": ask.state}
         yes = form.get("answer") == "yes"
+        if yes and form.get("sure") != "yes":
+            raise Refused("sure")
         if yes and self.door.calls.closed(Caller(who.gateway, who.person, ask.app)) is None:
             params["code"] = await self.door.provider.code(
                 ask.client,
@@ -642,7 +701,9 @@ class Pages:
             return who
         await self._form(request, who.id, f"computer:{request.url.query}")
         code = await self.svc.store.desktops.code(self.svc.shared, who.person.key_id, challenge)
-        return RedirectResponse(f"{_back(port)}?{urlencode({'state': state, 'code': code})}", 303)
+        # Who gives the code: the computer hands it to nobody else.
+        said = {"state": state, "code": code, "iss": self.door.public(request)}
+        return RedirectResponse(f"{_back(port)}?{urlencode(said)}", 303)
 
     # A message a control stopped
 
@@ -674,7 +735,7 @@ class Pages:
             return self._sent(lang, who, "gone")
         rows = "".join(
             f'<li class="row"><span>{_kind(lang, kind)}</span><code>{_e(shown)}</code></li>'
-            for kind, shown in said["items"][:20]
+            for kind, shown in said["items"]
         )
         tool = NAMES.get(said["tool"], said["tool"])
         lead = _t(lang, f"send.{said['control']}", detail=label(said["detail"]))
@@ -894,9 +955,10 @@ class Pages:
             f"/data/confirm/{row.id}",
             who.id,
             f"confirm:{row.id}:{row.digest}",
-            f'<div class="acts"><button class="go" name="answer" value="yes">'
-            f"{_t(lang, 'confirm.yes')}</button>"
-            f'<button name="answer" value="no">{_t(lang, "confirm.no")}</button></div>',
+            f'{_sure(lang, "confirm.sure")}<div class="acts">'
+            f'<button class="go" name="answer" value="yes">{_t(lang, "confirm.yes")}</button>'
+            '<button name="answer" value="no" formnovalidate>'
+            f"{_t(lang, 'confirm.no')}</button></div>",
         )
         return self._html(lang, body, who=who)
 
@@ -917,6 +979,8 @@ class Pages:
         form = await self._form(request, who.id, f"confirm:{row.id}:{row.digest}")
         if form.get("answer") not in ("yes", "no"):
             raise Refused("form")
+        if form["answer"] == "yes" and form.get("sure") != "yes":
+            raise Refused("sure")
         human = Human(audit.actor_of(who.person)[0], key_id=who.person.key_id)
         try:
             state = await self.door.calls.decide(row.id, human, yes=form["answer"] == "yes")

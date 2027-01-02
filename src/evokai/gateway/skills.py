@@ -21,10 +21,11 @@ import re
 from typing import Annotated, Any, Literal
 
 import sqlalchemy as sa
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from evokai.agents.skills import (
+    MAX_FRONT_CHARS,
+    MAX_FRONT_VALUES,
     MAX_PATH_CHARS,
     MAX_SKILL_BYTES,
     MAX_SKILL_FILES,
@@ -33,6 +34,7 @@ from evokai.agents.skills import (
     SkillError,
     parse_skill_text,
 )
+from evokai.core import yamls
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.gateway import rules
@@ -55,8 +57,9 @@ _PART = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")
 _RESERVED = re.compile(r"(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?", re.IGNORECASE)
 """Names Windows does not give a file."""
 _FRONT = re.compile(r"^\ufeff?---[ \t\r]*\n(.*?)\n---", re.DOTALL)
-_INLINE = re.compile(r"(?:^|(?<=\s))!`([^`\n]+)`", re.MULTILINE)
-_FENCED = re.compile(r"^[ \t]*```!.*?\n(.*?)^[ \t]*```", re.MULTILINE | re.DOTALL)
+_COMMAND = re.compile(r"(?P<fence>```|~~~)[ \t]*+!|!(?P<tick>`{1,3})")
+"""Where a command that a tool runs by itself begins: a block that opens with ``!``, or ``!`...` ``
+in a line. Wherever it is: each tool has its own idea of what is one."""
 _GRANTS = ("allowed-tools", "hooks")
 
 
@@ -216,7 +219,8 @@ def runs(files: list[SkillFile]) -> dict[str, list[str]]:
 
     Returns:
         scripts (the paths of the programs), commands (those a tool runs by itself when it opens
-        the skill) and grants (the permissions and hooks the skill gives itself).
+        the skill) and grants (the permissions and hooks the skill gives itself). Whole: who reads
+        them decides on them.
     """
     scripts = [
         f.path
@@ -229,25 +233,39 @@ def runs(files: list[SkillFile]) -> dict[str, list[str]]:
         if not f.path.lower().endswith(".md"):
             continue
         text = f.content.replace("\r\n", "\n")
-        commands += [x.strip()[:500] for x in _INLINE.findall(text)]
-        commands += [x.strip()[:500] for x in _FENCED.findall(text)]
+        commands += _commands(text)
         if f.path == SKILL_FILE and (front := _FRONT.match(text)):
             grants = _grants(front[1])
-    return {"scripts": sorted(scripts), "commands": commands[:100], "grants": grants}
+    return {"scripts": sorted(scripts), "commands": commands, "grants": grants}
+
+
+def _commands(text: str) -> list[str]:
+    """The commands a tool runs by itself when it opens a text.
+
+    Returns:
+        Each one whole, from its opening to its closing (or to the end, when it never closes).
+    """
+    out: list[str] = []
+    for found in _COMMAND.finditer(text):
+        # The search goes on inside it: what one tool takes for a closing opens one for another.
+        end = text.find(found["fence"] or found["tick"], found.end())
+        if said := text[found.end() : end if end >= 0 else len(text)].strip():
+            out.append(said)
+    return out
 
 
 def _grants(front: str) -> list[str]:
     try:
-        said = yaml.safe_load(front)
-    except yaml.YAMLError:
-        # Not what a strict reader accepts, but a tool may read it all the same.
-        return [x.strip()[:500] for x in front.splitlines() if x.strip().startswith(_GRANTS)]
+        said = yamls.load(front, max_chars=MAX_FRONT_CHARS, max_nodes=MAX_FRONT_VALUES)
+    except yamls.YamlError:
+        # Not what a strict reader accepts, but a tool may read it all the same: all of it is shown.
+        return [front.strip()] if front.strip() else []
     if not isinstance(said, dict):
-        return []
+        return [front.strip()] if said else []
     return [
-        f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)}"[:500]
-        for k in _GRANTS
-        if (v := said.get(k))
+        f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)}"
+        for k, v in said.items()
+        if str(k).strip().lower() in _GRANTS and v
     ]
 
 

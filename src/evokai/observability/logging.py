@@ -189,6 +189,25 @@ def error_class(e: BaseException) -> str:
     return f"{type(e).__name__}{f':{status}' if status else ''}"
 
 
+def _quiet_loguru() -> None:
+    """Take the speech library's own log off: it writes what people say, on the error output.
+
+    Its warnings go where the service's go, through the same filters, as the place they come from:
+    never their text.
+    """
+    try:
+        from loguru import logger as speech
+    except ImportError:  # without server speech
+        return
+
+    def sink(message: Any) -> None:
+        r = message.record
+        logger.log(r["level"].no, "speech_library", extra={"where": f"{r['name']}:{r['line']}"})
+
+    speech.remove()
+    speech.add(sink, level="WARNING")
+
+
 def setup_logging(settings: LogSettings | None = None) -> None:
     """Configure the evokai logger, uvicorn's and the noisy libraries'.
 
@@ -221,6 +240,7 @@ def setup_logging(settings: LogSettings | None = None) -> None:
     logger.handlers = list(handlers)
     logger.setLevel(settings.level.upper())
     logger.propagate = False
+    _quiet_loguru()
     uvicorn_error = logging.getLogger("uvicorn.error")
     uvicorn_error.handlers = list(handlers)
     uvicorn_error.setLevel(logging.WARNING)

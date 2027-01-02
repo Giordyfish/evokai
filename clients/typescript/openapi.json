@@ -1685,7 +1685,7 @@
         "description": "One rule (see the module).",
         "properties": {
           "action": {
-            "maxLength": 200,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Action",
             "type": "string"
@@ -8683,8 +8683,15 @@
             "type": "integer"
           },
           "costUsd": {
-            "title": "Costusd",
-            "type": "number"
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Costusd"
           },
           "inputTokens": {
             "title": "Inputtokens",
@@ -11328,7 +11335,7 @@
   "info": {
     "summary": "Agents runtime: any model provider, MCP tools, skills and voice sessions.",
     "title": "Evokai",
-    "version": "0.25.1"
+    "version": "0.26.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -11735,7 +11742,7 @@
         ]
       },
       "put": {
-        "description": "Put a stored version in test. Conversations in test follow from their next message.\n\nReturns:\n    version.\n\nRaises:\n    BadRequest: Not a version of this agent (``unknown_version``).",
+        "description": "Put a stored version in test. Conversations in test follow from their next message.\n\nReturns:\n    version.\n\nRaises:\n    BadRequest: Not a version of this agent (``unknown_version``).\n    Forbidden: A version with another security policy than the one in production, by somebody\n        who does not own the application: tools act for real in test too.",
         "operationId": "set_test_agent_v1_admin_agents__agent__environments_test_put",
         "parameters": [
           {
@@ -13072,7 +13079,7 @@
     },
     "/agent/v1/admin/agents/{ref}": {
       "patch": {
-        "description": "Rename an agent or change its description; ``ref`` is its name or its stable id.\n\nA rename keeps the agent's id and versions: every version moves to the new name, the active\none gets a new version that differs only by its name (published at once), and what names\nthe agent in live configuration follows (other agents' handoffs and subagents, workflows,\nchannels, open conversations, eval cases and runs, memories). Usage, traces, the audit log and\nclosed conversations keep the old name. Callers that pass the old name (a session token's\n``agent``, the OpenAI-compatible ``model``, ``/v1/agents/{name}/run``) must switch to the new\nname or to the id. A description is kept with the agent, not its definition: it makes no new\nversion.\n\nReturns:\n    id, name, description, before (the old name, when renamed) and references.\n\nRaises:\n    NotFound: Unknown agent (``unknown_agent``).",
+        "description": "Rename an agent or change its description; ``ref`` is its name or its stable id.\n\nA rename keeps the agent's id and versions: every version moves to the new name, the active\none gets a new version that differs only by its name (published at once), and what names\nthe agent in live configuration follows (other agents' handoffs and subagents, workflows,\nchannels, open conversations, eval cases and runs, memories). Usage, traces, the audit log and\nclosed conversations keep the old name. Callers that pass the old name (a session token's\n``agent``, the OpenAI-compatible ``model``, ``/v1/agents/{name}/run``) must switch to the new\nname or to the id. A description is kept with the agent, not its definition: it makes no new\nversion.\n\nReturns:\n    id, name, description, before (the old name, when renamed) and references.\n\nAnother name for an agent with a security policy of its own is for owners (403 ``role``).\n\nRaises:\n    NotFound: Unknown agent (``unknown_agent``).",
         "operationId": "patch_agent_agent_v1_admin_agents__ref__patch",
         "parameters": [
           {
@@ -14086,7 +14093,7 @@
         ]
       },
       "put": {
-        "description": "Create or change a channel (its configuration is checked first).\n\nReturns:\n    The channel, as in the list.\n\nRaises:\n    BadRequest: An invalid name or configuration (or a secret in clear).\n    NotFound: The application is gone.",
+        "description": "Create or change a channel (its configuration is checked first).\n\nReturns:\n    The channel, as in the list.\n\nRaises:\n    BadRequest: An invalid name or configuration (or a secret in clear), an environment\n        variable that is not for this channel, or an address that may not be called.\n    NotFound: The application is gone.",
         "operationId": "put_channel_agent_v1_admin_channels__kind___name__put",
         "parameters": [
           {
@@ -16213,7 +16220,7 @@
         ]
       },
       "post": {
-        "description": "Give a person their personal gateway key (operators). The key is shown only now.\n\nReturns:\n    id, label, email, key.\n\nRaises:\n    Conflict: The e-mail already has a live key, on this gateway or another.",
+        "description": "Give a person their personal gateway key (operators). The key is shown only now.\n\nWhat an owner set for a person goes with them: a new key at the same address has the rules\nand the profiles of their last one. Where owners set rules for single people, a key without an\naddress could be anybody's, so an owner makes it. An e-mail (or a label that is one) that has\na live key already, on this gateway or another, is refused (409, ``email_taken``).\n\nReturns:\n    id, label, email, key.\n\nRaises:\n    BadRequest: An operator gives no address on a gateway with rules for single people.",
         "operationId": "add_person_agent_v1_admin_gateways__gateway_id__people_post",
         "parameters": [
           {
@@ -16322,7 +16329,7 @@
         ]
       },
       "patch": {
-        "description": "Change a person's name, work e-mail or rules; their key stays the same.\n\nOperators change the name and the e-mail, owners the rules (a part of the policy).\n\nReturns:\n    id, label, email, rules.\n\nRaises:\n    NotFound: Unknown or revoked key.\n    Conflict: The e-mail already has another live key, on this gateway or another.\n    Forbidden: An operator changing the rules.",
+        "description": "Change a person's name, work e-mail or rules; their key stays the same.\n\nOperators change the name and the e-mail, owners the rules (a part of the policy), and an\naddress that would give the key other profiles (``role``). Refused with 409: an e-mail (or a\nlabel that is one) with another live key, on this gateway or another (``email_taken``), and one\nthe company's directory does not know on the key of somebody it knows (``other_person``).\n\nReturns:\n    id, label, email, rules.\n\nRaises:\n    NotFound: Unknown or revoked key.\n    Forbidden: An operator changing the rules, or the profiles by the address.",
         "operationId": "change_person_agent_v1_admin_gateways__gateway_id__people__key_id__patch",
         "parameters": [
           {
@@ -18436,7 +18443,7 @@
         ]
       },
       "put": {
-        "description": "Register or replace an MCP server.\n\nReturns:\n    ok.\n\nRaises:\n    BadRequest: auth=secret without a secret (a server that has one keeps it when the body\n        leaves it out), neither or both of url and connector, an address the outbound policy\n        refuses (``outbound_address``), or an invalid connector configuration (a secret in\n        clear, an environment variable a connector may not read, ``spec_file``).",
+        "description": "Register or replace an MCP server.\n\nReturns:\n    ok.\n\nRaises:\n    BadRequest: auth=secret without a secret (a server that has one keeps it when the body\n        leaves it out), neither or both of url and connector, an address the outbound policy\n        refuses (``outbound_address``), or an invalid connector configuration (a secret in\n        clear, an environment variable a connector may not read, ``spec_file``).\n    Forbidden: A server that would receive each person's own credential at an address none\n        had, by somebody who does not own the application (``role``).",
         "operationId": "put_mcp_agent_v1_admin_mcp_servers__name__put",
         "parameters": [
           {
@@ -22795,7 +22802,7 @@
     },
     "/agent/v1/agents/{name}/run": {
       "post": {
-        "description": "Run an agent that allows the ``server`` channel and return its (structured) answer.\n\nReturns:\n    The output, the model that answered and the usage.\n\nRaises:\n    NotFound: Unknown application.\n    BadRequest: An unknown locale, or a prompt module choice that is refused.",
+        "description": "Run an agent that allows the ``server`` channel and return its (structured) answer.\n\nReturns:\n    The output, the model that answered and the usage.\n\nRaises:\n    NotFound: Unknown application.\n    NotGranted: ``store`` where conversations are kept by the application.\n    BadRequest: An unknown locale, or a prompt module choice that is refused.",
         "operationId": "run_agent_agent_v1_agents__name__run_post",
         "parameters": [
           {
@@ -23707,7 +23714,7 @@
     },
     "/agent/v1/console/health": {
       "get": {
-        "description": "The service's health as this login may see it.\n\nWith ``check=true`` the database is timed and every MCP server that needs no user credential\nis listed now; servers called as the user show what was seen at their last use or test.\n\nReturns:\n    database, models, mcp, voice, sharedState (memory or redis, answering), otel, purge, build.",
+        "description": "The service's health as this login may see it.\n\nWith ``check=true`` the database is timed and every MCP server that needs no user credential\nis listed now; servers called as the user show what was seen at their last use or test. Testing\na server takes the operator role on its application, and one check at a time for each login.\n\nReturns:\n    database, models, mcp, voice, sharedState (memory or redis, answering), otel, purge, build.",
         "operationId": "console_health_agent_v1_console_health_get",
         "parameters": [
           {
@@ -23777,7 +23784,7 @@
     },
     "/agent/v1/console/login": {
       "post": {
-        "description": "Exchange a key, or a one-time code, for a short console cookie.\n\nThe cookie is ``HttpOnly`` and ``SameSite=Strict``. A code comes from\n``POST /v1/console/login-code``, is valid for a minute and works once. Too many failed\nattempts from one address answer 429.\n\nRaises:\n    Unauthorized: Not an admin or operator key (``key``), or an unknown, expired or used\n        code (``login_code``).",
+        "description": "Exchange a key, or a one-time code, for a short console cookie.\n\nThe cookie is ``HttpOnly`` and ``SameSite=Strict``. A code comes from\n``POST /v1/console/login-code``, is valid for a minute and works once. Too many failed\nattempts from one address answer 429.\n\nRaises:\n    Unauthorized: Not an admin or operator key (``key``), or an unknown, expired or used\n        code (``login_code``).\n    Forbidden: On a person's computer, a page that did not say its own value.\n    Conflict: A code of another login than the one of this browser (``signed_in``): a link\n        somebody sent changes nobody's session.",
         "operationId": "login_agent_v1_console_login_post",
         "requestBody": {
           "content": {
@@ -23836,7 +23843,7 @@
     },
     "/agent/v1/console/logout": {
       "post": {
-        "description": "End the console login.",
+        "description": "End the console login, also for a copy of its cookie.",
         "operationId": "logout_agent_v1_console_logout_post",
         "responses": {
           "204": {
@@ -24224,7 +24231,7 @@
         ]
       },
       "put": {
-        "description": "Set the sign-in provider from the console (it wins over ``EVOKAI_SSO``).\n\nAdmin and operator keys keep working, so a wrong provider never locks the console.\n\nReturns:\n    The new configuration, as ``GET`` shows it.",
+        "description": "Set the sign-in provider from the console (it wins over ``EVOKAI_SSO``).\n\nAdmin and operator keys keep working, so a wrong provider never locks the console.\n\nReturns:\n    The new configuration, as ``GET`` shows it.\n\nRaises:\n    BadRequest: Another issuer or client without its secret, where one is stored: a secret is\n        sent only to the provider it was given for.",
         "operationId": "put_sso_config_agent_v1_console_sso_config_put",
         "requestBody": {
           "content": {
@@ -27688,7 +27695,7 @@
     },
     "/agent/v1/workflows/approvals/{approval_id}": {
       "post": {
-        "description": "Approve or reject for one of the application's users; the run goes on.\n\nThe application vouches for the user's groups. For a tool call that a rule sent to a manager it\nalso says who the user is (``by.subject``): the person who asked never decides.\n\nReturns:\n    The decided approval.",
+        "description": "Approve or reject for one of the application's users; the run goes on.\n\nThe application vouches for the user's groups. For a tool call that a rule sent to a manager it\nalso says who the user is (``by.subject``): the person who asked never decides.\n\nReturns:\n    The decided approval.\n\nRaises:\n    Forbidden: A console login: nobody vouches there for somebody else (``server_key``).",
         "operationId": "server_decide_agent_v1_workflows_approvals__approval_id__post",
         "parameters": [
           {

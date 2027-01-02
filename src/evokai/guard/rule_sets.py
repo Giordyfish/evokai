@@ -255,7 +255,11 @@ def rules_of(s: RuleSet, values: Mapping[str, str]) -> list[dict[str, Any]]:
     for r in s.rules:
         if r.limit and not values[r.limit]:
             continue
-        for i, tool in enumerate(names(values[r.tools])):
+        tools = names(values[r.tools])
+        if r.per and tools:
+            # One total for all the tools: counted apart, the limit would hold once for each.
+            tools = [", ".join(tools)]
+        for i, tool in enumerate(tools):
             rule: dict[str, Any] = {
                 "id": f"{s.id}.{r.id}" + (f".{i + 1}" if i else ""),
                 "action": tool,

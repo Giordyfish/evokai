@@ -358,7 +358,11 @@ async def test_a_sign_out_ends_the_sign_in_and_not_the_cookie_alone(shared: Shop
     await shared.sign_in()
     kept = {"cookie": f"evokai_person={c.cookies['evokai_person']}"}
     rid = await shared.ask()
-    form = {**hidden((await c.get(f"/agent/data/confirm/{rid}")).text), "answer": "yes"}
+    form = {
+        **hidden((await c.get(f"/agent/data/confirm/{rid}")).text),
+        "answer": "yes",
+        "sure": "yes",
+    }
     r = await c.post("/agent/data/sign-out", data={"x": ""}, headers=HERE)
     assert r.status_code == 303
     c.cookies.clear()

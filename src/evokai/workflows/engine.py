@@ -26,9 +26,10 @@ import hashlib
 import json
 import logging
 import os
-import re
 import socket
 import time
+import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -39,7 +40,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 
 from evokai.agents.definitions import AgentDef
-from evokai.connectors.base import reserved_env
+from evokai.connectors.base import env_listed, env_names, reserved_env
 from evokai.core import schemas
 from evokai.core.errors import AppError, BadRequest, Conflict, Forbidden, NotFound, Unauthorized
 from evokai.core.util import TtlCache, new_id, utcnow
@@ -88,9 +89,11 @@ DEFAULT_TIMEOUT = {"agent": 300, "tool": 120, "notify": 30}
 RETRIED = frozenset({"agent", "tool", "notify"})
 """Kinds retried by default (three attempts); the others run once unless they set ``retry``."""
 NEVER = timedelta(days=36_500)
-_STEP_READ = re.compile(r"\bsteps\.([A-Za-z_][\w-]*)")
-_OWN_STEP = re.compile(r"\{\{[^}]*\bstep\.")
-"""What an argument reads: other steps, and the tool step itself, unknown before it runs."""
+SETTLED = frozenset({"done", "skipped", "failed"})
+"""How a step is when its output changes no more."""
+SPARE_WORKERS = 2
+"""Workers beside ``EVOKAI_WORKFLOW_WORKERS`` that only take the steps of an application with none
+under way here: one with slow steps, or a long queue, never holds the others up."""
 SUMMARY_MAX = 100_000
 """The longest line of an approval: over it the long values are shortened, and say so."""
 SCHEDULE_CATCH_UP = timedelta(hours=24)
@@ -162,6 +165,24 @@ def now_context(now: datetime, tz: ZoneInfo) -> dict[str, Any]:
         "year": local.year,
         "weekday": local.isoweekday(),
     }
+
+
+def mask_if(masked: bool, text: str) -> str:
+    """A text, without personal data in a masked run.
+
+    Returns:
+        The text.
+    """
+    return pii.mask(text) if masked else text
+
+
+def broken(error: Any) -> str:
+    """Which rule of a schema a value breaks, without the value.
+
+    Returns:
+        The rule's name.
+    """
+    return f"does not match '{error.validator}'"
 
 
 def mask_value(value: Any, keep: frozenset[str] = frozenset()) -> Any:
@@ -262,6 +283,8 @@ class WorkflowService:
         self.tasks: list[asyncio.Task[None]] = []
         self.active: dict[str, tuple[str, asyncio.Task[Any]]] = {}
         """Step rows running in this process: row id → (run id, task)."""
+        self._running: Counter[str] = Counter()
+        """Steps under way in this process, by application."""
         self._stopped: set[str] = set()
         self._closing = False
         self._defs: TtlCache[tuple[str, str, str], WorkflowDef] = TtlCache(500, 3_600)
@@ -275,7 +298,7 @@ class WorkflowService:
         if not self.settings.workflows_enabled or self.tasks:
             return
         self._closing = False
-        for i in range(self.settings.workflow_workers):
+        for i in range(self.settings.workflow_workers + SPARE_WORKERS):
             self.tasks.append(asyncio.create_task(self._worker(i)))
         self.tasks.append(asyncio.create_task(self._scheduler()))
         self.tasks.append(asyncio.create_task(self.mail.run()))
@@ -391,6 +414,8 @@ class WorkflowService:
         created_by: str | None = None,
         requester: dict[str, Any] | None = None,
         strict: bool = True,
+        problem: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[m.WorkflowRun, bool]:
         """Start a run of the active version of a workflow.
 
@@ -407,6 +432,9 @@ class WorkflowService:
             requester: Who asked for it (``approvals.asked_by``): they never approve a call that a
                 rule sends to a manager, and without it nobody does.
             strict: Refuse an invalid input (an automatic trigger records a failed run instead).
+            problem: Why the input could not be made: the run is recorded as failed.
+            run_id: The run's id, when the start has one of its own: a second start with it
+                returns the first run.
 
         Returns:
             The run, and whether it was created now.
@@ -428,11 +456,13 @@ class WorkflowService:
         if not defn.enabled and trigger != "manual":
             raise Conflict("This workflow is turned off.", code="workflow_off")
         input = {} if input is None else input
-        problems = []
-        if defn.input_schema is not None:
+        problems = [problem] if problem else []
+        # Nobody who wrote the input reads this: the rule it broke, never the value.
+        say = broken if not strict else lambda e: e.message
+        if defn.input_schema is not None and not problems:
             try:
                 problems = [
-                    f"{'/'.join(map(str, e.path)) or '(input)'}: {e.message}"
+                    f"{'/'.join(map(str, e.path)) or '(input)'}: {say(e)}"
                     for e in schemas.errors(defn.input_schema, input)[:10]
                 ]
             except schemas.SchemaError as e:
@@ -447,13 +477,13 @@ class WorkflowService:
         keep = own_addresses(defn)
         now = self.now()
         run = m.WorkflowRun(
-            id=new_id(),
+            id=run_id or new_id(),
             application_id=app.id,
             workflow_name=defn.name,
             workflow_version=defn.version,
             status="failed" if problems else "running",
             reason="invalid_input" if problems else None,
-            error="; ".join(problems)[:300] if problems else None,
+            error=mask_if(masked, "; ".join(problems)[:300]) if problems else None,
             subject=(subject or None) and subject[:200],
             tags=list(tags or [])[:20],
             trigger=trigger,
@@ -482,9 +512,9 @@ class WorkflowService:
                 q = sa.select(r).where(
                     r.application_id == app.id,
                     r.workflow_name == defn.name,
-                    r.trigger_key == trigger_key,
+                    sa.or_(r.trigger_key == trigger_key, r.id == run.id),
                 )
-                existing = (await s.execute(q)).scalar_one_or_none()
+                existing = (await s.execute(q.limit(1))).scalar_one_or_none()
             if existing is None:
                 raise
             return existing, False
@@ -535,6 +565,7 @@ class WorkflowService:
         context: dict[str, Any] | None = None,
         subject: str | None = None,
         sender: str | None = None,
+        run_id: str | None = None,
     ) -> tuple[m.WorkflowRun, bool]:
         """Start a run for a trigger.
 
@@ -551,9 +582,14 @@ class WorkflowService:
             context: What the run keeps of the payload (default all of it).
             subject: Whose data it is, when the trigger does not say.
             sender: The address a message says it comes from: anybody can write it.
+            run_id: The run's id, when the trigger gives it one.
 
         Returns:
             The run, and whether it was created now.
+
+        Raises:
+            BadRequest: A template of the trigger cannot be worked out, and ``strict``
+                (``template``); otherwise a failed run says so.
         """
         tz = self.timezone(app, defn)
         ctx = {
@@ -562,11 +598,18 @@ class WorkflowService:
             "now": now_context(now or self.now(), tz),
             "vars": defn.vars,
         }
-        inp = ex.render(trig.input, ctx) if trig.input is not None else default_input
         own = bool(trig.subject)
-        if trig.subject:
-            subject = ex.render_text(trig.subject, ctx)
-        email = ex.render_text(trig.email, ctx) if trig.email else None
+        email = problem = None
+        try:
+            inp = ex.render(trig.input, ctx) if trig.input is not None else default_input
+            if trig.subject:
+                subject = ex.render_text(trig.subject, ctx)
+            email = ex.render_text(trig.email, ctx) if trig.email else None
+        except ex.ExpressionError as e:
+            problem = f"Template of the trigger: {e}"
+            if strict:
+                raise BadRequest(problem, code="template") from e
+            inp = default_input
         asked = self.svc.approvals.identities.of(subject, sender, email=email)
         return await self.start_run(
             app,
@@ -579,6 +622,8 @@ class WorkflowService:
             created_by=kind,
             requester=asked_by(asked, own=own, nobody=kind == "schedule" and not asked),
             strict=strict,
+            problem=problem,
+            run_id=run_id,
         )
 
     async def schedule_tick(self, now: datetime | None = None) -> int:
@@ -594,44 +639,64 @@ class WorkflowService:
         apps: dict[str, m.Application | None] = {}
         for rec in await self.repo.active_all():
             try:
-                defn = self.definition(rec)
-            except ValueError:
+                started += await self._schedule(rec, apps, now)
+            except Exception as e:
+                # Whatever is wrong with one workflow, the next ones are looked at.
+                log.warning(
+                    "workflow_schedule_skipped",
+                    extra={"workflow": rec.name, "error": type(e).__name__},
+                )
+        return started
+
+    async def _schedule(
+        self, rec: m.WorkflowRecord, apps: dict[str, m.Application | None], now: datetime
+    ) -> int:
+        """Start the runs of one workflow's schedules.
+
+        Args:
+            rec: The workflow.
+            apps: The applications read so far; filled here.
+            now: The time.
+
+        Returns:
+            How many were started.
+        """
+        defn = self.definition(rec)
+        schedules = [(i, t) for i, t in enumerate(defn.triggers) if t.kind == "schedule"]
+        if not schedules or not defn.enabled:
+            return 0
+        if rec.application_id not in apps:
+            apps[rec.application_id] = await self.svc.store.applications.get(rec.application_id)
+        app = apps[rec.application_id]
+        if app is None:
+            return 0
+        tz = self.timezone(app, defn)
+        since = max(_aware(rec.created_at) or now, now - SCHEDULE_CATCH_UP)
+        started = 0
+        for i, t in schedules:
+            try:
+                at = Cron.parse(t.cron or "").previous(now, tz)
+            except CronError:
                 continue
-            schedules = [(i, t) for i, t in enumerate(defn.triggers) if t.kind == "schedule"]
-            if not schedules or not defn.enabled:
+            if at is None or at < since:
                 continue
-            if rec.application_id not in apps:
-                apps[rec.application_id] = await self.svc.store.applications.get(rec.application_id)
-            app = apps[rec.application_id]
-            if app is None:
+            try:
+                _, created = await self._fire(
+                    app,
+                    defn,
+                    t,
+                    {"scheduledAt": at.isoformat(), "cron": t.cron},
+                    kind="schedule",
+                    key=f"schedule:{i}:{at.strftime('%Y%m%dT%H%MZ')}",
+                    default_input={},
+                    now=now,
+                )
+            except AppError as e:
+                log.warning(
+                    "workflow_schedule_skipped", extra={"workflow": defn.name, "error": e.code}
+                )
                 continue
-            tz = self.timezone(app, defn)
-            since = max(_aware(rec.created_at) or now, now - SCHEDULE_CATCH_UP)
-            for i, t in schedules:
-                try:
-                    at = Cron.parse(t.cron or "").previous(now, tz)
-                except CronError:
-                    continue
-                if at is None or at < since:
-                    continue
-                payload = {"scheduledAt": at.isoformat(), "cron": t.cron}
-                try:
-                    _, created = await self._fire(
-                        app,
-                        defn,
-                        t,
-                        payload,
-                        kind="schedule",
-                        key=f"schedule:{i}:{at.strftime('%Y%m%dT%H%MZ')}",
-                        default_input={},
-                        now=now,
-                    )
-                except AppError as e:
-                    log.warning(
-                        "workflow_schedule_skipped", extra={"workflow": defn.name, "error": e.code}
-                    )
-                    continue
-                started += int(created)
+            started += int(created)
         return started
 
     async def on_agent_run(
@@ -650,7 +715,10 @@ class WorkflowService:
         """
         started = 0
         for rec in await self.repo.active_all(app.id):
-            defn = self.definition(rec)
+            try:
+                defn = self.definition(rec)
+            except ValueError:
+                continue
             if not defn.enabled:
                 continue
             for t in defn.triggers:
@@ -704,11 +772,10 @@ class WorkflowService:
         trig = next((t for t in defn.triggers if t.kind == "webhook"), None) if defn else None
         if defn is None or trig is None:
             raise NotFound("Unknown workflow webhook.", code="unknown_workflow")
-        name = trig.secret_env or ""
-        secret = "" if reserved_env(name) else os.environ.get(name, "")
+        secret = await self._secret(app, trig.secret_env or "", receives=True)
         if not secret:
             raise Forbidden("This webhook's secret is not configured.", code="hook_secret")
-        ts = headers.get("x-evokai-timestamp")
+        ts = headers.get("x-evokai-timestamp") or ""
         if not webhooks.verify(
             secret,
             ts,
@@ -726,6 +793,9 @@ class WorkflowService:
             headers.get("x-evokai-delivery")
             or hashlib.sha256(f"{ts}.".encode() + body).hexdigest()[:40]
         )
+        # The delivery id is not signed: the same signed request with another id is still the
+        # same, so the run's own id comes from what is.
+        signed = f"{app.id}\n{defn.name}\n{webhooks.sign(secret, int(ts), body)}"
         return await self._fire(
             app,
             defn,
@@ -735,7 +805,51 @@ class WorkflowService:
             key=f"webhook:{delivery[:100]}",
             default_input=data if isinstance(data, dict) else {"body": data},
             strict=True,
+            run_id=str(uuid.UUID(bytes=hashlib.sha256(signed.encode()).digest()[:16], version=4)),
         )
+
+    async def secret_problem(
+        self, app: m.Application, name: str, *, receives: bool = False, saving: bool = False
+    ) -> str | None:
+        """Why a workflow of an application may not sign or verify with a variable, if so.
+
+        Who knows a secret can start the workflow that receives calls signed with it, so one
+        application never signs with another's. ``EVOKAI_WORKFLOW_SECRET_ENVS`` says whose each
+        variable is; without it, a variable another application's workflow already names is its.
+
+        Args:
+            app: The application.
+            name: The variable.
+            receives: Whether it verifies calls (a webhook trigger) instead of signing them.
+            saving: Whether the definition is being saved: also a variable that the other
+                application only signs with is refused.
+
+        Returns:
+            The reason, or None.
+        """
+        if reserved_env(name):
+            return f"{name} is reserved to the deployment"
+        if allow := self.settings.workflow_secret_envs:
+            listed = env_listed(name, allow, application=app.slug)
+            return None if listed else f"{name} is not in EVOKAI_WORKFLOW_SECRET_ENVS"
+        if receives and not saving:
+            return None
+        for rec in await self.repo.active_all():
+            if rec.application_id == app.id:
+                continue
+            raw = rec.definition or {}
+            if name in env_names([raw.get("triggers"), raw.get("steps") if saving else None]):
+                return (
+                    f"{name} is the secret of another application's workflow: name another "
+                    "variable, or let the operator share it in EVOKAI_WORKFLOW_SECRET_ENVS"
+                )
+        return None
+
+    async def _secret(self, app: m.Application, name: str, *, receives: bool) -> str:
+        if why := await self.secret_problem(app, name, receives=receives):
+            log.warning("workflow_secret_refused", extra={"env": name, "reason": why})
+            return ""
+        return os.environ.get(name, "")
 
     # workers
 
@@ -746,22 +860,56 @@ class WorkflowService:
             sa.and_(st.status == "running", st.lease_until < now),
         )
 
+    def _room(self, application_id: str) -> bool:
+        """Whether this process may take another step of an application.
+
+        Returns:
+            True when it has none under way, or fewer than the workers and not all are busy.
+        """
+        mine, workers = self._running[application_id], self.settings.workflow_workers
+        return not mine or (mine < workers and self._running.total() < workers)
+
     async def run_due(self, limit: int = 4) -> int:
         """Lease and run the steps that are due now, one after the other.
+
+        The applications take turns: the first due step of each, then the second of each.
 
         Returns:
             How many steps this call ran.
         """
         now = self.now()
         st = m.WorkflowStep
+        full = [app for app in list(self._running) if not self._room(app)]
+        due = (
+            sa
+            .select(
+                st.id,
+                st.application_id,
+                st.due_at,
+                sa.func
+                .row_number()
+                .over(partition_by=st.application_id, order_by=st.due_at)
+                .label("turn"),
+            )
+            .where(self._due_filter(now), st.application_id.not_in(full))
+            .subquery()
+        )
         async with self.db.session() as s:
-            q = sa.select(st.id).where(self._due_filter(now)).order_by(st.due_at).limit(limit)
-            ids = list((await s.execute(q)).scalars().all())
+            q = sa.select(due.c.id, due.c.application_id).order_by(due.c.turn, due.c.due_at)
+            steps = list((await s.execute(q.limit(limit))).all())
         ran = 0
-        for sid in ids:
-            if await self._lease(sid):
-                ran += 1
-                await self._execute(sid)
+        for sid, app_id in steps:
+            if not self._room(app_id):
+                continue
+            self._running[app_id] += 1
+            try:
+                if await self._lease(sid):
+                    ran += 1
+                    await self._execute(sid)
+            finally:
+                self._running[app_id] -= 1
+                if not self._running[app_id]:
+                    del self._running[app_id]
         return ran
 
     async def _lease(self, row_id: str) -> bool:
@@ -1140,6 +1288,7 @@ class WorkflowService:
         ctx: dict[str, Any],
     ) -> None:
         now = self.now()
+        said = self._stored(run, err.text)
         retry = self._retry(sdef)
         st = m.WorkflowStep
         if err.retry and row.attempt < retry.max_attempts:
@@ -1150,7 +1299,7 @@ class WorkflowService:
                 row,
                 status="pending",
                 due_at=now + timedelta(seconds=delay),
-                error=err.text,
+                error=said,
             )
             log.info(
                 "workflow_step_retry",
@@ -1171,7 +1320,7 @@ class WorkflowService:
                 .where(st.id == row.id, st.lease_owner == self.owner, st.status == "running")
                 .values(
                     status="failed",
-                    error=err.text,
+                    error=said,
                     finished_at=now,
                     lease_owner=None,
                     lease_until=None,
@@ -1187,12 +1336,12 @@ class WorkflowService:
                 ctx.setdefault("steps", {})[sdef.id] = {
                     "output": None,
                     "status": "failed",
-                    "error": err.text,
+                    "error": said,
                 }
                 settle = await self._advance(s, run_row, defn, sdef, None, ctx, None)
             else:
                 await self._end_run(
-                    s, run_row, "failed", reason=err.code, error=f"{row.step_id}: {err.text}"
+                    s, run_row, "failed", reason=err.code, error=f"{row.step_id}: {said}"
                 )
             await self._run_status(s, run_row)
         await self._after(run.id, settle)
@@ -1224,7 +1373,7 @@ class WorkflowService:
         if isinstance(sdef, ParallelStep):
             return await self._parallel(run, sdef, row)
         if isinstance(sdef, NotifyStep):
-            return await self._notify(run, sdef, row, ctx)
+            return await self._notify(app, run, sdef, row, ctx)
         raise StepFailed(f"Unknown step kind {sdef.kind}.", retry=False)
 
     async def _agent(
@@ -1254,19 +1403,20 @@ class WorkflowService:
             if isinstance(value, list):
                 messages = [
                     {
-                        "role": str(x.get("role") or "user"),
-                        "text": ex.render_text(x.get("text"), {}),
+                        # The role may come from outside with the text: only the two there are.
+                        "role": "assistant" if x.get("role") == "assistant" else "user",
+                        "text": ex.printed(x.get("text")),
                     }
                     for x in value
                     if isinstance(x, dict)
                 ]
             else:
-                text = ex.render_text(value, {})
+                text = ex.printed(value)
         attachments = [
             Attachment(
                 str(a.get("name") or "attachment")[:200],
                 str(a.get("mediaType") or "text/plain")[:100],
-                ex.render_text(a.get("text"), {})[:200_000],
+                ex.printed(a.get("text"))[:200_000],
             )
             for a in ex.render(sdef.attachments, ctx)
             if isinstance(a, dict)
@@ -1444,6 +1594,21 @@ class WorkflowService:
                     code="approval_required",
                     retry=False,
                 )
+        by_person = approved and approval.get("via") != "timeout"
+        if by_person and "now" not in ex.reads(sdef.arguments).roots:
+            # What was shown as complete is what runs; the time alone may have moved since.
+            decided = await self._decision(run, sdef.approval)
+            calls = (decided.calls if decided is not None else None) or []
+            shown = next((c for c in calls if c.get("step") == sdef.id), {})
+            call = self.svc.approvals.digest(sdef.server, sdef.tool, args)
+            if shown.get("digest") not in {None, call}:
+                await guard.dropped(row.id)
+                await guard.flush()
+                raise StepFailed(
+                    f"The arguments of {sdef.tool} are not the ones that were approved.",
+                    code="approval_required",
+                    retry=False,
+                )
         # A tool an ask rule makes wait for a person needs an approval step, like one that
         # changes data.
         mutating = tool.mutating or guard.forced_confirmation(name) or ruled is not None
@@ -1522,10 +1687,10 @@ class WorkflowService:
                 return [known(v) for v in value]
             if not isinstance(value, str):
                 return value
-            used = _STEP_READ.findall(value.replace(f"steps.{deciding}.output.values", ""))
-            if deciding in used:
+            used = ex.reads(value, without=("steps", deciding, "output", "values"))
+            if used.any_step or "step" in used.roots or deciding in used.steps:
                 return missing()
-            if _OWN_STEP.search(value) or any(s not in ctx["steps"] for s in used):
+            if any((ctx["steps"].get(s) or {}).get("status") not in SETTLED for s in used.steps):
                 return missing()
             try:
                 return ex.render(value, ctx)
@@ -1620,7 +1785,13 @@ class WorkflowService:
         details = credentials.hide(ex.render(sdef.details, ctx), self._hide_secrets)
         return {
             "question": self._stored(
-                run, clip_text(ex.render_text(sdef.question, ctx), 900, app), keep
+                run,
+                clip_text(
+                    credentials.hide(ex.render_text(sdef.question, ctx), self._hide_secrets),
+                    900,
+                    app,
+                ),
+                keep,
             ),
             "summary": self._stored(run, self._summary(app, defn, sdef, ctx), keep),
             "details": self._stored(run, details, keep),
@@ -1797,7 +1968,12 @@ class WorkflowService:
         )
 
     async def _notify(
-        self, run: m.WorkflowRun, sdef: NotifyStep, row: m.WorkflowStep, ctx: dict[str, Any]
+        self,
+        app: m.Application,
+        run: m.WorkflowRun,
+        sdef: NotifyStep,
+        row: m.WorkflowStep,
+        ctx: dict[str, Any],
     ) -> Outcome:
         url = ex.render_text(sdef.url, ctx).strip()
         if sdef.body is not None:
@@ -1810,11 +1986,13 @@ class WorkflowService:
             }
         secret = None
         if sdef.secret_env:
-            # A definition stored before reserved names were refused never reads one.
-            secret = None if reserved_env(sdef.secret_env) else os.environ.get(sdef.secret_env)
+            # A definition stored before these checks never reads a variable it may not.
+            secret = await self._secret(app, sdef.secret_env, receives=False)
             if not secret:
                 raise StepFailed(
-                    f"The secret {sdef.secret_env} is not set.", code="secret", retry=False
+                    f"The secret {sdef.secret_env} is not set, or is not this application's.",
+                    code="secret",
+                    retry=False,
                 )
         try:
             sent = await self.notifier.send(

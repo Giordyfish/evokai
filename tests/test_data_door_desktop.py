@@ -20,7 +20,7 @@ from evokai.mcp.client import McpClient
 from tests.conftest import FakeMcp
 from tests.test_data_door import AWS, READ, REFUND, request_id
 from tests.test_desktop_company import KEY, URL, Server, acme, join_code, leave, post, pulse
-from tests.test_desktop_service import Desk, desk
+from tests.test_desktop_service import CONSOLE, Desk, desk
 
 __all__ = ["acme", "desk"]
 VALUE = {"name": "order", "value": [{"text": "7"}], "size": None}
@@ -50,9 +50,9 @@ async def share(desk: Desk) -> tuple[FakeMcp, dict[str, Any]]:
 
 async def login(desk: Desk) -> dict[str, str]:
     key = desk.operator["Authorization"].removeprefix("Bearer ")
-    r = await desk.client.post("/agent/v1/console/login", json={"key": key})
+    r = await desk.client.post("/agent/v1/console/login", json={"key": key}, headers=CONSOLE)
     assert r.status_code == 204
-    return {"X-Evokai-Console": "1"}
+    return CONSOLE
 
 
 async def test_a_program_of_this_computer_asks_and_the_person_confirms_in_evokai(

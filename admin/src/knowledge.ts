@@ -50,7 +50,18 @@ export function formOf(b: KnowledgeBase | null, list: KnowledgeList): Form {
   }
 }
 
+type Source = KnowledgeBase['sources'][number]
+
+/** The sources of a base whose documents only some groups read, for the form to say so. */
+export const sourceGroups = (b: KnowledgeBase | null): { name: string; groups: string }[] =>
+  (b?.sources ?? [])
+    .filter((s) => s.access?.length)
+    .map((s) => ({ name: (s.kind === 'url' ? s.url : s.server) ?? '', groups: (s.access ?? []).join(', ') }))
+
 export function bodyOf(f: Form, base: KnowledgeBase | null): Partial<KnowledgeBaseBody> {
+  // The form edits only which sources there are: what else a source has (its groups, its title) stays.
+  const kept = (s: Source): Source =>
+    base?.sources.find((x) => x.kind === s.kind && (s.kind === 'url' ? x.url === s.url : x.server === s.server)) ?? s
   const urls = f.urls.split('\n').map((x) => x.trim()).filter(Boolean)
   return {
     title: f.title,
@@ -64,8 +75,8 @@ export function bodyOf(f: Form, base: KnowledgeBase | null): Partial<KnowledgeBa
     linkTemplate: f.link.trim() || null,
     retentionDays: f.retention.trim() ? Number(f.retention) : null,
     sources: [
-      ...urls.map((url) => ({ kind: 'url' as const, url })),
-      ...f.connectors.map((server) => ({ kind: 'connector' as const, server })),
+      ...urls.map((url) => kept({ kind: 'url', url })),
+      ...f.connectors.map((server) => kept({ kind: 'connector', server })),
     ],
   }
 }

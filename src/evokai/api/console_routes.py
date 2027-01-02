@@ -6,6 +6,7 @@ and the ordinary server and admin routes with its cookie.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -42,6 +43,7 @@ from evokai.grants import YAML_SECTIONS
 from evokai.identity import console, made_keys
 from evokai.identity.auth import bearer
 from evokai.identity.models import AppPrincipal
+from evokai.identity.roles import at_least
 from evokai.inheritance import column_of, defaults_of
 from evokai.llm.suggestions import suggestions
 from evokai.mcp.client import McpClient, McpTool
@@ -62,9 +64,11 @@ ConsoleUser = Annotated[console.ConsoleLogin, Depends(console_login)]
 
 MAX_FAILED_LOGINS = 10
 LOGIN_CODE_TTL = 60
+"""Seconds a one-time sign-in code stays valid."""
 FAILURE_WINDOW = 300
 """Seconds a failed sign-in counts against its address."""
-"""Seconds a one-time sign-in code stays valid."""
+HEALTH_SECONDS = 600
+"""How long a check of the servers counts as going, should it never end."""
 
 
 def _hashed(value: str) -> str:
@@ -115,18 +119,17 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "?"
 
 
-async def _throttle(request: Request, svc: Services) -> None:
-    """Refuse an address with too many failed sign-ins (counted by every instance together).
+async def _failed(request: Request, svc: Services) -> None:
+    """Count a failed sign-in of an address (every instance together), and refuse too many.
+
+    Only failures are refused: people behind one address share it, with whoever fails on purpose,
+    and a key or a code has too many random bits to be guessed.
 
     Raises:
         TooMany: Too many failed attempts from this address.
     """
-    if await svc.shared.count(_failure_key(request)) >= MAX_FAILED_LOGINS:
+    if await svc.shared.incr(_failure_key(request), FAILURE_WINDOW) > MAX_FAILED_LOGINS:
         raise TooMany()
-
-
-async def _failed(request: Request, svc: Services) -> None:
-    await svc.shared.incr(_failure_key(request), FAILURE_WINDOW)
 
 
 def _login_json(who: console.ConsoleLogin) -> str:
@@ -162,6 +165,19 @@ async def _resolve(key: str, svc: Services) -> console.ConsoleLogin:
         raise Unauthorized("Invalid key.", code="key") from e
 
 
+async def _somebody_else(request: Request, held: console.ConsoleLogin) -> bool:
+    """Whether this browser is signed in, and not as the login a code opens.
+
+    Returns:
+        True when it is.
+    """
+    try:
+        now = await console_login(request)
+    except AppError:
+        return False
+    return console.reference(now) != console.reference(held)
+
+
 @router.post("/v1/console/login", status_code=204)
 async def login(body: Login, request: Request, response: Response, svc: Svc) -> None:
     """Exchange a key, or a one-time code, for a short console cookie.
@@ -173,9 +189,20 @@ async def login(body: Login, request: Request, response: Response, svc: Svc) -> 
     Raises:
         Unauthorized: Not an admin or operator key (``key``), or an unknown, expired or used
             code (``login_code``).
+        Forbidden: On a person's computer, a page that did not say its own value.
+        Conflict: A code of another login than the one of this browser (``signed_in``): a link
+            somebody sent changes nobody's session.
     """
-    await _throttle(request, svc)
+    page = request.headers.get(console.HEADER)
+    if svc.settings.desktop and console.page_mark(page) is None:
+        raise Forbidden("Open the console from Evokai Desktop.", code="console_header")
     if body.code is not None:
+        held = _login_of(await svc.shared.get(_code_key(body.code)))
+        if held is not None and await _somebody_else(request, held):
+            raise Conflict(
+                "You are signed in as somebody else here: sign out first, then open the link.",
+                code="signed_in",
+            )
         held = _login_of(await svc.shared.take(_code_key(body.code)))
         alive = held is not None and await login_alive(svc, held)
         if held is None or not alive:
@@ -196,7 +223,7 @@ async def login(body: Login, request: Request, response: Response, svc: Svc) -> 
     )
     response.set_cookie(
         console.COOKIE,
-        console.issue(svc.keyring, who),
+        console.issue(svc.keyring, who, page),
         max_age=svc.settings.console_session_ttl,
         httponly=True,
         samesite="strict",
@@ -220,9 +247,11 @@ async def login_code(request: Request, svc: Svc) -> dict[str, Any]:
     Raises:
         Unauthorized: Not an admin or operator key.
     """
-    await _throttle(request, svc)
+    key = bearer(request.headers.get("authorization"))
+    if not key:  # any page of the browser can send this: it is no attempt
+        raise Unauthorized()
     try:
-        who = await _resolve(bearer(request.headers.get("authorization")) or "", svc)
+        who = await _resolve(key, svc)
     except Unauthorized:
         await _failed(request, svc)
         raise
@@ -233,8 +262,13 @@ async def login_code(request: Request, svc: Svc) -> dict[str, Any]:
 
 
 @router.post("/v1/console/logout", status_code=204)
-async def logout(response: Response, svc: Svc) -> None:
-    """End the console login."""
+async def logout(request: Request, response: Response, svc: Svc) -> None:
+    """End the console login, also for a copy of its cookie."""
+    with contextlib.suppress(AppError):
+        who = await console_login(request)
+        if who.token_id:
+            left = max(1, who.expires_at - int(time.time()))
+            await svc.shared.set(console.ended_key(who.token_id), "1", left)
     response.delete_cookie(console.COOKIE, path=_cookie_path(svc), samesite="strict")
 
 
@@ -256,6 +290,13 @@ async def me(request: Request, svc: Svc) -> dict[str, Any]:
     if not value:
         raise Unauthorized()
     who = console.read(svc.keyring, value)
+    header = request.headers.get(console.HEADER)
+    if (svc.settings.desktop or who.page) and not console.from_its_page(
+        who, header, desktop=svc.settings.desktop
+    ):
+        raise Unauthorized("Sign in again on this page.", code="console")
+    if who.token_id and await svc.shared.get(console.ended_key(who.token_id)) is not None:
+        raise Unauthorized("This login ended.", code="console")
     if who.kind == "sso" and not await svc.auth.user_active(who.user_id or ""):
         raise Unauthorized("This console user was disabled.", code="console")
     if who.kind == "op" and not await login_alive(svc, who):
@@ -994,18 +1035,26 @@ async def console_health(svc: Svc, login: ConsoleUser, check: bool = False) -> d
     """The service's health as this login may see it.
 
     With ``check=true`` the database is timed and every MCP server that needs no user credential
-    is listed now; servers called as the user show what was seen at their last use or test.
+    is listed now; servers called as the user show what was seen at their last use or test. Testing
+    a server takes the operator role on its application, and one check at a time for each login.
 
     Returns:
         database, models, mcp, voice, sharedState (memory or redis, answering), otel, purge, build.
     """
     apps = await visible_applications(svc, login)
     servers = []
-    for app in apps:
-        for server in await svc.store.mcp_servers.all(app.id):
-            if check and server.auth != "forward_user":
-                await _test_server(svc, server)
-            servers.append((app, server))
+    going = f"console:health:{_hashed(login.actor)}"
+    check = check and await svc.shared.set_once(going, "1", HEALTH_SECONDS)
+    try:
+        for app in apps:
+            mine = at_least(login.role_for(app), "operator")
+            for server in await svc.store.mcp_servers.all(app.id):
+                if check and mine and server.auth != "forward_user":
+                    await _test_server(svc, server)
+                servers.append((app, server))
+    finally:
+        if check:
+            await svc.shared.take(going)
     if check:
         servers = [
             (app, s) for app in apps for s in await svc.store.mcp_servers.all(app.id)

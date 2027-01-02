@@ -5,7 +5,9 @@ The application, its keys, agents, MCP servers, skills.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+import asyncio
+from types import SimpleNamespace
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -28,18 +30,21 @@ from evokai.agents.modules import (
 )
 from evokai.agents.prompts import long_date
 from evokai.agents.templates import check_agent_templates, check_prompt, syntax_to_save
+from evokai.api import owned
 from evokai.api.deps import admin_app, services
 from evokai.api.renaming import ResourcePatch, apply, by_id
+from evokai.assistant.delegation import login_subject
 from evokai.assistant.privacy import MAX_TTL_DAYS, lists_everyone, own_subject
 from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.voice_settings import check_voice_settings
 from evokai.audio.speech.waiting import WaitPhrasesDef, built_in_phrases, deployment_wait_phrases
+from evokai.capabilities import CapabilityError, check_settings
 from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import describe as describe_connectors
 from evokai.connectors import validate as validate_connector
 from evokai.connectors.base import check_env_names
 from evokai.connectors.catalog import mailbox_folders
-from evokai.core import outbound
+from evokai.core import linear, outbound
 from evokai.core.caps import (
     LEGACY,
     CapsSpec,
@@ -56,11 +61,12 @@ from evokai.environments import TEST, Environment
 from evokai.evals.redteam.service import gate_of
 from evokai.grants import explicit_client_tools, grants_of
 from evokai.i18n import known_locales, locale_of, pack
-from evokai.identity import made_keys, roles
+from evokai.identity import made_keys, provisioning, roles
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import EMPTY, defaults_of, of_application, resolve_agent
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
 from evokai.mcp import changes as tool_changes
+from evokai.mcp.registry import EVAL_ORIGINS, forwarded_origins, origin
 from evokai.mcp_admin.via import via_mcp
 from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.privacy import Residency, residency_allows
@@ -369,6 +375,10 @@ async def patch_application(
     if current is None:
         raise NotFound()
     fields = application_fields(svc, current, body)
+    if body.eval_credential:
+        # It goes to the servers of today, never to one somebody adds later.
+        servers = await svc.store.mcp_servers.all(a.application_id)
+        fields["defaults"][EVAL_ORIGINS] = forwarded_origins(servers)
     if fields:
         await check_application_change(svc, current, fields)
         await svc.store.applications.update(a.application_id, by=audit.actor_of(a)[0], **fields)
@@ -409,6 +419,7 @@ def application_fields(svc: Services, current: Any, body: AppPatch) -> dict[str,
     Raises:
         BadRequest: A value that cannot be set, a system application kept longer than 30 days
             (400 ``system_ttl``), or its audit log kept less (400 ``system_audit_ttl``).
+        AppError: A judge model outside the application's data protection (400 ``residency``).
     """
     fields = body.model_dump(exclude_unset=True)
     _check_caps(body, fields, current)
@@ -468,7 +479,20 @@ def application_fields(svc: Services, current: Any, body: AppPatch) -> dict[str,
                 defaults.pop(key, None)
             else:
                 defaults[key] = value
+        if "eval_credential" in in_defaults:
+            defaults.pop(EVAL_ORIGINS, None)
         fields["defaults"] = defaults
+    if body.eval_judge_model:
+        changed = {c.key: getattr(current, c.key) for c in m.Application.__table__.columns}
+        if not svc.engine._allowed(
+            cast(Any, SimpleNamespace(**{**changed, **fields})), body.eval_judge_model
+        ):
+            raise AppError(
+                "The judge model is outside the application's models or data protection: "
+                f"{body.eval_judge_model}.",
+                code="residency",
+                status=400,
+            )
     return fields
 
 
@@ -645,6 +669,9 @@ async def revoke_key(key_id: str, svc: Svc, a: Admin, request: Request) -> dict[
     if not await svc.store.applications.revoke_key(a.application_id, key_id):
         raise NotFound()
     await svc.auth.forget_cached_keys()
+    if known is not None and known.kind == "adm":
+        # What its console logins began goes with it: the assistant's conversations and turns.
+        await provisioning.end_login(svc, login_subject("adm", None, key_id, a.application_id))
     row = await svc.store.applications.key(key_id)
     await audit.record(request, a, "key.revoke", target=row.prefix if row else key_id)
     return {"ok": True}
@@ -706,7 +733,8 @@ async def agent_types(
     agent = await svc.agents.active(a.application_id, await _agent(svc, a.application_id, name))
     grants = await grants_of(svc.store, app)
     box = await svc.mcp.toolbox(a.application_id, agent, credential or None, grants, app=app)
-    text = declarations(
+    text = await asyncio.to_thread(
+        declarations,
         agent.name,
         agent.version,
         [
@@ -774,6 +802,22 @@ async def put_agent(
     return await save_agent(name, body, svc, a, request, await _sent_description(request))
 
 
+def _check_reach(applies: AgentDef, body: AgentDef) -> None:
+    """Refuse a page pattern nothing can run, and a capability that sends a credential elsewhere.
+
+    Raises:
+        BadRequest: With what to change.
+    """
+    try:
+        linear.compiled(applies.client_tools.navigate.path_pattern)
+        for capability, use in body.capabilities.items():
+            check_settings(capability, use.config)
+    except linear.PatternError as e:
+        raise BadRequest(f"client_tools.navigate.path_pattern: {e}", code="bad_pattern") from e
+    except CapabilityError as e:
+        raise BadRequest(str(e), code="capability_settings") from e
+
+
 async def save_agent(
     name: str,
     body: AgentDef,
@@ -815,7 +859,8 @@ async def save_agent(
             ``inherited_not_allowed``, with ``problems``).
         NotFound: The application is gone.
         AppError: A model outside the application's data residency (400 ``residency``).
-        Forbidden: A console operator changing the agent's security policy (owner only).
+        Forbidden: Somebody who is not the application's owner, or the assistant, changing the
+            agent's security policy, or a rule that refuses a call or sends it to a manager.
         Conflict: The red team gate blocked this version (409 ``redteam_blocked``).
     """
     # What is saved now is Handlebars; a body that is exactly a stored legacy version is a restore.
@@ -823,6 +868,11 @@ async def save_agent(
     app = await svc.store.applications.get(a.application_id)
     if app is None:
         raise NotFound()
+    if app.system and (x := body.capabilities.get("approval_reviewer")) and x.enabled:
+        # It acts with the rights of whoever reads the card: a person answers, always.
+        raise BadRequest(
+            "A model approves no call of the console's assistant.", code="capability_settings"
+        )
     grants = await grants_of(svc.store, app)
     # What it follows is checked as it applies; its own unused values are not.
     applies = resolve_agent(body, of_application(app))
@@ -842,6 +892,7 @@ async def save_agent(
     if problems:
         raise NotGrantedInAgent(problems)
     _check_builtin_tools(app, body)
+    _check_reach(applies, body)
     outside = [
         x
         for x in dict.fromkeys(named)
@@ -856,13 +907,13 @@ async def save_agent(
     current = await svc.store.agents.active(a.application_id, name)
     before = current.definition if current else None
     latest = before
-    if a.via and current is None:
+    if not owned.owner(a):
         # Deleting and saving again must not drop a policy: the last version counts.
-        versions = await svc.store.agents.versions(a.application_id, name)
-        latest = versions[0].definition if versions else None
-    if (a.role != "owner" or a.via) and (latest or {}).get("security") != body.security:
+        latest = await owned.last_definition(svc, a.application_id, name)
+    if not owned.owner(a) and (latest or {}).get("security") != body.security:
         # The console assistant never changes a security policy, whoever it acts for.
         raise Forbidden("Changing an agent's security policy needs the owner role.", code="role")
+    owned.rules_stay(a, latest, body.ask_rules)
     stored = await svc.store.agents.version(a.application_id, name, body.with_version().version)
     check_agent_templates(body, before, stored=stored is not None)
     await _check_ask_rules(svc, a, body)
@@ -1062,6 +1113,8 @@ async def patch_agent(
     Returns:
         id, name, description, before (the old name, when renamed) and references.
 
+    Another name for an agent with a security policy of its own is for owners (403 ``role``).
+
     Raises:
         NotFound: Unknown agent (``unknown_agent``).
     """
@@ -1072,6 +1125,11 @@ async def patch_agent(
     agent_id = latest.agent_id
 
     async def rename(new: str) -> renames.Renamed:
+        if not owned.owner(a) and latest.definition.get("security"):
+            # Somebody else could then make an agent without it, with the name people know.
+            raise Forbidden(
+                "This agent has a security policy of its own: an owner renames it.", code="role"
+            )
         return await renames.rename_agent(svc, a.application_id, name, new, audit.actor_of(a)[0])
 
     async def describe(text: str) -> None:
@@ -1179,6 +1237,26 @@ def _mcp_shown(row: m.McpServerRecord) -> dict[str, Any]:
     return {"url": row.url, "auth": row.auth, "hasSecret": bool(row.secret_encrypted)}
 
 
+async def _keep_credential_home(svc: Services, a: AppPrincipal, url: str | None) -> None:
+    """A server added or moved by an operator does not get the owner's test credential.
+
+    A credential kept before its addresses were gets those of the servers there are now.
+    """
+    app = await svc.store.applications.get(a.application_id)
+    defaults = dict((app.defaults if app is not None else None) or {})
+    if not defaults.get("eval_credential"):
+        return
+    home = defaults.get(EVAL_ORIGINS)
+    if home is None:
+        home = forwarded_origins(list(await svc.store.mcp_servers.all(a.application_id)))
+    if a.role == "owner" and not a.via:
+        home = sorted({*home, origin(url)})
+    if home != defaults.get(EVAL_ORIGINS):
+        await svc.store.applications.update(
+            a.application_id, by=audit.actor_of(a)[0], defaults={**defaults, EVAL_ORIGINS: home}
+        )
+
+
 @router.put("/mcp-servers/{name}")
 async def put_mcp(
     name: str, body: McpServerBody, svc: Svc, a: Admin, request: Request
@@ -1193,6 +1271,8 @@ async def put_mcp(
             leaves it out), neither or both of url and connector, an address the outbound policy
             refuses (``outbound_address``), or an invalid connector configuration (a secret in
             clear, an environment variable a connector may not read, ``spec_file``).
+        Forbidden: A server that would receive each person's own credential at an address none
+            had, by somebody who does not own the application (``role``).
     """
     name = await by_id(svc, m.McpServerRecord, a.application_id, name)
     if (body.url is None) == (body.connector is None):
@@ -1207,11 +1287,30 @@ async def put_mcp(
     existing = next(
         (x for x in await svc.store.mcp_servers.all(a.application_id) if x.name == name), None
     )
+    await owned.same_tools(
+        svc,
+        a,
+        name,
+        url=body.url,
+        connector=body.connector,
+        config=body.config,
+        prefix=body.tool_prefix,
+    )
+    if existing is not None and (existing.tool_prefix or "") != body.tool_prefix:
+        owner_of = await svc.store.applications.get(a.application_id)
+        if owner_of is not None:
+            await owned.remember_place(svc, owner_of, existing, audit.actor_of(a)[0])
     if body.connector:
         validate_connector(body.connector, body.config)
         # Through the API a connector names only the variables the operator listed, and never
         # reads a file: the operator's config file is where a document path may come from.
-        check_env_names(body.config, svc.settings.connector_secret_envs, listed_only=True)
+        app = await svc.store.applications.get(a.application_id)
+        check_env_names(
+            body.config,
+            svc.settings.connector_secret_envs,
+            listed_only=True,
+            application=app.slug if app else "",
+        )
         if (body.config or {}).get("spec_file"):
             raise BadRequest(
                 "spec_file is only for the operator's config file: give spec_url or spec.",
@@ -1264,6 +1363,15 @@ async def put_mcp(
         encrypted = svc.keyring.encrypt(body.secret)
     else:
         encrypted = kept
+    if body.auth == "forward_user":
+        known = forwarded_origins(list(await svc.store.mcp_servers.all(a.application_id)))
+        if not owned.owner(a) and origin(body.url) not in known:
+            raise Forbidden(
+                "This server receives each person's own credential: only an owner gives it a new "
+                "address. Without one, choose no credential or a secret.",
+                code="role",
+            )
+        await _keep_credential_home(svc, a, body.url)
     await svc.store.mcp_servers.put(
         a.application_id,
         name,
@@ -1316,6 +1424,10 @@ async def delete_mcp(name: str, svc: Svc, a: Admin, request: Request) -> dict[st
         NotFound: Unknown server.
     """
     name = await by_id(svc, m.McpServerRecord, a.application_id, name)
+    rows = await svc.store.mcp_servers.all(a.application_id)
+    app = await svc.store.applications.get(a.application_id)
+    if app is not None and (row := next((x for x in rows if x.name == name), None)) is not None:
+        await owned.remember_place(svc, app, row, audit.actor_of(a)[0])
     if not await svc.store.mcp_servers.delete(a.application_id, name):
         raise NotFound()
     svc.mcp.forget(a.application_id)
@@ -1620,6 +1732,7 @@ async def put_skill(
         else await svc.store.skills.files(a.application_id, name)
     )
     _checked(name, body.description, body.body, files)
+    await owned.gate_holds(svc, a, "skill", name)
     await svc.store.skills.put(
         a.application_id,
         name,
@@ -1672,6 +1785,7 @@ async def put_skill_file(
     before = files.get(path)
     files[path] = body.content
     _checked(name, row.description, row.body, sorted(files.items()))
+    await owned.gate_holds(svc, a, "skill", name)
     await svc.store.skills.put_file(a.application_id, name, path, body.content)
     await audit.record(
         request,
@@ -1697,6 +1811,7 @@ async def delete_skill_file(
         NotFound: Unknown skill or file.
     """
     await _skill(svc, a.application_id, name)
+    await owned.gate_holds(svc, a, "skill", name)
     if not await svc.store.skills.delete_file(a.application_id, name, path):
         raise NotFound()
     await audit.record(request, a, "skill.file_delete", target=f"{name}/{path}")
@@ -1819,6 +1934,7 @@ async def put_prompt(
         raise BadRequest("A data table needs parameters (a module).", code="module_data")
     check_prompt(body.text, parameters, data)
     await check_prompt_in_use(svc.store, a.application_id, name, parameters)
+    await owned.gate_holds(svc, a, "prompt", name)
     version = await svc.store.prompts.put(
         a.application_id,
         name,

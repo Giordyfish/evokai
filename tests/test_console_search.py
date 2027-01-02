@@ -20,9 +20,7 @@ async def _login(env: Env, key: str) -> None:
 
 async def _sso(env: Env, roles: dict[str, str]) -> None:
     """Signs in as a single sign-on person whose identity provider gave these roles."""
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", "viv", "viv@example.com", "Viv", roles
-    )
+    user = await env.person("https://idp.example", "viv", "viv@example.com", "Viv", roles)
     who = console.ConsoleLogin(
         "sso", None, int(time.time()) + 600, user_id=user.id, email="viv@example.com", roles=roles
     )

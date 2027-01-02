@@ -2,8 +2,12 @@
 
 mitmproxy does CONNECT, the per-host certificates, HTTP/1.1 and HTTP/2 on both sides, WebSocket
 and streaming. This module turns its flows into neutral ``adapters.Request`` values for
-``ProxyService`` and applies what the service decides; nothing else in Evokai imports mitmproxy,
-so another engine can take its place behind the same adapters.
+``ProxyService`` and applies what the service decides; nothing else in Evokai imports mitmproxy
+(but ``limits``, this module's guards), so another engine can take its place behind the same
+adapters.
+
+It fails closed: an error in a hook is an answer of its own, or the end of the connection. mitmproxy
+only logs it, and would let the request go on.
 
 What it sets:
 
@@ -14,7 +18,12 @@ What it sets:
 - responses are streamed as they arrive (a buffered SSE stream hung Cowork in the probe), but the
   small answers that name an account, which are read whole;
 - request bodies are read whole only on the paths an adapter inspects, up to
-  ``EVOKAI_PROXY_MAX_BODY_MB`` (over it: refused); every other body streams through;
+  ``EVOKAI_PROXY_MAX_BODY_MB`` (over it: refused; far less for a sender nobody knows); every other
+  body streams through, and the body of a request refused at its headers is not kept;
+- what a PC may make the proxy hold has an end (``limits``): headers, bodies, WebSocket messages,
+  what waits for a decision, connections;
+- on a host that is read only TLS with HTTP inside passes, and the three names of a connection (the
+  ``CONNECT``'s, TLS's and the request's) must be one: what is decided on is where it goes;
 - the upstream's certificate is verified against the public roots (certifi);
 - on a WebSocket an adapter reads, the app's messages are checked one by one, a refusal may answer
   the app with messages of the server's own format (injected), and a model request is recorded when
@@ -43,12 +52,13 @@ from typing import Any
 
 from cryptography import x509
 from mitmproxy import certs, http, options
-from mitmproxy.addons import core, disable_h2c, errorcheck, next_layer, proxyserver, tlsconfig
+from mitmproxy.addons import core, disable_h2c, errorcheck, proxyserver, tlsconfig
 from mitmproxy.addons import dns_resolver as dns_addon
 from mitmproxy.master import Master
 
+from evokai.core.inflate import InflateError, TooLarge, inflate
 from evokai.gateway import masking, wire
-from evokai.gateway.proxy import sites
+from evokai.gateway.proxy import catalogue, identity, limits, sites
 from evokai.gateway.proxy.adapters import Answer, Request, Rewrite, anything
 from evokai.gateway.proxy.adapters import claude as claude_adapters
 from evokai.gateway.proxy.adapters import copilot as copilot_adapters
@@ -61,9 +71,6 @@ from evokai.observability import telemetry
 
 log = logging.getLogger("evokai.gateway.proxy")
 
-BODY_SLACK = 4
-"""mitmproxy's own body limit is this many times ours: a memory guard for bodies of unknown length
-(ours refuses with a readable message first; a response over it is cut)."""
 _CERT_OPTIONS = {"certs", "confdir", "key_size", "cert_passphrase", "emudhra", "emudhra_old"}
 WS_OPEN = "evokai_ws_open"
 """A WebSocket's model requests whose answer has not ended yet (in order)."""
@@ -82,6 +89,10 @@ WS_LATE = "evokai_ws_late"
 WS_ASKED = "evokai_ws_asked"
 """The last message of the app that is decided aside: the ones after it wait for it."""
 STOPPED = "evokai_stopped"
+OWN = "evokai_own"
+"""The answer is the proxy's own: it says nothing of who the sender is."""
+PROVED = "evokai_proved"
+"""A WebSocket whose server answered to the login it was opened with."""
 JOIN_SECONDS = 1.0
 """How long a message waits for the rest of a placeholder before it goes on as it is."""
 
@@ -189,24 +200,34 @@ def _resized(response: http.Response, was: bytes, opened: int) -> None:
             response.headers.pop(name, None)
 
 
-def _request(flow: http.HTTPFlow, body: bytes = b"") -> Request:
+def _request(flow: http.HTTPFlow, body: bytes = b"", sent: bytes = b"") -> Request:
     r = flow.request
     path, _, query = r.path.partition("?")
     headers = [(k.decode("latin-1").lower(), v.decode("latin-1")) for k, v in r.headers.fields]
     peer = flow.client_conn.peername
     return Request(
         method=r.method,
-        host=r.pretty_host.lower() if r.scheme == "http" else r.host.lower(),
-        path=path,
+        host=catalogue.canonical_host(r.host),
+        path=catalogue.canonical_path(path) or path,
         query=query,
         headers=headers,
         body=body,
         client=str(peer[0]),
+        sent=sent,
     )
 
 
 def _response(a: Answer) -> http.Response:
     return http.Response.make(a.status, a.body, a.headers)
+
+
+def _plain(status: int, text: str, **headers: str) -> http.Response:
+    # A name the client wrote may hold anything, even what no encoding can write.
+    return http.Response.make(
+        status,
+        f"Evokai gateway proxy: {text}\n".encode("utf-8", "replace"),
+        {"content-type": "text/plain; charset=utf-8", **headers},
+    )
 
 
 def _refused(host: str, *, blocked: bool = False) -> http.Response:
@@ -215,27 +236,66 @@ def _refused(host: str, *, blocked: bool = False) -> http.Response:
         if blocked
         else "is not one of the AI hosts this proxy serves"
     )
-    return http.Response.make(
-        403,
-        f"Evokai gateway proxy: {host} {why}.\n".encode(),
-        {"content-type": "text/plain; charset=utf-8"},
-    )
+    return _plain(403, f"{host} {why}.")
+
+
+def _name(value: bytes | str) -> str:
+    """A host name as it is compared, out of a header that may have a port.
+
+    Returns:
+        The name.
+    """
+    text = value.decode("latin-1") if isinstance(value, bytes) else value
+    name, _, port = text.strip().rpartition(":")
+    return catalogue.canonical_host(name if name and port.isdigit() else text.strip())
+
+
+def _names(flow: http.HTTPFlow) -> set[str]:
+    """Every name a request and its connection give to where it goes.
+
+    Returns:
+        The names.
+    """
+    r = flow.request
+    named: list[bytes | str] = [v for k, v in r.headers.fields if k.lower() == b"host"]
+    named += [x for x in (r.data.authority, flow.client_conn.sni) if x]
+    return {_name(x) for x in named}
+
+
+def _a_websocket(flow: http.HTTPFlow) -> bool:
+    """Whether an upgrade is a WebSocket whose messages can be read.
+
+    mitmproxy relays any other one as it comes, and so a WebSocket with its version said twice.
+
+    Returns:
+        True for a plain one.
+    """
+    h = flow.request.headers
+    kinds = [v.strip().lower() for v in h.get_all("upgrade")]
+    return kinds == ["websocket"] and h.get_all("sec-websocket-version") == ["13"]
 
 
 class EvokaiAddon:
     """The mitmproxy addon: the hooks call ``ProxyService`` and apply its decisions."""
 
     def __init__(
-        self, proxy: ProxyService, overrides: dict[str, tuple[str, int]] | None = None
+        self,
+        proxy: ProxyService,
+        overrides: dict[str, tuple[str, int]] | None = None,
+        guard: limits.Guard | None = None,
     ) -> None:
         """Wire the addon.
 
         Args:
             proxy: The decisions.
+            guard: The limits, shared with the layers that hold to them.
             overrides: Host to (address, port) to connect to instead (tests and the sizing run's
                 local fake upstream; never set by configuration).
         """
         self.proxy = proxy
+        self.guard = guard or limits.guard_of(proxy)
+        self.slows: Callable[[Any], None] = lambda _client: None
+        """Makes a PC wait while too much of it does (set by the engine)."""
         self.overrides = overrides or {}
         self.inject: Callable[[http.HTTPFlow, bytes], None] | None = None
         """Sends a message to the app on a WebSocket (set by the engine)."""
@@ -248,22 +308,78 @@ class EvokaiAddon:
 
     # Connections
 
-    def client_connected(self, client: Any) -> None:  # ruff: ignore[unused-method-parameter]
-        """A PC connected (counted while open)."""
+    def client_connected(self, client: Any) -> None:
+        """A PC connected (counted while open), if it may."""
         telemetry.record("proxy_connections", 1)
+        try:
+            if not self.proxy.admits(str(client.peername[0])):
+                log.info("proxy_client_refused")
+                self.proxy.refused("client")
+                client.error = "this address may not use the proxy"
+            elif self.proxy.strange(client.peername[1], client.sockname[1]):
+                log.info("proxy_client_refused")
+                self.proxy.refused("client")
+                client.error = "this connection comes from another account of the computer"
+            elif not self.guard.opened(client):
+                client.error = "too many connections"
+            else:
+                self.slows(client)
+        except Exception as e:
+            log.exception("proxy_connection_failed", extra={"error_type": type(e).__name__})
+            client.error = "the connection could not be checked"
 
-    def client_disconnected(self, client: Any) -> None:  # ruff: ignore[unused-method-parameter]
+    def client_disconnected(self, client: Any) -> None:
         """A PC's connection closed."""
         telemetry.record("proxy_connections", -1)
+        self.guard.closed(client)
+
+    def _failed(self, flow: http.HTTPFlow, error: Exception, adapter: Any = None) -> None:
+        """Refuse what could not be decided (fail closed)."""
+        log.error(
+            "proxy_decision_failed", extra={"error_type": type(error).__name__}, exc_info=error
+        )
+        self.proxy.refused("error", adapter.name if adapter is not None else "")
+        said = "the policy could not be checked. Try again."
+        flow.request.stream = False
+        flow.metadata["evokai_done"] = True
+        try:
+            own = adapter.failed(_request(flow), f"Evokai gateway proxy: {said}")
+            self._answer(flow, _response(own))
+        except Exception:  # no adapter, or one that cannot even say so
+            self._answer(flow, _plain(502, said))
+
+    @staticmethod
+    def _answer(flow: http.HTTPFlow, response: http.Response) -> None:
+        """Answer a request here: nothing of it goes to the provider."""
+        flow.metadata[OWN] = True
+        flow.response = response
+
+    @staticmethod
+    def _from_provider(flow: http.HTTPFlow) -> bool:
+        """Whether an answer came from the host the request was for.
+
+        The only answers that tell who a login belongs to: not one of the proxy's own, which the
+        engine hands over as any other, nor one of a server that did not prove its name.
+
+        Returns:
+            True when it did.
+        """
+        return OWN not in flow.metadata and bool(flow.server_conn.tls_established)
 
     def http_connect(self, flow: http.HTTPFlow) -> None:
         """A ``CONNECT``: the catalogue's hosts, the check host and the sites listed to pass."""
-        host, port = flow.request.host, flow.request.port
-        action = self.proxy.note_site(host, str(flow.client_conn.peername[0]))
-        if self.proxy.connect(host, port) is None:
-            log.info("proxy_connect_refused", extra={"port": port})
-            self.proxy.refused("blocked_site" if action == sites.BLOCK else "host")
-            flow.response = _refused(host, blocked=action == sites.BLOCK)
+        try:
+            self.guard.asked(flow.client_conn)
+            # Everything after this reads the name from here: one spelling, decided on once.
+            host = flow.request.host = catalogue.canonical_host(flow.request.host)
+            port = flow.request.port
+            action = self.proxy.note_site(host, str(flow.client_conn.peername[0]))
+            if self.proxy.connect(host, port) is None:
+                log.info("proxy_connect_refused", extra={"port": port})
+                self.proxy.refused("blocked_site" if action == sites.BLOCK else "host")
+                self._answer(flow, _refused(host, blocked=action == sites.BLOCK))
+        except Exception as e:
+            self._failed(flow, e)
 
     def tls_clienthello(self, data: Any) -> None:
         """Tunnelled hosts pass without opening TLS.
@@ -271,7 +387,7 @@ class EvokaiAddon:
         The name the client asks for (SNI) and the ``CONNECT``'s host must both be tunnelled: a
         ``CONNECT`` to a host that is read cannot be turned into a tunnel by naming another host.
         """
-        sni = data.client_hello.sni or ""
+        sni = catalogue.canonical_host(data.client_hello.sni or "")
         server = data.context.server.address
         if not sni and self.proxy.lets_go and server is not None:
             sni = str(server[0])  # a server called by its number has no name to ask for
@@ -287,8 +403,22 @@ class EvokaiAddon:
         self.proxy.distrusted(data.context.client.sni or "", str(data.conn.error or ""))
 
     async def server_connect(self, data: Any) -> None:
-        """Never connect to this proxy itself; elsewhere for an overridden host (tests only)."""
+        """Never connect to this proxy itself, nor to a host no request may go to.
+
+        The last check, whatever let the request come this far. Elsewhere for an overridden host
+        (tests only).
+        """
         if data.server.address is None:
+            return
+        host, port = str(data.server.address[0]), int(data.server.address[1])
+        try:
+            role = self.proxy.connect(host, port)
+        except Exception:
+            role = None
+        if role not in ("intercept", "tunnel"):
+            log.warning("proxy_connection_stopped")
+            self.proxy.refused("host")
+            data.server.error = "this host is not served"
             return
         if self.proxy.lets_go and data.server.address[1] == self.port():
             # Any name may lead here: each turn would open another, until none is left.
@@ -305,34 +435,72 @@ class EvokaiAddon:
 
     async def requestheaders(self, flow: http.HTTPFlow) -> None:
         """Route a request: the check host, a refused host, an inspected path, or a stream."""
+        try:
+            self.guard.asked(flow.client_conn)
+            await self._route(flow)
+        except Exception as e:
+            self._failed(flow, e, flow.metadata.get("evokai_adapter"))
+
+    async def _route(self, flow: http.HTTPFlow) -> None:
         r = flow.request
         tls = bool(flow.client_conn.tls_established)
-        host = r.host.lower() if tls else r.pretty_host.lower()
+        # Where it goes, never what its Host header says.
+        host = catalogue.canonical_host(r.host)
         role = self.proxy.connect(host, r.port if tls else 443)
         if role == "check":
-            flow.response = _response(await self.proxy.check_page(_request(flow), tls=tls))
+            page = await self.proxy.check_page(_request(flow), tls=tls)
+            self._answer(flow, _response(page))
             return
         action = None if tls else self.proxy.note_site(host, str(flow.client_conn.peername[0]))
         if not tls and self.proxy.lets_go and role == "tunnel":
             # Both names: the one it connects to, and the one it says it wants.
-            if self.proxy.connect(r.host, 443) == "tunnel":
+            if self.proxy.connect(r.pretty_host, 443) == "tunnel":
                 r.stream = True
                 return
         if tls and self._unread_now(host):
             r.stream = True  # opened before a pause: what it sends now passes unread
             return
         if role != "intercept" or not tls:
-            flow.response = _refused(host, blocked=action == sites.BLOCK)
+            self._answer(flow, _refused(host, blocked=action == sites.BLOCK))
             return
-        if self.proxy.leaves(_request(flow)):
+        if _names(flow) - {host}:
+            log.info("proxy_names_differ", extra={"host": host})
+            self.proxy.refused("names")
+            said = f"this connection was opened for {host}, and its request names another host."
+            self._answer(flow, _plain(421, said))
+            return
+        if identity.two_logins(head := _request(flow)):
+            # Which one the provider takes cannot be known, so neither can whose it is.
+            self.proxy.refused("two_logins")
+            self._answer(flow, _plain(400, "this request carries two different logins."))
+            return
+        if self.proxy.leaves(head):
             r.stream = True
             return
-        path = r.path.partition("?")[0]
+        raw = r.path.partition("?")[0]
+        path = catalogue.canonical_path(raw)
+        plain = path == raw
+        adapter = self.proxy.adapter(r.method, host, path) if path is not None else None
+        if path is not None and not plain and path == catalogue.one_slash(raw):
+            if self.proxy.adapter(r.method, host, raw) is not adapter:
+                # A base address that ends in «/»: what is checked is what is sent.
+                r.path = path + r.path[len(raw) :]
+                raw, plain = path, True
+        if path is None or (not plain and self.proxy.adapter(r.method, host, raw) is not adapter):
+            # A server may read it as one path or as the other: what is checked would not be it.
+            log.info("proxy_path_refused", extra={"host": host})
+            self.proxy.refused("path")
+            self._answer(flow, _plain(400, "the path of this request is not written plainly."))
+            return
         log.debug("proxy_request", extra={"method": r.method, "host": host, "path": path})
-        learn = self.proxy.learns(r.method, host, path)
+        if self.proxy.shut(r.method, host, path):
+            self.proxy.refused("blocked_site")
+            self._answer(flow, _refused(host, blocked=True))
+            return
+        learn = self.proxy.learns(r.method, host, path) if plain else None
         if learn:
             flow.metadata["evokai_learn"] = learn
-        if self.proxy.confirms(host) and r.headers.get("authorization"):
+        if plain and self.proxy.confirms(host, path):
             flow.metadata["evokai_confirm"] = True
         if host == claude_adapters.HOST and claude_adapters.session_of(path):
             flow.metadata["evokai_session"] = True
@@ -343,29 +511,47 @@ class EvokaiAddon:
                 r.headers.pop("range", None)  # a piece of a file cannot be changed
         if host == openai_adapters.CHATGPT:
             r.headers.pop(openai_adapters.CHATGPT_ENCODING, None)
-        adapter = self.proxy.adapter(r.method, host, path)
-        socket = "upgrade" in r.headers and copilot_adapters.unread_socket(host, path)
-        if adapter is None and socket:
-            flow.response = http.Response.make(426, b"", {"connection": "close"})
-            return
+        if "upgrade" in r.headers:
+            socket = adapter is None and copilot_adapters.unread_socket(host, path)
+            if socket or not _a_websocket(flow):
+                own = http.Response.make(
+                    426, b"", {"connection": "close", "sec-websocket-version": "13"}
+                )
+                self._answer(flow, own)
+                return
+            # Compressed, a message of a few bytes could open to any size before it is seen.
+            r.headers.pop("sec-websocket-extensions", None)
+        if "?" in r.path and (query := await self.proxy.typed_in(head)) is not None:
+            r.path = f"{raw}?{query}"
         if adapter is None:
             r.stream = True
             return
+        await self._inspected(flow, adapter)
+
+    async def _inspected(self, flow: http.HTTPFlow, adapter: Any) -> None:
+        """A request an adapter reads: how it is read, and how much of it."""
+        r = flow.request
         flow.metadata["evokai_adapter"] = adapter
         flow.metadata["evokai_t0"] = time.perf_counter()
         head = _request(flow)
-        if r.is_http2 and anything.streams(head):
-            # The answer may begin before the request ends: each message is read as it passes.
-            await self._stream(flow, adapter, head)
-            return
+        if r.is_http2 and adapter.streams and anything.streams(head):
+            if not r.headers.get("content-encoding"):
+                # The answer may begin before the request ends: each message is read as it passes.
+                await self._stream(flow, adapter, head)
+                return
+        most, known = await self.proxy.allowance(head, adapter)
+        flow.metadata[limits.ALLOWED] = (most, known)
         length = r.headers.get("content-length", "")
-        if length.isdigit() and int(length) > self.proxy.max_body:
+        if length.isdigit() and int(length) > most:
             flow.metadata["evokai_done"] = True
+            if not known:
+                self._answer(flow, _response(self.proxy.stranger(adapter, head)))
+                return
             refusal = await self.proxy.too_long(head, adapter, int(length))
             if refusal is None:
                 r.stream = True
             else:
-                flow.response = _response(refusal)
+                self._answer(flow, _response(refusal))
             return
         r.stream = False
 
@@ -385,18 +571,9 @@ class EvokaiAddon:
         A message that must not go ends the request: the app sees the connection close, and the
         reason is in the security events.
         """
-        try:
-            stream = await self.proxy.stream(head, adapter)
-        except Exception as e:
-            log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
-            self.proxy.refused("error", adapter.name)
-            flow.response = _response(
-                adapter.failed(head, "Evokai gateway proxy: the policy could not be checked.")
-            )
-            flow.metadata["evokai_done"] = True
-            return
+        stream = await self.proxy.stream(head, adapter)
         if isinstance(stream, Answer):
-            flow.response = _response(stream)
+            self._answer(flow, _response(stream))
             flow.metadata["evokai_done"] = True
             return
         flow.metadata["evokai_done"] = True
@@ -408,7 +585,11 @@ class EvokaiAddon:
             self._hold(flow, stream.pending.person.key_id)
 
         def tap(chunk: bytes) -> bytes | list[bytes]:
-            out = stream.feed(chunk) if chunk else stream.finish()
+            try:
+                out = stream.feed(chunk) if chunk else stream.finish()
+            except Exception as e:  # nothing else would end the request
+                log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
+                stream.stopped, out = True, b""
             if stream.stopped:
                 if not flow.metadata.get(STOPPED):
                     flow.metadata[STOPPED] = True
@@ -425,30 +606,39 @@ class EvokaiAddon:
         adapter = flow.metadata.get("evokai_adapter")
         if adapter is None or flow.response is not None or flow.metadata.get("evokai_done"):
             return
+        try:
+            await self._decided(flow, adapter)
+        except Exception as e:  # a bug or a database outage never lets it through
+            self._failed(flow, e, adapter)
+        finally:
+            self.guard.decided(flow)
+
+    async def _decided(self, flow: http.HTTPFlow, adapter: Any) -> None:
         raw = flow.request.raw_content or b""
-        if len(raw) > self.proxy.max_body:
-            flow.response = _response(self.proxy.too_large(adapter, _request(flow)))
-            return
-        unreadable = ""
-        try:
-            body = flow.request.get_content(strict=True) or b""
-        except ValueError:
-            body, unreadable = b"", "encoding"  # ``input.unread`` says what happens to it
-        if len(body) > self.proxy.max_body:
-            flow.response = _response(self.proxy.too_large(adapter, _request(flow)))
-            return
-        try:
-            decision = await self.proxy.decide(_request(flow, body), adapter, unreadable)
-        except Exception as e:  # fail closed: a bug or a database outage never lets it through
-            log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
-            self.proxy.refused("error", adapter.name)
-            flow.response = _response(
-                adapter.failed(
-                    _request(flow),
-                    "Evokai gateway proxy: the policy could not be checked. Try again.",
-                )
+        most, known = flow.metadata.get(limits.ALLOWED, (self.proxy.max_body, True))
+        over = flow.metadata.get(limits.OVER) or ("long" if len(raw) > most else "")
+        body, unreadable = raw, ""
+        encoding = ",".join(flow.request.headers.get_all("content-encoding"))
+        if encoding and raw and not over:
+            try:
+                body = await asyncio.to_thread(inflate, raw, encoding, most)
+            except TooLarge:
+                over = "long"
+            except InflateError:
+                body, unreadable = b"", "encoding"  # ``input.unread`` says what happens to it
+        if over:
+            head = _request(flow)
+            refusal = (
+                self.proxy.busy(adapter, head)
+                if over == "busy"
+                else self.proxy.too_large(adapter, head)
+                if known
+                else self.proxy.stranger(adapter, head)
             )
+            self._answer(flow, _response(refusal))
             return
+        request = _request(flow, body, raw if unreadable else b"")
+        decision = await self.proxy.decide(request, adapter, unreadable)
         outcome = (
             "answered"
             if isinstance(decision.verdict, Answer)
@@ -458,9 +648,13 @@ class EvokaiAddon:
         )
         telemetry.record("proxy_verdicts", 1, adapter=adapter.name, outcome=outcome)
         if isinstance(decision.verdict, Answer):
-            flow.response = _response(decision.verdict)
+            self._answer(flow, _response(decision.verdict))
         elif isinstance(decision.verdict, Rewrite):
-            flow.request.content = decision.verdict.body
+            try:
+                flow.request.content = decision.verdict.body
+            except ValueError:  # compressed twice, or in a way it cannot write
+                flow.request.headers.pop("content-encoding", None)
+                flow.request.content = decision.verdict.body
             for name, value in decision.verdict.headers.items():
                 flow.request.headers[name] = value
         if decision.pending is not None:
@@ -488,18 +682,21 @@ class EvokaiAddon:
         """Stream every answer as it arrives (but the small ones that name an account)."""
         if flow.response is None:
             return
-        if flow.metadata.get("evokai_session") and 200 <= flow.response.status_code < 300:
+        theirs = self._from_provider(flow)
+        ok = theirs and 200 <= flow.response.status_code < 300
+        if flow.metadata.get("evokai_session") and ok:
             # claude.ai accepted the session cookie on this Cowork session: the bridge, which
             # carries no credential of its own, is attributed to the cookie's person (at the
             # headers: the session's event stream never ends).
             self.proxy.gws._later(self.proxy.session_accepted(_request(flow)))
-        if flow.metadata.get("evokai_learn") and flow.response.status_code == 200:
+        if theirs and flow.metadata.get("evokai_learn") and flow.response.status_code == 200:
             flow.response.stream = False
             return
         pending: Pending | None = flow.metadata.get("evokai_pending")
         if pending is None:
             again = None
-            if flow.metadata.get("evokai_reread") and flow.response.status_code < 400:
+            reads = flow.metadata.get("evokai_reread") and not self.proxy.foreign(_request(flow))
+            if reads and flow.response.status_code < 400:
                 h = flow.response.headers
                 again = self.proxy.reread(
                     h.get("content-type", ""),
@@ -585,30 +782,49 @@ class EvokaiAddon:
         """An answer ended: learn an account, record a model request."""
         if flow.response is None:
             return
+        switched = flow.response.status_code == 101 and flow.websocket is None
+        if switched and flow.client_conn.tls_established:
+            # Not the WebSocket that was asked for: what follows could not be read.
+            log.warning("proxy_upgrade_not_read")
+            flow.kill()
+            return
         if held := flow.metadata.pop(HELD, None):
-            transform, usage = held
-            raw = flow.response.raw_content or b""
-            if usage is not None:
-                usage.feed(raw)
-            out = transform.feed(raw) + await transform.judged()
-            flow.response.content = out + transform.finish() + await transform.judged()
-            _resized(flow.response, raw, getattr(transform, "size", 0))
+            try:
+                await self._judged(flow, *held)
+            except Exception as e:  # what was not judged is not handed over
+                self._failed(flow, e, flow.metadata.get("evokai_adapter"))
+        theirs = self._from_provider(flow)
         learn = flow.metadata.get("evokai_learn")
-        if learn and flow.response.status_code == 200 and not flow.response.stream:
+        if theirs and learn and flow.response.status_code == 200 and not flow.response.stream:
             try:
                 body = flow.response.get_content(strict=False) or b""
             except ValueError:
                 body = b""
             await self.proxy.learn(learn, _request(flow), 200, body)
-        if flow.metadata.get("evokai_confirm") and 200 <= flow.response.status_code < 300:
-            # The upstream accepted the login: its claims may now be bound to it.
+        if theirs and flow.metadata.get("evokai_confirm") and flow.response.status_code // 100 == 2:
+            # The provider accepted the login: its claims may now be bound to it.
             try:
                 await self.proxy.confirm(_request(flow))
             except Exception as e:
                 log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
+            else:
+                if (pending := flow.metadata.get("evokai_pending")) is not None:
+                    pending.proved()
         await self._finish(
             flow, "forwarded" if flow.response.status_code < 400 else "upstream_error"
         )
+
+    @staticmethod
+    async def _judged(flow: http.HTTPFlow, transform: Any, usage: Any) -> None:
+        """An answer read whole: what it becomes, once it was judged."""
+        if flow.response is None:
+            return
+        raw = flow.response.raw_content or b""
+        if usage is not None:
+            usage.feed(raw)
+        out = transform.feed(raw) + await transform.judged()
+        flow.response.content = out + transform.finish() + await transform.judged()
+        _resized(flow.response, raw, getattr(transform, "size", 0))
 
     async def error(self, flow: http.HTTPFlow) -> None:
         """A forwarded request failed (the upstream, or the PC went away)."""
@@ -618,6 +834,7 @@ class EvokaiAddon:
 
     async def _finish(self, flow: http.HTTPFlow, outcome: str) -> None:
         self._let(flow)
+        self.guard.decided(flow)
         pending: Pending | None = flow.metadata.pop("evokai_pending", None)
         if pending is None:
             return
@@ -645,16 +862,22 @@ class EvokaiAddon:
         del flow.websocket.messages[:-1]
         if msg.injected:
             return
-        adapter = self.proxy.frame_adapter(flow.request.host, flow.request.path.partition("?")[0])
+        adapter = self.proxy.frame_adapter(_request(flow).host, _request(flow).path)
         if adapter is None:
             return
         if msg.from_client and self._unread_now(flow.request.host.lower()):
             return  # opened before a pause
         if not msg.from_client:
             content = msg.content
+            await self._proved(flow, adapter, content)
             restore: masking.SocketRestore | None = flow.metadata.get(WS_RESTORE)
             if restore is not None:
-                new = await restore.judged(content)
+                try:
+                    new = await restore.judged(content)
+                except Exception as e:  # what was not judged is not handed over
+                    log.exception("proxy_decision_failed", extra={"error_type": type(e).__name__})
+                    self.proxy.refused("error", adapter.name)
+                    new = None
                 if new is None:
                     msg.drop()
                 elif new is not content:
@@ -682,6 +905,22 @@ class EvokaiAddon:
         elif new is not content:
             msg.content = new
 
+    async def _proved(self, flow: http.HTTPFlow, adapter: Any, content: bytes) -> None:
+        """The server answers the login a WebSocket was opened with: it is known from now on."""
+        if PROVED in flow.metadata or not self._from_provider(flow):
+            return
+        upgrade = _request(flow)
+        if not adapter.proves(upgrade, content):
+            return
+        flow.metadata[PROVED] = True
+        try:
+            await self.proxy.proved(upgrade, adapter)
+        except Exception as e:
+            log.warning("proxy_identity_not_bound", extra={"error_type": type(e).__name__})
+            return
+        for waiting in flow.metadata.get(WS_OPEN) or []:
+            waiting.pending.proved()
+
     async def _aside(
         self,
         flow: http.HTTPFlow,
@@ -698,6 +937,8 @@ class EvokaiAddon:
         ended = flow.websocket is None or flow.websocket.timestamp_end is not None
         if new is not None and self.send is not None and not ended:
             self.send(flow, new, text)
+        elif ended:
+            await self.websocket_end(flow)  # it ended before this one: no answer will come
 
     async def _checked(self, flow: http.HTTPFlow, adapter: Any, content: bytes) -> bytes | None:
         """A message of the app, as it goes.
@@ -740,7 +981,8 @@ class EvokaiAddon:
 
     def _joiner(self, flow: http.HTTPFlow, adapter: Any) -> wire.Joiner | None:
         if WS_JOINER not in flow.metadata:
-            flow.metadata[WS_JOINER] = self.proxy.joiner(adapter)
+            own = not self.proxy.foreign(_request(flow))
+            flow.metadata[WS_JOINER] = self.proxy.joiner(adapter) if own else None
         return flow.metadata[WS_JOINER]
 
     def _joined(self, flow: http.HTTPFlow, msg: Any, joiner: wire.Joiner) -> None:
@@ -851,7 +1093,7 @@ class Engine:
     async def run(self) -> None:
         """Serve until ``stop``."""
         workdir = Path(self._tmp.name)
-        limit = self.proxy.longest or self.proxy.max_body * BODY_SLACK
+        guard = limits.guard_of(self.proxy)
         opts = options.Options(
             listen_host=self.host,
             listen_port=self.port,
@@ -860,7 +1102,7 @@ class Engine:
         )
         master = Master(opts, with_termlog=False)
         server = proxyserver.Proxyserver()
-        addon = EvokaiAddon(self.proxy, self.overrides)
+        addon = EvokaiAddon(self.proxy, self.overrides, guard)
 
         def inject(flow: http.HTTPFlow, message: bytes) -> None:
             server.inject_websocket(flow, True, message)
@@ -875,6 +1117,18 @@ class Engine:
             if io is not None and io.writer is not None:
                 io.writer.close()
 
+        def slows(client: Any) -> None:
+            if (handler := server.connections.get(client.id)) is not None:
+                guard.slows(handler)
+
+        def close(client: str) -> None:
+            handler = server.connections.get(client)
+            io = handler.transports.get(handler.client) if handler is not None else None
+            if io is not None and io.handler is not None:
+                io.handler.cancel("closed by the proxy")
+
+        guard.close = close
+        addon.slows = slows
         addon.inject = inject
         addon.send = send
         addon.hang_up = hang_up
@@ -883,7 +1137,7 @@ class Engine:
             core.Core(),
             server,
             dns_addon.DnsResolver(),
-            next_layer.NextLayer(),
+            limits.Next(guard),
             _Certificates(certstore(self.authority, workdir), self._store_apart),
             disable_h2c.DisableH2C(),
             addon,
@@ -893,7 +1147,7 @@ class Engine:
         update: dict[str, Any] = {
             "connection_strategy": "lazy",
             "upstream_cert": False,
-            "body_size_limit": f"{limit}b",
+            "body_size_limit": f"{guard.hard}b",
             "http3": False,
         }
         if self.trusted_ca:

@@ -106,7 +106,7 @@ def test_only_names_and_hosts_are_told(home: Path, tmp_path: Path) -> None:
     ("entry", "who"),
     [
         ({"url": "https://[::1]:8443/x"}, ("remote", "[::1]:8443")),
-        ({"url": "http://bad:port:x/"}, None),
+        ({"url": "http://bad:port:x/"}, ("local", "(unknown)")),
         ({"serverUrl": "HTTPS://CRM.Example.com/"}, ("remote", "crm.example.com")),
         ({"command": r"C:\Tools\files.EXE"}, ("local", "files")),
         ({"command": '"/a folder/run me" --key x'}, ("local", "run me")),

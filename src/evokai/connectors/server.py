@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hmac
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
@@ -16,6 +17,9 @@ from fastapi.responses import JSONResponse, Response
 from evokai.connectors.base import Connector
 from evokai.mcp.client import PROTOCOL_VERSION
 from evokai.version import __version__
+
+LOCAL = frozenset({"localhost", "127.0.0.1", "::1"})
+"""Where a page that may call this server is: a tool on the same machine."""
 
 
 def _tool(t: Any) -> dict[str, Any]:
@@ -51,7 +55,17 @@ def mcp_app(connector: Connector, token: str | None = None, path: str = "/mcp") 
             given = (request.headers.get("authorization") or "").removeprefix("Bearer ").strip()
             if not hmac.compare_digest(given.encode(), token.encode()):
                 return JSONResponse({"error": "unauthorized"}, status_code=401)
+        # A page open in the browser of whoever runs this may post here too: it can send JSON only
+        # where the answer to a preflight lets it, and it always says where it comes from.
+        kind = (request.headers.get("content-type") or "").partition(";")[0].strip().lower()
+        if kind != "application/json":
+            return JSONResponse({"error": "send application/json"}, status_code=415)
+        origin = request.headers.get("origin")
+        if origin and (urlsplit(origin).hostname or "") not in LOCAL:
+            return JSONResponse({"error": "origin not allowed"}, status_code=403)
         body = await request.json()
+        if not isinstance(body, dict):
+            return JSONResponse({"error": "one request at a time"}, status_code=400)
         if "id" not in body:
             return Response(status_code=202)
         rid, method, params = body["id"], body.get("method"), body.get("params") or {}

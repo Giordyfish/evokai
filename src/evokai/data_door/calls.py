@@ -2,7 +2,8 @@
 
 Who may ask at all, how much, whether a person must say yes first, the gateway's rules on what
 comes back (it goes to an AI provider), the record. A call that needs a yes is kept as it was
-asked, encrypted, and runs once, when a signed-in human confirms it: nothing the app can send does.
+asked, encrypted, and runs once, when a signed-in human confirms it. Nothing an app sends to this
+door confirms one; where people sign in with their key, an app that holds the key can sign in too.
 The arguments and the results are never logged and never kept: a confirmed call's result waits
 encrypted for the app that asked, for a few minutes, and is handed over once.
 """
@@ -34,7 +35,7 @@ from evokai.guard import tools as guard_tools
 from evokai.guard.approvers import Decider, meets, same_person
 from evokai.guard.ask import AskMatch, AskRules
 from evokai.guard.content import SPOTLIGHT_NOTE, spotlight
-from evokai.guard.engine import RULES_CONTROL
+from evokai.guard.engine import RULES_CONTROL, TurnGuard
 from evokai.identity.models import GatewayPerson
 
 log = logging.getLogger("evokai.data")
@@ -43,6 +44,8 @@ WAIT = timedelta(minutes=15)
 """How long a call waits for a yes."""
 RESULT_SECONDS = 15 * 60
 """How long a confirmed call's result waits for the app to ask for it."""
+POLICY_CONTROL = "tools.policy"
+"""How the record names a call the application's own policy refuses."""
 MAX_ARGUMENTS = 100_000
 """Characters of a call's arguments, as JSON."""
 READ_AT_MOST = 400_000
@@ -100,6 +103,10 @@ class Asked:
     arguments: dict[str, Any]
     about: str = ""
     """What its server says the tool does, when the call was asked."""
+    target: str = ""
+    """Where the tool came from then (``sharing.where``)."""
+    who: tuple[str, ...] = ()
+    """Who asked, as their key said then (``Identities.of``)."""
 
     def stored(self) -> str:
         """The call as it is kept.
@@ -171,10 +178,12 @@ class DataCalls:
             return Closed("gateway.tool", "unsure", UNSURE)
         if not protection.profile_of(caller.gateway).empty:
             # The profile says where data may go: an app whose provider is not known fails it.
-            verdict = protection.model_verdict(
-                caller.gateway, f"{app.provider or 'unknown'}:*", self.svc.settings.aws_region
-            )
-            if not verdict.allowed:
+            # So does one that only says whose it is: its word never opens what it would not get.
+            who = {app.provider or "unknown", *(() if app.sure else ("unknown",))}
+            region = self.svc.settings.aws_region
+            if not all(
+                protection.model_verdict(caller.gateway, f"{p}:*", region).allowed for p in who
+            ):
                 return Closed(
                     "gateway.protection",
                     "protection",
@@ -190,7 +199,45 @@ class DataCalls:
         """
         if self.closed(caller) is not None:
             return []
-        return await sharing.offers(self.svc, caller.gateway)
+        out = []
+        for offer in await sharing.offers(self.svc, caller.gateway):
+            guard = self._guard(caller, offer)
+            if not guard.offered(offer.policy_name):
+                continue
+            if offer.confirm is None and guard.forced_confirmation(offer.policy_name):
+                offer = replace(offer, confirm="person")
+            out.append(offer)
+        return out
+
+    def _guard(self, caller: Caller, offer: Offer) -> TurnGuard:
+        """The security policy of the application a tool belongs to, as its own agents have it.
+
+        Returns:
+            The guard of one call.
+        """
+        return self.svc.guard.turn(
+            offer.application,
+            None,
+            subject=self.svc.approvals.identities.of_person(
+                caller.person.email, caller.person.key_id
+            ),
+            session_id=None,
+            turn_id=None,
+            channel="data",
+        )
+
+    async def _not_allowed(
+        self, caller: Caller, offer: Offer, arguments: dict[str, Any]
+    ) -> str | None:
+        """What the application's own policy says of a call, just before it runs.
+
+        Returns:
+            Why it does not run, or None.
+        """
+        guard = self._guard(caller, offer)
+        said = await guard.check_call(offer.policy_name, arguments, offer.live.input_schema)
+        await guard.flush()
+        return None if said.allowed else said.reason
 
     async def _too_many(self, caller: Caller) -> str | None:
         limit = sharing.of(caller.gateway.gateway).limits.calls_per_minute
@@ -235,6 +282,9 @@ class DataCalls:
                 "value hidden from you. Ask the person for the real value, or leave it out.",
                 False,
             )
+        if (no := await self._not_allowed(caller, offer, arguments)) is not None:
+            await self._record(caller, offer.name, "blocked", 403, t0, control=POLICY_CONTROL)
+            return Answer(f"Evokai: {no}.", False)
         call_id = new_id()
         ruled = await self._judge(caller, offer, arguments, call_id)
         if ruled is not None and ruled.refused:
@@ -425,6 +475,8 @@ class DataCalls:
             name=offer.name,
             arguments=arguments,
             about=offer.about,
+            target=offer.target,
+            who=tuple(sorted(self._asker(caller))),
         )
         keyring = self.svc.keyring
         same = json.dumps({**asdict(call), "id": ""}, ensure_ascii=False, sort_keys=True)
@@ -553,10 +605,11 @@ class DataCalls:
         offer = None
         if caller is not None and self.closed(caller) is None:
             for o in await self.tools(caller):
-                if (o.application.id, o.source.server, o.title) == (
+                if (o.application.id, o.source.server, o.title, o.target) == (
                     call.application,
                     call.source,
                     call.tool,
+                    call.target,
                 ):
                     offer = o
         weak = offer is not None and offer.confirm == "manager" and row.confirm != "manager"
@@ -565,7 +618,7 @@ class DataCalls:
             raise Conflict("This tool is not shared any more: nothing was done.", code="data_gone")
         before = await self._look(caller, offer, call.arguments)
         if before is not None and before.manager:
-            self._approver(before, row, caller, human)
+            self._approver(before, row, call, caller, human)
         if not await door.decide(row.id, RUNNING, human.name):
             raise Conflict("This request was decided already, or expired.", code="data_decided")
         state = FAILED
@@ -574,10 +627,17 @@ class DataCalls:
             if ruled is not None and ruled.refused:
                 await self._dropped(offer, row.id)
                 answer = Answer(f"Evokai: {ruled.refusal()}", False)
-            elif ruled is not None and ruled.manager and not (before and before.manager):
-                # The person's total grew while this was decided: a manager must see it now.
+            elif (
+                ruled is not None
+                and ruled.manager
+                and not self._may_approve(ruled, row, call, caller, human)
+            ):
+                # The person's total grew while this was decided: others must see it now.
                 await self._dropped(offer, row.id)
-                answer = Answer("Evokai: a rule now needs a manager for this call.", False)
+                answer = Answer("Evokai: a rule now needs another approver for this call.", False)
+            elif (no := await self._not_allowed(caller, offer, call.arguments)) is not None:
+                await self._dropped(offer, row.id)
+                answer = Answer(f"Evokai: {no}.", False)
             else:
                 answer = await self._run(caller, offer, call.arguments, time.perf_counter(), row.id)
             state = DONE if answer.ok else FAILED
@@ -588,8 +648,25 @@ class DataCalls:
             await door.finish(row.id, state)
         return state
 
-    def _approver(self, ruled: AskMatch, row: m.DataRequest, caller: Caller, human: Human) -> None:
+    def _asker(self, caller: Caller) -> frozenset[str]:
+        return self.svc.approvals.identities.of(email=caller.person.email)
+
+    def _may_approve(
+        self, ruled: AskMatch, row: m.DataRequest, call: Asked, caller: Caller, human: Human
+    ) -> bool:
+        try:
+            self._approver(ruled, row, call, caller, human)
+        except Forbidden:
+            return False
+        return True
+
+    def _approver(
+        self, ruled: AskMatch, row: m.DataRequest, call: Asked, caller: Caller, human: Human
+    ) -> None:
         """Check whoever says yes to a call that a rule sends to a manager.
+
+        Who asked is who they were then and who they are now: an address changed on their key
+        while the call waits makes nobody a second person.
 
         Raises:
             Forbidden: They are not one of the rule's approvers, or they are the person who asked,
@@ -598,8 +675,10 @@ class DataCalls:
         who = human.decider
         if row.confirm != "manager" or who is None or not meets(ruled.approvers, who):
             raise Forbidden("You are not one of the approvers of this call.", code="not_approver")
-        asked = self.svc.approvals.identities.of(email=caller.person.email)
-        same = same_person(asked, who.ids)
+        then, now = frozenset(call.who), self._asker(caller)
+        same = same_person(then | now, who.ids)
+        if not same and then != now:
+            same = None
         if same:
             raise Forbidden(
                 "Nobody approves their own request: someone else has to.", code="own_request"

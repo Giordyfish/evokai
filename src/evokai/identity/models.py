@@ -65,6 +65,19 @@ class GatewayPerson:
     groups: tuple[str, ...] = field(default=(), compare=False)
     """The groups of the company's directory they are in, among those a profile names
     (``evokai.identity.directory``)."""
+    unproved: str = field(default="", compare=False)
+    """Set while nobody confirmed that the login naming them is theirs (the gateway proxy): what is
+    counted and recorded goes under this name, never under theirs."""
+
+    @property
+    def counted(self) -> str:
+        """Whose requests, tokens and events these are."""
+        return self.unproved or self.key_id
+
+    @property
+    def shown(self) -> str:
+        """Their name in the records."""
+        return f"{self.label[:100]} (unconfirmed)" if self.unproved else self.label
 
     @classmethod
     def of(cls, key: Any) -> GatewayPerson:

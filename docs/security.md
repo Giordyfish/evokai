@@ -117,7 +117,7 @@ tool that only reads, or a call with certain arguments, wait for the person like
 or refuses it:
 
 ```yaml
-- action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*)
+- action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*); several with commas
   argument: customer_code       # optional: the argument the value is matched against (dots reach inside objects)
   resource: "VIP-*"             # a whole-value pattern over it; * (the default) is every call of the tool
   effect: ask                   # ask, manager, refuse, or default
@@ -818,6 +818,8 @@ In a gateway the first two follow `input.unread`, in every message of the reques
 - **What is painted is gone**: a painted copy is a new file, without the metadata, the comments, the colour profile or the
   points beneath. A picture with see-through points is sent on white, as it was read. A phone's photo with more pictures
   behind it (MPO: a depth map, a second lens) is sent as a new file with the first one only.
+- **What a picture says of itself does not go**: one with nothing to cover keeps its points, and loses the place, the
+  camera, the author, the comments and the small copy inside its file. A photo taken sideways is sent upright.
 - **Codes are covered by their shape**: one letter read wrong breaks the check digits of an IBAN or a tax code, so in a
   picture what looks like one is covered even when it does not add up.
 - **What is remembered** is where the findings are, not the text, in the memory of the process, so a picture is read once in a

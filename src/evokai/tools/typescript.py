@@ -28,6 +28,9 @@ from typing import Any
 
 _IDENT = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]*$")
 _MAX_DEPTH = 12
+_MAX_NODES = 20_000
+"""Parts of the schemas of an agent that are written out: a few definitions that name each other
+several times each would otherwise grow without end. What comes after is ``unknown``."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,7 @@ def _group(t: str) -> str:
 class _Converter:
     def __init__(self, root: dict[str, Any]) -> None:
         self.root = root
+        self.left = _MAX_NODES
 
     def resolve(self, ref: str) -> dict[str, Any] | None:
         if not ref.startswith("#/"):
@@ -93,7 +97,8 @@ class _Converter:
         return node if isinstance(node, dict) else None
 
     def ts(self, schema: Any, indent: str = "", seen: tuple[str, ...] = ()) -> str:
-        if schema is True or schema == {}:
+        self.left -= 1
+        if schema is True or schema == {} or self.left < 0:
             return "unknown"
         if not isinstance(schema, dict) or len(seen) > _MAX_DEPTH:
             return "unknown" if schema is not False else "never"

@@ -226,6 +226,7 @@ def _need(data: bytes, end: int) -> None:
         raise ValueError("truncated")
 
 
+_MARKER = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]")
 _JPEG_KEEP_APP = {0xE0: b"JFIF\x00", 0xE2: b"ICC_PROFILE\x00", 0xEE: b"Adobe"}
 """APP segments that carry no metadata: JFIF, the colour profile and Adobe's colour transform."""
 
@@ -265,17 +266,11 @@ def _jpeg(data: bytes) -> bytes:
         i = end
         if marker == 0xDA:
             # Entropy-coded data up to the next marker that is not a stuffed byte or a restart.
-            j = i
-            while True:
-                j = data.index(b"\xff", j)
-                _need(data, j + 2)
-                nxt = data[j + 1]
-                if nxt == 0x00 or 0xD0 <= nxt <= 0xD7 or nxt == 0xFF:
-                    j += 1 if nxt == 0xFF else 2
-                    continue
-                break
-            out += data[i:j]
-            i = j
+            found = _MARKER.search(data, i)
+            if found is None:
+                raise ValueError("truncated")
+            out += data[i : found.start()]
+            i = found.start()
 
 
 _PNG_DROP = {b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME"}
@@ -406,6 +401,32 @@ def _text_of(kind: str, name: str, data: bytes) -> tuple[str | None, str | None]
         return None, str(e)
     except Exception:  # a damaged file of any kind is a reason, not a crash
         return None, "the file is damaged"
+
+
+def pdf_says_more(data: bytes) -> bool:
+    """Whether a PDF holds words its extracted text lacks.
+
+    A page that gave none (a picture, a broken page), a filled-in form, a comment.
+
+    Returns:
+        True when it does, or when it cannot be told.
+    """
+    from pypdf import PdfReader
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted and not reader.decrypt(""):
+            return True
+        for page in reader.pages:
+            if not (page.extract_text() or "").strip():
+                return True
+            for a in page.get("/Annots") or []:
+                note = a.get_object()
+                if note.get("/Contents") or note.get("/V") or "/Parent" in note:
+                    return True
+    except Exception:  # whatever the file does to the reader, it was not read
+        return True
+    return False
 
 
 def prepare(name: str, data: bytes, *, kinds: set[str], max_bytes: int) -> Prepared:

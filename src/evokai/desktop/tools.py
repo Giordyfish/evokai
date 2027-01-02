@@ -82,13 +82,16 @@ def header_lines(lines: Iterable[str]) -> dict[str, str]:
 def write_text(path: Path, text: str, backups: Path | None) -> None:
     """Replace a file in one step, keeping its permissions, after a copy of the original.
 
-    A link is followed: the file it points to changes, the link stays.
+    A link is followed: the file it points to changes, the link stays. With the person's key in
+    it, other accounts can read it no more.
     """
     path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = 0o600
     if path.exists():
         mode = stat.S_IMODE(path.stat().st_mode)
+        if KEY_HEADER in text:
+            mode &= 0o700
         if backups is not None:
             backups.mkdir(parents=True, exist_ok=True)
             copy = backups / f"{path.parent.name.lstrip('.')}-{path.name}"
@@ -542,7 +545,14 @@ def _without(text: str) -> str:
         if rest != [""] and head[-1:] == [""]:
             head = head[:-1]
         lines = head + (rest[1:] if rest == [""] else rest)
-    return newline.join(x.removeprefix(_WAS) for x in lines if x != _TOP)
+    # Only the line under it: the same words may keep a line of another table (``mcp_servers``).
+    out: list[str] = []
+    freed = False
+    for x in lines:
+        if x != _TOP:
+            out.append(x.removeprefix(_WAS) if freed else x)
+        freed = x == _TOP
+    return newline.join(out)
 
 
 _OURS = re.compile(

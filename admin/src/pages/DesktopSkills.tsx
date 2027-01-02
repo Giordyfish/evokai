@@ -82,10 +82,11 @@ function Reading({ s, auto, readers, onClose, set }: { s: DesktopSkill; auto: bo
   const [error, setError] = useState<string | null>(null)
   const may = !auto && readers && !!load.data && ['offered', 'update', 'declined', 'failed'].includes(s.state)
   const install = async () => {
+    if (!load.data) return
     setBusy(true)
     setError(null)
     try {
-      set(await consoleJson<View>('PUT', `${PATH}/${s.name}`, { version: s.version }))
+      set(await consoleJson<View>('PUT', `${PATH}/${s.name}`, { version: s.version, sha256: load.data.sha256 }))
       toast(t('dsk.installed'), s.name)
       onClose()
     } catch (e) {

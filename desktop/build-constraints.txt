@@ -1,0 +1,25 @@
+# What builds a package for the engine, each with its hash: a build runs its code. Made with
+#   printf 'uv_build<0.15\nsetuptools\n' | uv pip compile --generate-hashes --universal --no-header -
+setuptools==84.2.1 \
+    --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
+uv-build==0.14.0 \
+    --hash=sha256:1cb29c89fa43ede37d672a98535f24b1a6e8aae2ba95d7cfaca62f07e0bb7c24 \
+    --hash=sha256:243f57168e7758a2914db5064c8c8a7ef5b18646010be4f6f2b65fe2950256e7 \
+    --hash=sha256:30e6eef17951ba60016a16d273b3281db7e4482fa8b2285bdc80fcfd6da6cbe5 \
+    --hash=sha256:3bd6437a9cd375a59313dc2c6c74748888e1c29021abf429af32ebe8c179d391 \
+    --hash=sha256:3f609ef151cd58cb8e604f99c64248279fd3c4e07a42ff08af5c9558cdcecbe3 \
+    --hash=sha256:4166a62e26643fe6b1ebced92f1fcb9a6fe2c190829dd9ce75be1990c8b42b77 \
+    --hash=sha256:4c41a03a698760f689a24ab2c246f74781a6e461c4c84a505fba50650016e242 \
+    --hash=sha256:5a951fa19257f078f820f691d5a04309ca4dfa17b799dc12ba539a3ff7cab141 \
+    --hash=sha256:5c2f2daf0d62a20da96bb715a7f45fff9d509b32c92fafd9d47e41ae58336926 \
+    --hash=sha256:7dde1268624cdb440aee5c56b601527db31c85eb5b8fd58de68fa80d75121c61 \
+    --hash=sha256:83a498f89d8016084e0df101c7ca7eddae084371a4a72efec8a4b8a6bb0fda14 \
+    --hash=sha256:8e2e1ee8994a50cf205855bac93ff31979d6960faac80fe3ef386bc2c70f746c \
+    --hash=sha256:a4abfa556d6a505980c4a1c57a1d68a591fa3b416d0a24fb5d0fb3113812cd15 \
+    --hash=sha256:afb52c48508354f515d1a41a25f64166a755c080e16ae7e37bc7bb13c63642cd \
+    --hash=sha256:b59334348f34844a1daf5fce65dca7515ff17ba9efe5e0c748d80c20a511d6f4 \
+    --hash=sha256:dc07928fae0746d1c1fe66c3cdf764ae3f69b1775769da35e5088a778cc3df41 \
+    --hash=sha256:dec241db67e23d74f98b1b633ccda2291cbd965e7b21bd477349c817509025ed \
+    --hash=sha256:e556d09bc28da3acea054f1443dac0b015cc03f930dd580aea17478b928b0d39 \
+    --hash=sha256:e5aa0e4c29e576b065bfda2317284cc0dece174d1d699c4d7f4b4cb1476edb8b

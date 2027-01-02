@@ -23,19 +23,26 @@ The organisation of a claude.ai request is the one in its path (else its ``x-org
 header): claude.ai itself refuses an organisation the session is not a member of. Of an Anthropic
 API request, the one its token's profile named.
 
-OpenAI (Codex, ChatGPT): every request carries the ChatGPT login's JWT. The key is the whole
-token; its claims (the user, their e-mail, the ChatGPT account, ``chatgpt_account_id``) are read,
-never verified. Until the upstream accepted the token (a 2xx answer, or a WebSocket it opened) the
-claims only stand for the request in hand and are never stored: a forged token is refused upstream
-and binds nothing. Once accepted, the token's digest is bound to its claims; the same token cannot
+OpenAI (Codex, ChatGPT) and Microsoft 365 Copilot: every request carries the login's JWT. The key
+is the whole token; its claims (the user, their e-mail, the ChatGPT account or the tenant) are read,
+never verified. They count only where the provider looks at the login (``needs_login``), never on
+the paths it serves to visitors: there they stand for the request in hand, and what is counted and
+recorded goes under the token's digest, until the provider accepts it. It does with a 2xx answer of
+its own on a path that gives one to a valid login only, with ``GET chatgpt.com/backend-api/me``
+naming the same e-mail, or with a WebSocket message that could come to that login alone; an open
+WebSocket proves nothing. Then the token's digest is bound to its claims: the same token cannot
 state other claims later.
 
 GitHub Copilot (best effort, not measured): chat and completion requests carry a short-lived
 Copilot token minted by ``GET api.github.com/copilot_internal/v2/token`` from the person's GitHub
 token. The GitHub token is bound to the account by ``GET api.github.com/user`` or
-``/copilot_internal/user`` (login, e-mail when public, organisations), and the digest of the
+``/copilot_internal/user`` (number, e-mail when public, organisations), and the digest of the
 Copilot token that answer minted inherits that binding. A GitHub account without a public e-mail
-is found by a gateway person whose label is the GitHub login.
+is found by a gateway person whose label is ``github:`` and the account's number: a login can be
+changed, and then taken by somebody else.
+
+An organisation is ``None`` when an answer says nothing of it, and empty when it says there is none
+(or several): the latter replaces what was known.
 """
 
 from __future__ import annotations
@@ -48,7 +55,8 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs
 
 import sqlalchemy as sa
 
@@ -56,10 +64,15 @@ from evokai.core.util import TtlCache, utcnow
 from evokai.db import models as m
 from evokai.gateway.proxy.status import Addresses
 
+if TYPE_CHECKING:
+    from evokai.gateway.proxy.adapters import Request
+
 log = logging.getLogger("evokai.gateway.proxy")
 
 BINDING_DAYS = 30
 """A binding expires this many days after it was last used."""
+ORG_DAYS = 14
+"""Days an organisation counts after the provider last named it, whatever use is made of the key."""
 TOUCH_SECONDS = 600
 """A binding's ``last_seen`` is written at most this often."""
 RECENT_SECONDS = 900
@@ -218,6 +231,19 @@ def bearer_token(authorization: str) -> str:
     return token.strip() if scheme.lower() in ("bearer", "token") else ""
 
 
+def two_logins(req: Request) -> bool:
+    """Whether a request carries two different tokens, in its headers or in its address.
+
+    Returns:
+        True when it does.
+    """
+    said = {v.strip() for v in req.all("authorization") if v.strip()}
+    if req.query:
+        said = {bearer_token(v) or v for v in said}
+        said |= {t.strip() for t in parse_qs(req.query).get("access_token") or [] if t.strip()}
+    return len(said) > 1
+
+
 def jwt_claims(token: str) -> dict[str, Any] | None:
     """A JWT's claims, read without verifying the signature (attribution only).
 
@@ -293,6 +319,47 @@ def microsoft_identity(authorization: str) -> tuple[Key, Claims | None] | None:
     )
 
 
+_CHATGPT_LOGIN = re.compile(
+    r"^/backend-api/(?:codex|conversations?|f/conversation|accounts/check|wham)(?:/|$)"
+)
+"""ChatGPT's paths that answer 2xx to a valid login only."""
+_MICROSOFT_WORK = frozenset({
+    "m365.cloud.microsoft",
+    "copilot.cloud.microsoft",
+    "substrate.office.com",
+})
+"""The hosts of Microsoft 365 Copilot; the others are the consumer Copilot's, open to visitors."""
+
+
+def needs_login(host: str, path: str, *, proof: bool = False) -> bool:
+    """Whether the provider looks at the login of a request.
+
+    Args:
+        host: The host.
+        path: The path.
+        proof: Whether a 2xx answer there proves the login, and not only needs one.
+
+    Returns:
+        False for the paths it serves to visitors too.
+    """
+    if host == "chatgpt.com":
+        known = _CHATGPT_LOGIN.match(path) is not None
+        return known if proof else path.startswith("/backend-api/")
+    if host == "api.openai.com":
+        return path.startswith("/v1/")
+    return host == "substrate.office.com" or (host in _MICROSOFT_WORK and not proof)
+
+
+def login_of(host: str, authorization: str) -> tuple[Key, Claims | None] | None:
+    """The key and the stated account of a request whose login is a JWT.
+
+    Returns:
+        (key, claims or None), or None when it carries none.
+    """
+    microsoft = host in _MICROSOFT_WORK
+    return microsoft_identity(authorization) if microsoft else openai_identity(authorization)
+
+
 def copilot_key(authorization: str) -> Key | None:
     """The key of a Copilot chat or completion request: its whole Copilot token.
 
@@ -341,7 +408,8 @@ def from_claude_account(data: Any) -> tuple[str | None, str | None, str | None]:
     ]
     orgs = [o for o in orgs if o]
     uuid = uuid.lower() if uuid else None
-    return (email.lower() if email else None), uuid, (orgs[0] if len(orgs) == 1 else None)
+    one = orgs[0] if len(orgs) == 1 else "" if "memberships" in acct else None
+    return (email.lower() if email else None), uuid, one
 
 
 def from_oauth_profile(data: Any) -> tuple[str | None, str | None, str | None]:
@@ -359,7 +427,7 @@ def from_oauth_profile(data: Any) -> tuple[str | None, str | None, str | None]:
     return (
         (email.lower() if email else None),
         (uuid.lower() if uuid else None),
-        _str(org.get("uuid")),
+        _str(org.get("uuid")) or ("" if "organization" in data else None),
     )
 
 
@@ -380,32 +448,42 @@ def from_token_response(data: Any) -> tuple[str | None, str | None, str | None]:
     return (
         (email.lower() if email else None),
         (uuid.lower() if uuid else None),
-        _str(org.get("uuid")),
+        _str(org.get("uuid")) or ("" if "organization" in data else None),
     )
 
 
 def from_github_user(data: Any) -> tuple[str | None, str | None]:
-    """The e-mail (when public) and login of ``GET api.github.com/user``.
+    """The e-mail (when public) and number of ``GET api.github.com/user``.
 
     Returns:
-        (email, login).
+        (email, number): the login can change hands.
     """
     if not isinstance(data, dict):
         return None, None
     email = _str(data.get("email"))
-    login = _str(data.get("login"))
-    return (email.lower() if email else None), (login.lower() if login else None)
+    number = data.get("id")
+    known = isinstance(number, int) and not isinstance(number, bool)
+    return (email.lower() if email else None), (str(number) if known else None)
+
+
+def github_label(number: str) -> str:
+    """The label of the gateway person a GitHub account without a public e-mail is.
+
+    Returns:
+        ``github:`` and the account's number.
+    """
+    return f"github:{number}"
 
 
 def from_copilot_user(data: Any) -> tuple[str | None, str | None, str | None]:
     """What ``GET api.github.com/copilot_internal/user`` names (best effort, not measured).
 
     Returns:
-        (email, login, organisations joined by commas).
+        (email, number, organisations joined by commas: empty when it lists none).
     """
     if not isinstance(data, dict):
         return None, None, None
-    email, login = from_github_user(data)
+    email, number = from_github_user(data)
     names = [x for x in data.get("organization_login_list") or [] if isinstance(x, str)]
     if not names:
         names = [
@@ -419,7 +497,8 @@ def from_copilot_user(data: Any) -> tuple[str | None, str | None, str | None]:
         if len(more) > 80:
             break
         orgs = more
-    return email, login, orgs or None
+    says = "organization_login_list" in data or "organization_list" in data
+    return email, number, orgs if says else None
 
 
 def from_copilot_token(data: Any) -> Key | None:
@@ -460,15 +539,13 @@ def session_key(session: str) -> Key:
 
 
 def session_in(*values: str) -> str | None:
-    """The first Cowork session id (``cse_...``) in some values (a path, a query, headers).
+    """The Cowork session id (``cse_...``) in some values (a path, a query, headers).
 
     Returns:
-        The id, or None.
+        The id, or None when they name none, or more than one.
     """
-    for value in values:
-        if found := _SESSION_ID.search(value or ""):
-            return found.group(0)
-    return None
+    found = {sid for value in values for sid in _SESSION_ID.findall(value or "")}
+    return found.pop() if len(found) == 1 else None
 
 
 def address_key(address: str) -> Key:
@@ -571,6 +648,7 @@ class IdentityBook:
                         email=email,
                         account_id=account_id,
                         org_id=org_id,
+                        org_at=now if org_id is not None else None,
                         first_seen=now,
                         last_seen=now,
                         expires_at=now + timedelta(days=BINDING_DAYS),
@@ -579,10 +657,11 @@ class IdentityBook:
             else:
                 row.email = email or row.email
                 row.account_id = account_id or row.account_id
-                row.org_id = org_id or row.org_id
+                if org_id is not None:
+                    row.org_id, row.org_at = org_id, now
                 row.last_seen = now
                 row.expires_at = now + timedelta(days=BINDING_DAYS)
-                b = Binding(digest, provider, row.email, row.account_id, row.org_id)
+                b = Binding(digest, provider, row.email, row.account_id, _member(row))
         self._hits.set(digest, b)
         self._misses.pop(digest)
         self._touched.set(digest, True)
@@ -604,7 +683,7 @@ class IdentityBook:
             row = await s.get(m.ProxyIdentity, digest)
             found = None
             if row is not None and _aware(row.expires_at) > utcnow():
-                found = Binding(digest, row.provider, row.email, row.account_id, row.org_id)
+                found = Binding(digest, row.provider, row.email, row.account_id, _member(row))
         if found is None:
             self._misses.set(digest, True)
             return None
@@ -731,7 +810,7 @@ class IdentityBook:
             return
         self._sessions.set(session, b.key_hash)
         await self.bind_digest(
-            session_key(session).digest, b.provider, b.email, b.account_id, b.org_id
+            session_key(session).digest, b.provider, b.email, b.account_id, b.org_id or ""
         )
 
     async def session(self, session: str | None) -> Binding | None:
@@ -753,6 +832,17 @@ class IdentityBook:
                 sa.delete(m.ProxyIdentity).where(m.ProxyIdentity.expires_at < (now or utcnow()))
             )
             return int(getattr(r, "rowcount", 0) or 0)
+
+
+def _member(row: m.ProxyIdentity) -> str | None:
+    """The organisation of a binding, while the provider named it lately.
+
+    Returns:
+        It, or None once nobody knows whether the account is still there.
+    """
+    if row.org_at is None or utcnow() - _aware(row.org_at) > timedelta(days=ORG_DAYS):
+        return None
+    return row.org_id
 
 
 def _aware(t: datetime) -> datetime:

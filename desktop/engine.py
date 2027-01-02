@@ -117,6 +117,7 @@ def main() -> int:
             "-o",
             lock,
         )
+        locked = ("--build-constraints", ROOT / "desktop/build-constraints.txt")
         mac = macos.oldest() if sys.platform == "darwin" else ""
         run(
             "uv",
@@ -126,6 +127,7 @@ def main() -> int:
             python,
             *(("--python-platform", "aarch64-apple-darwin") if mac else ()),
             "--require-hashes",
+            *locked,
             "--link-mode",
             "copy",
             "-r",
@@ -133,7 +135,8 @@ def main() -> int:
             **({"MACOSX_DEPLOYMENT_TARGET": mac} if mac else {}),
         )
         # The package's own metadata (its version, its commands) without its files: they run from the tree below.
-        run("uv", "pip", "install", "--python", python, "--no-deps", "--target", tmp / "own", ROOT)
+        own = ("--no-deps", "--target", tmp / "own")
+        run("uv", "pip", "install", "--python", python, *locked, *own, ROOT)
         site = lib / "site-packages"
         for info in (tmp / "own").glob("evokai-*.dist-info"):
             for name in ("direct_url.json", "RECORD"):

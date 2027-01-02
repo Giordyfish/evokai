@@ -20,6 +20,7 @@ import logging
 import time
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -123,7 +124,13 @@ class Mapper:
                     "Content-Type": "application/json",
                     "X-Evokai-Timestamp": str(ts),
                     "X-Evokai-Signature": sign(
-                        secret(mapping.webhook_secret_env, "channel mapping webhook"), ts, body
+                        secret(
+                            mapping.webhook_secret_env,
+                            "channel mapping webhook",
+                            host=(urlsplit(str(mapping.webhook_url)).hostname or "").lower(),
+                        ),
+                        ts,
+                        body,
                     ),
                     "User-Agent": "Evokai-Channels/1.0",
                 },

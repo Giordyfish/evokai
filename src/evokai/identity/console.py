@@ -2,13 +2,18 @@
 
 Keys never reach browser storage. The cookie is a signed token (its own issuer, so it can never
 pass as a session token), ``HttpOnly``, ``SameSite=Strict``, ``Secure`` over HTTPS, scoped to the
-API path. Requests that use it must also send ``X-Evokai-Console: 1`` (a header a cross-site form
-cannot set), and an operator picks the application with ``X-Evokai-Application``.
+API path. Requests that use it must also send ``X-Evokai-Console`` (a header a cross-site form
+cannot set), and an operator picks the application with ``X-Evokai-Application``. The console fills
+that header with a value of its own, kept in its page's storage: the cookie then works only with it.
+Browsers send a cookie to every port of a host, and keep a page's storage for one port, so on a
+person's computer (Evokai Desktop) a login without such a value is refused.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -43,6 +48,12 @@ class ConsoleLogin:
     name: str | None = None
     roles: dict[str, str] = field(default_factory=dict)
     """Single sign-on: application slug, or ``*`` for every application, to its role."""
+    verified: bool = True
+    """Single sign-on: whether the provider vouches for the e-mail."""
+    token_id: str | None = None
+    """Of the cookie it was read from: signing out ends it, also for a copy of the cookie."""
+    page: str | None = None
+    """What the cookie's page must send with it (``page_mark``)."""
 
     def role_for(self, app: Any) -> str | None:
         """The role of this login on an application.
@@ -70,8 +81,11 @@ class ConsoleLogin:
         """Who this login is, for the audit log.
 
         Returns:
-            ``sso:<e-mail>``, ``admin-key:<id>`` or ``operator-key``.
+            ``sso:<e-mail>`` (with the user's id when nobody vouches for the e-mail: it may be
+            anybody's), ``admin-key:<id>`` or ``operator-key``.
         """
+        if self.kind == "sso" and self.email and not self.verified:
+            return f"sso:{self.email} ({(self.user_id or '')[:8]})"
         if self.kind == "sso":
             return f"sso:{self.email or self.user_id}"
         if self.kind == "adm":
@@ -114,8 +128,63 @@ def operator_current(keyring: Keyring, configured: str | None, key_id: str | Non
     return bool(now and key_id) and hmac.compare_digest(str(key_id).encode(), str(now).encode())
 
 
-def issue(keyring: Keyring, login: ConsoleLogin) -> str:
+MIN_PAGE_VALUE = 32
+
+
+def page_mark(value: str | None) -> str | None:
+    """What a cookie keeps of its page's own value.
+
+    Returns:
+        A hash, or None when the page has none (``X-Evokai-Console: 1``).
+    """
+    if not value or len(value) < MIN_PAGE_VALUE:
+        return None
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def from_its_page(login: ConsoleLogin, value: str | None, *, desktop: bool) -> bool:
+    """Whether a request with a login's cookie comes from the page that signed in.
+
+    Args:
+        login: The cookie's.
+        value: The request's ``X-Evokai-Console``.
+        desktop: On a person's computer, where other programs answer on other ports of the host.
+
+    Returns:
+        False for another value than the page's, and there for a login without one.
+    """
+    if login.page is None:
+        return bool(value) and not desktop
+    return hmac.compare_digest(login.page, page_mark(value) or "")
+
+
+def reference(login: ConsoleLogin) -> str:
+    """What a session opened from a login names it by, to end with it.
+
+    Returns:
+        The console user's id, or the key behind the login.
+    """
+    if login.kind == "sso":
+        return login.user_id or ""
+    return f"{login.kind}:{login.key_id or ''}:{login.application_id or ''}"
+
+
+def ended_key(token_id: str) -> str:
+    """Where a sign-out is written, until the cookie would have expired.
+
+    Returns:
+        The key in the shared state.
+    """
+    return f"console:ended:{token_id}"
+
+
+def issue(keyring: Keyring, login: ConsoleLogin, page: str | None = None) -> str:
     """Sign a console login.
+
+    Args:
+        keyring: The keys.
+        login: Who signs in.
+        page: The ``X-Evokai-Console`` of the page that signs in.
 
     Returns:
         The cookie value.
@@ -127,9 +196,14 @@ def issue(keyring: Keyring, login: ConsoleLogin) -> str:
         "kid": login.key_id or "",
         "iat": int(time.time()),
         "exp": login.expires_at,
+        "jti": secrets.token_hex(16),
     }
+    if (mark := page_mark(page)) is not None:
+        payload["pag"] = mark
     if login.kind == "sso":
         payload |= {"uid": login.user_id, "eml": login.email, "nam": login.name, "rol": login.roles}
+        if not login.verified:
+            payload["vem"] = False
     return keyring.sign(payload)
 
 
@@ -164,4 +238,7 @@ def read(keyring: Keyring, value: str) -> ConsoleLogin:
         email=str(p["eml"]) if p.get("eml") else None,
         name=str(p["nam"]) if p.get("nam") else None,
         roles={str(k): str(v) for k, v in roles.items()},
+        verified=p.get("vem") is not False,
+        token_id=str(p["jti"]) if p.get("jti") else None,
+        page=str(p["pag"]) if p.get("pag") else None,
     )

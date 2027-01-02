@@ -53,7 +53,7 @@ class Classifiers:
         first that is available.
 
         Returns:
-            A classifier id, or None when none is available.
+            A classifier id (one set up but not available when there is no other), or None.
         """
         chosen = getattr(self.settings, "guard_classifier_default", None)
         if chosen:
@@ -61,7 +61,22 @@ class Classifiers:
         for cid in ("custom", "bedrock_guardrails", "prompt_guard"):
             if self.by_id[cid].status().available:
                 return cid
-        return None
+        # One that is set up and cannot run is not the same as none: it is reported, and a policy
+        # that fails closed stops what it could not check.
+        return next((cid for cid, set_up in self._set_up().items() if set_up), None)
+
+    def _set_up(self) -> dict[str, bool]:
+        """Which of the default classifiers the deployment has settings for.
+
+        Returns:
+            Id to yes or no, in the order they are chosen.
+        """
+        s = self.settings
+        return {
+            "custom": bool(getattr(s, "guard_classifier", None)),
+            "bedrock_guardrails": bool(getattr(s, "bedrock_guardrail_id", None)),
+            "prompt_guard": bool(getattr(s, "prompt_guard_model", None)),
+        }
 
     def resolve(self, choice: str | None) -> str | None:
         """The classifier a policy's choice names.

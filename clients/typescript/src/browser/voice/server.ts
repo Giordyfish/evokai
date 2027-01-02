@@ -13,11 +13,17 @@ import { playMicSound } from '../audio/mic-sounds'
 import { AudioSignals, meterAnalyser, type AudioSource } from '../audio/signals'
 import { Emitter, type VoiceCommonOptions, type VoiceEngine, type VoiceEvents, type VoiceState } from './types'
 
+/** How often the connection is checked for a newer token: the server ends the call when the one it has expires. */
+const TOKEN_CHECK_MS = 15_000
+/** The message that carries it. */
+const TOKEN_MESSAGE = 'evokai-token'
+
 /** The parts of Pipecat's client this engine uses (structural, so tests can pass fakes). */
 export interface PipecatClientLike {
   connect(params?: unknown): Promise<unknown>
   disconnect(): Promise<void>
   enableMic?(enable: boolean): void
+  sendClientMessage?(type: string, data?: unknown): void
 }
 export interface PipecatCallbacks {
   onServerMessage?: (data: unknown) => void
@@ -91,6 +97,7 @@ export class ServerVoiceEngine implements VoiceEngine {
   private readonly session: EvokaiSession
   private readonly opts: ServerVoiceOptions
   private client: PipecatClientLike | null = null
+  private renewal: ReturnType<typeof setInterval> | undefined
 
   constructor(opts: ServerVoiceOptions) {
     this.session = opts.session
@@ -158,6 +165,7 @@ export class ServerVoiceEngine implements VoiceEngine {
         },
       })
       await playMicSound(this.opts.micSound ?? 'goccia', 'on').catch(() => undefined)
+      this.keepToken(client, token)
       this.set('active')
       this.session.setVoiceActivity('listening')
     } catch (e) {
@@ -167,9 +175,25 @@ export class ServerVoiceEngine implements VoiceEngine {
     }
   }
 
+  /** Send the session's token again whenever it was refreshed, so a long call goes on. */
+  private keepToken(client: PipecatClientLike, sent: string): void {
+    clearInterval(this.renewal)
+    this.renewal = setInterval(() => {
+      void this.session
+        .getAccessToken()
+        .then((token) => {
+          if (token === sent || this.client !== client) return
+          client.sendClientMessage?.(TOKEN_MESSAGE, { token })
+          sent = token
+        })
+        .catch(() => undefined) // tried again at the next check
+    }, TOKEN_CHECK_MS)
+  }
+
   async stop(): Promise<void> {
     const c = this.client
     this.client = null
+    clearInterval(this.renewal)
     for (const u of this.unsubs) u()
     this.unsubs = []
     for (const m of this.meters) m()
@@ -234,6 +258,7 @@ export class ServerVoiceEngine implements VoiceEngine {
         if (d.final) this.events.emit('heard', d.text)
       },
       onDisconnected: () => {
+        clearInterval(this.renewal)
         if (this.client) {
           this.client = null
           this.session.setVoiceActivity(null)

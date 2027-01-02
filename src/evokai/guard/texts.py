@@ -30,8 +30,8 @@ class Document:
     texts: list[str] = field(default_factory=list)
     """Its texts, as they were."""
     unread: Counter[str] = field(default_factory=Counter)
-    """What it holds that was not read, by kind: ``image``, ``media``, ``file``, and
-    ``page`` for a page that is a picture (a scan)."""
+    """What it holds that was not read, by kind: ``image``, ``media``, ``file``, ``page`` for a page
+    that is a picture (a scan), and ``version`` for what it keeps of itself before a change."""
 
 
 def spread(old: list[str], new: str, values: Values | None = None) -> list[str]:

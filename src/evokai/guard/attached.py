@@ -11,6 +11,7 @@ import json
 from typing import TYPE_CHECKING, Any
 
 from evokai.guard import pictures
+from evokai.guard.scans import has_unread_pages
 
 if TYPE_CHECKING:
     from evokai.attachments import Prepared
@@ -136,6 +137,20 @@ def _unread(guard: TurnGuard, out: pictures.Shown) -> None:
         )
 
 
+def _a_scan(guard: TurnGuard, file_id: str, media_type: str) -> bool:
+    """A PDF with pages nobody could read: ``input.unread`` says whether it goes.
+
+    Returns:
+        True when it is held back. Its event is recorded once in a turn.
+    """
+    scan = pictures.Shown(b"", media_type, unread=PDF)
+    if file_id in guard.scans:
+        return guard.scans[file_id]
+    _unread(guard, scan)
+    guard.scans[file_id] = scan.held
+    return scan.held
+
+
 async def stops(guard: TurnGuard, files: list[Prepared]) -> bool:
     """Whether one of a message's new files keeps it from being sent.
 
@@ -151,10 +166,8 @@ async def stops(guard: TurnGuard, files: list[Prepared]) -> bool:
     for p in files:
         if p.image:
             held = (await shown(guard, p.id, p.data, p.media_type)).held or held
-        elif p.kind == "pdf" and p.text is None:
-            scan = pictures.Shown(b"", p.media_type, unread=PDF)
-            _unread(guard, scan)
-            held = scan.held or held
+        elif p.kind == "pdf" and (p.text is None or await has_unread_pages(p.data)):
+            held = _a_scan(guard, p.id, p.media_type) or held
     return held
 
 
@@ -185,5 +198,11 @@ async def for_model(
                 continue
             new[file_id] = out.data
             f = {**f, "mediaType": out.media_type}
+        elif (
+            file_id in data and kind == "application/pdf" and await has_unread_pages(data[file_id])
+        ):
+            if _a_scan(guard, file_id, kind):
+                held[file_id] = WITHHELD
+                continue
         going.append(f)
     return going, new, held

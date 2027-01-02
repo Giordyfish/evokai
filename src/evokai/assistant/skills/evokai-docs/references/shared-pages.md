@@ -43,7 +43,8 @@ lasts for the browser's session and a day at most. A visitor sees their own conv
 cookie they start over.
 
 **With `signIn`** the page asks people to sign in with the provider of the console
-([single sign-on](configuration.md)): its allowed domains, addresses and MFA rule apply. No console role is needed and none
+([single sign-on](configuration.md)): its allowed domains, addresses and MFA rule apply, and so does
+[the company's directory](directory.md): who it let go is signed out of the page and does not come back. No console role is needed and none
 is given. The agent then works for the person the provider vouches for. Turning it on ends the sessions of who was there
 without it.
 

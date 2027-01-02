@@ -28,7 +28,6 @@ from evokai import audit, renames
 from evokai.api.deps import admin_app, services
 from evokai.api.renaming import ResourcePatch, apply
 from evokai.channels import slack
-from evokai.channels.config import validate
 from evokai.channels.teams import TeamsRefused
 from evokai.connectors.base import secret
 from evokai.core.errors import AppError, BadRequest, NotFound, Unauthorized
@@ -228,7 +227,8 @@ async def put_channel(
         The channel, as in the list.
 
     Raises:
-        BadRequest: An invalid name or configuration (or a secret in clear).
+        BadRequest: An invalid name or configuration (or a secret in clear), an environment
+            variable that is not for this channel, or an address that may not be called.
         NotFound: The application is gone.
     """
     known = await svc.store.channels.get(a.application_id, kind, name)
@@ -239,7 +239,7 @@ async def put_channel(
     if app is None:
         raise NotFound()
     description = clean_description(body.description) if body.description is not None else None
-    cfg = validate(kind, body.config)
+    cfg = await svc.channels.check(app, kind, body.config, known)
     config = cfg.model_dump(exclude_defaults=True, mode="json")
     before, _ = await svc.store.channels.put(
         app.id,

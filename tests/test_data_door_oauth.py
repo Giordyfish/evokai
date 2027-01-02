@@ -85,7 +85,7 @@ class App:
         at = self.ask(**changes)
         page = await self.http.get(at)
         assert page.status_code == 200, page.text
-        form = {**hidden(page.text), "answer": "yes" if yes else "no"}
+        form = {**hidden(page.text), "answer": "yes" if yes else "no", "sure": "yes"}
         r = await self.http.post(at, data=form, headers=HERE)
         assert r.status_code == 303, r.text
         assert r.headers["location"].startswith(self.redirect)
@@ -241,7 +241,7 @@ async def test_a_confirmation_belongs_to_the_app_that_asked(shop: Shop) -> None:
     page = await shop.env.client.get(f"/agent/data/confirm/{rid}")
     connection = await shop.env.svc.store.door.connections(key_id=shop.key_id)
     await shop.env.svc.store.door.remove(connection[0].id)
-    form = {**hidden(page.text), "answer": "yes"}
+    form = {**hidden(page.text), "answer": "yes", "sure": "yes"}
     r = await shop.env.client.post(f"/agent/data/confirm/{rid}", data=form, headers=HERE)
     assert r.status_code == 409 and len(shop.calls) == 1
 
@@ -286,7 +286,7 @@ async def test_nothing_redirects_before_a_signed_in_person_answers(shop: Shop) -
     # Allowing needs the form of the page, for exactly what the page showed.
     r = await shop.env.client.post(app.ask(), data={"answer": "yes"}, headers=HERE)
     assert r.status_code == 403
-    form = {**hidden((await shop.env.client.get(app.ask())).text), "answer": "yes"}
+    form = {**hidden((await shop.env.client.get(app.ask())).text), "answer": "yes", "sure": "yes"}
     r = await shop.env.client.post(app.ask(state="s-2"), data=form, headers=HERE)
     assert r.status_code == 403
     r = await shop.env.client.post(app.ask(), data=form, headers={"Origin": "https://evil.example"})
@@ -501,8 +501,11 @@ async def test_registrations_and_wrong_keys_are_limited(
     for _ in range(10):
         r = await c.post(at, data={"key": "evk_gw_aaaa_bbbb"}, headers=HERE)
         assert r.status_code == 400
-    r = await c.post(at, data={"key": shop.key}, headers=HERE)
+    r = await c.post(at, data={"key": "evk_gw_aaaa_bbbb"}, headers=HERE)
     assert r.status_code == 429
+    # Somebody else's wrong keys keep nobody out.
+    r = await c.post(at, data={"key": shop.key}, headers=HERE)
+    assert r.status_code == 303
 
 
 async def test_a_blocked_app_cannot_be_allowed(shop: Shop) -> None:

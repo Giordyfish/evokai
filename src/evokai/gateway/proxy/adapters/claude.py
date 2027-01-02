@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from typing import Any, ClassVar
+from urllib.parse import unquote
 
-from evokai.gateway import chat_answers, chat_formats, checks, wire
+from evokai.gateway import chat_answers, chat_formats, masking, wire
 from evokai.gateway.proxy.adapters.base import (
     Adapter,
     FormatUnknown,
@@ -51,8 +53,9 @@ HOST = "claude.ai"
 ACCOUNT_PATH = "/api/account"
 COMPLETION = re.compile(r"^/api/organizations/([^/]+)/chat_conversations/[^/]+/completion$")
 COWORK_EVENTS = re.compile(r"^/v1/code/sessions/[^/]+/events$")
+_NAME = re.compile(r"[a-z]{1,20}(?:[-_/.][a-z]{1,20}){0,4}")
 _SESSION_PATH = re.compile(r"^/v1/code/sessions/([A-Za-z0-9_-]{4,120})(?:/|$)")
-_ORG_IN_PATH = re.compile(r"^/api/organizations/([0-9a-fA-F-]{36})(?:/|$)")
+_ORG_IN_PATH = re.compile(r"^/api/organizations/([^/]+)")
 
 
 def session_of(path: str) -> str | None:
@@ -80,15 +83,16 @@ def surface(req: Request, kind: str) -> str:
 def org_of(req: Request) -> tuple[str, ...]:
     """The organisations a claude.ai request names: its path's, then its header's.
 
-    Both are checked: a header naming an allowed organisation cannot stand in for another one
-    in the path (the one claude.ai serves the request for), nor the other way round.
+    All are checked: a header naming an allowed organisation cannot stand in for another one
+    in the path (the one claude.ai serves the request for), nor the other way round. What the path
+    has there counts however it is written: one that is no identifier is no allowed one.
 
     Returns:
-        The one in the path and ``x-organization-uuid``, without repeats (maybe none).
+        The one in the path and every ``x-organization-uuid``, without repeats (maybe none).
     """
     found = _ORG_IN_PATH.match(req.path)
-    named = (found.group(1) if found else "", req.header("x-organization-uuid").strip())
-    return tuple(dict.fromkeys(o for o in named if o))
+    named = (found.group(1) if found else "", *req.all("x-organization-uuid"))
+    return tuple(dict.fromkeys(o.strip().lower() for o in named if o.strip()))
 
 
 class _ClaudeAi(Adapter):
@@ -105,13 +109,44 @@ class _ClaudeAi(Adapter):
         return claude_ai_key(req.all("cookie"), org_of(req))
 
 
-def _blocks_text(content: Any) -> str:
+def _blocks(content: Any) -> tuple[str, Counter[str]]:
     """The text of a message's content (a string, or blocks with tool results).
 
     Returns:
-        The text.
+        The text, and the pictures and files in it, by kind.
     """
-    return checks.anthropic_new_text({"messages": [{"role": "user", "content": content}]})
+    texts, unread = masking.content_strings([content])
+    return "\n".join(texts), unread
+
+
+def _anything(value: Any) -> tuple[list[str], Counter[str]]:
+    """Every text of a part whose shape nobody described.
+
+    Returns:
+        Them, and the pictures and files in it, by kind.
+
+    Raises:
+        FormatUnknown: It cannot be read.
+    """
+    try:
+        body = wire.read(json.dumps(value).encode(), "application/json")
+    except (wire.Unreadable, RecursionError) as e:
+        raise FormatUnknown(str(e)) from e
+    return body.texts, Counter(body.unread)
+
+
+def _tells(value: Any) -> bool:
+    texts, unread = _anything(value)
+    return bool(unread) or _said(texts)
+
+
+def _said(texts: list[str]) -> bool:
+    """Whether something is said in these texts, or they are only names an app gives its steps.
+
+    Returns:
+        False for words such as ``initialize``.
+    """
+    return any(_NAME.fullmatch(t) is None for t in texts)
 
 
 class Chat(_ClaudeAi):
@@ -129,7 +164,10 @@ class Chat(_ClaudeAi):
         return method == "POST" and host == HOST and COMPLETION.match(path) is not None
 
     def inspect(self, req: Request) -> Inspection | None:
-        """The prompt and the attachments' extracted text.
+        """The prompt, the attachments, the styles and every other text of the request.
+
+        A request may leave its model out (the conversation's is then used): where only some are
+        allowed, nobody can say that it is one of them.
 
         Returns:
             What to check.
@@ -147,18 +185,19 @@ class Chat(_ClaudeAi):
         for a in attachments:
             if not isinstance(a, dict):
                 raise FormatUnknown("an attachment is not an object")
-            text = a.get("extracted_content")
-            if text is None:
-                text = json.dumps(a, ensure_ascii=False)
-            parts.append(str(text))
-        model = body.get("model")
+            parts += [a[k] for k in ("extracted_content", "file_name") if isinstance(a.get(k), str)]
+        styles = body.get("personalized_styles") or []
+        if not isinstance(styles, list):
+            raise FormatUnknown("personalized_styles is not a list")
+        parts += masking.content_strings(styles)[0]
+        parts += chat_formats.claude_beside(body).texts()
         params = body.get("create_conversation_params")
-        if not model and isinstance(params, dict):
-            model = params.get("model")
+        named = (body.get("model"), params.get("model") if isinstance(params, dict) else None)
+        models = tuple(dict.fromkeys(str(m) for m in named if m))
         return Inspection(
             text="\n".join(parts),
-            model=str(model or ""),
-            check_model=bool(model),
+            model=models[0] if models else "",
+            models=models,
             surface=surface(req, "chat"),
             data=body,
         )
@@ -169,13 +208,21 @@ class Chat(_ClaudeAi):
         Returns:
             The rewritten request.
         """
-        body = dict(found.data)
+        body = json.loads(json.dumps(found.data))
         body["prompt"] = texts.instruction(refusal)
         body["attachments"] = []
         body["files"] = []
-        if "sync_sources" in body:
-            body["sync_sources"] = []
+        body |= {k: [] for k in ("sync_sources", "personalized_styles") if k in body}
+        for holder, key in chat_formats.claude_beside(body).refs:
+            if isinstance(holder[key], str):
+                holder[key] = ""
         return Rewrite(json.dumps(body, ensure_ascii=False).encode())
+
+
+_SETTING = re.compile(
+    r"claude-[a-z0-9.-]{1,40}|[A-Z][a-z]+(?:/[A-Z][A-Za-z_]+){1,2}|[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,2}"
+)
+"""A model, a time zone or a language."""
 
 
 class Rpc(_ClaudeAi):
@@ -212,9 +259,11 @@ class Rpc(_ClaudeAi):
         except wire.Unreadable as e:
             raise FormatUnknown(str(e)) from e
         asked = said.prompt is not None
+        model = (chat_answers.inside(req.body, 2, 7, 2) or b"").decode("utf-8", "replace")
         return Inspection(
             text="\n".join([*([said.prompt] if said.prompt else []), *said.rest]),
-            check_model=False,
+            model=model,
+            check_model=asked,
             count=not asked,
             record=asked,
             surface=surface(req, "chat"),
@@ -234,12 +283,16 @@ class Rpc(_ClaudeAi):
     def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
         """The message becomes the instruction to repeat the refusal; what was attached goes.
 
+        So does every other text, wherever it is: what is left are the settings of the page.
+
         Returns:
             The rewritten request (an error for anything but a message).
         """
         if chat_answers.claude_message(req.body)[0].prompt is None:
             return self.failed(req, refusal)
-        return Rewrite(chat_answers.claude_refusal(req.body, texts.instruction(refusal)))
+        said = texts.instruction(refusal)
+        new = chat_answers.claude_message(chat_answers.claude_refusal(req.body, said))[0]
+        return Rewrite(new.write(said, [t if _SETTING.fullmatch(t) else "" for t in new.rest]))
 
 
 class Cowork(_ClaudeAi):
@@ -269,8 +322,7 @@ class Cowork(_ClaudeAi):
             raise FormatUnknown("no events list")
         out = []
         for ev in body["events"]:
-            payload = ev.get("payload") if isinstance(ev, dict) else None
-            if not isinstance(payload, dict) or payload.get("type") != "user":
+            if (payload := _of_a_person(ev)) is None:
                 continue
             msg = payload.get("message")
             if not isinstance(msg, dict) or not isinstance(msg.get("content"), str | list):
@@ -278,37 +330,108 @@ class Cowork(_ClaudeAi):
             out.append(payload)
         return out
 
-    def inspect(self, req: Request) -> Inspection | None:
-        """Every user event's content (an events request without one passes unchecked).
+    @staticmethod
+    def _beside(body: dict[str, Any]) -> tuple[list[Any], list[str]]:
+        """What a request says out of the messages of the person, without the app's own steps.
 
         Returns:
-            What to check, or None.
+            The other events (the answers of the PC's own tools are among them), and the names of
+            the request's other fields.
+        """
+        others = [ev for ev in body["events"] if _of_a_person(ev) is None and _tells(ev)]
+        return others, [k for k in body if k != "events" and _tells(body[k])]
+
+    def inspect(self, req: Request) -> Inspection | None:
+        """Every user event's content, then every text of each other event and field.
+
+        Returns:
+            What to check, or None for the app's own steps alone (``initialize``).
         """
         body = req.json()
         users = self.user_events(body)
-        if not users:
+        parts, unread = [], Counter[str]()
+        for event in (ev for ev in body["events"] if _of_a_person(ev) is not None):
+            payload = event["payload"]
+            text, met = _blocks(payload["message"]["content"])
+            message = {k: v for k, v in payload["message"].items() if k != "content"}
+            beside, more = _anything({**event, "payload": {**payload, "message": message}})
+            parts.append("\n".join([text, *(t for t in beside if _said([t]))]))
+            unread += met + more
+        others, fields = self._beside(body)
+        for value in [*others, *(body[k] for k in fields)]:
+            texts, met = _anything(value)
+            parts.append("\n".join(texts))
+            unread += met
+        if not parts:
             return None
-        parts = [_blocks_text(p["message"]["content"]) for p in users]
         return Inspection(
-            text="\n".join(parts),
+            text="\n".join(p for p in parts if p),
             parts=parts,
             check_model=False,
+            count=not users,
+            record=bool(users),
             surface="desktop_cowork",
             data=body,
+            unread=dict(unread),
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:
         """Rewrite the user events that break the policy (``found.offending``; None: every one).
 
+        Any other event that breaks it does not go, nor does a field of the request.
+
         Returns:
-            The rewritten request.
+            The rewritten request (an error when nothing of a person's is in it).
         """
         body = json.loads(json.dumps(found.data))
         replacement = texts.get("marker") + "\n\n" + texts.instruction(refusal)
-        for n, payload in enumerate(self.user_events(body)):
-            if found.offending is None or n in found.offending:
-                payload["message"]["content"] = replacement
+        users = self.user_events(body)
+        others, fields = self._beside(body)
+        if not users:
+            return self.failed(req, refusal)
+        every = range(len(users) + len(others) + len(fields))
+        bad = every if found.offending is None else found.offending
+        mine = [ev for ev in body["events"] if _of_a_person(ev) is not None]
+        for n, event in enumerate(mine):
+            if n in bad:
+                kept = {
+                    k: v
+                    for k, v in event["payload"].items()
+                    if v is None or isinstance(v, bool) or _own(req, v)
+                }
+                event.clear()
+                message = {"role": "user", "content": replacement}
+                event["payload"] = {**kept, "message": message}
+        gone = [id(ev) for n, ev in enumerate(others, len(users)) if n in bad]
+        body["events"] = [ev for ev in body["events"] if id(ev) not in gone]
+        for n, name in enumerate(fields, len(users) + len(others)):
+            if n in bad:
+                del body[name]
         return Rewrite(json.dumps(body, ensure_ascii=False).encode())
+
+
+_UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def _own(req: Request, value: Any) -> bool:
+    """Whether a field of a person's event says where it is, not what was written.
+
+    Returns:
+        True for a name, an identifier, or the session the request is for.
+    """
+    if not isinstance(value, str):
+        return False
+    known = _NAME.fullmatch(value) or _UUID.fullmatch(value)
+    return known is not None or value == session_in(req.path)
+
+
+def _of_a_person(event: Any) -> dict[str, Any] | None:
+    payload = event.get("payload") if isinstance(event, dict) else None
+    return payload if isinstance(payload, dict) and payload.get("type") == "user" else None
+
+
+MAX_ID = 64
+"""Characters of a message's number that come back in its refusal."""
 
 
 class Bridge(FrameAdapter):
@@ -331,14 +454,16 @@ class Bridge(FrameAdapter):
     def session(self, upgrade: Request) -> str | None:
         """The Cowork session the bridge serves, when its opening request names one.
 
-        Looked for (``cse_...``) in the path, the query and the headers. Which of them carries it
-        is to be verified with Desktop; without one, the bridge is attributed only by address
-        (``EVOKAI_PROXY_ADDRESS_IDENTITY=on``) or is unidentified.
+        Looked for (``cse_...``) in the path, the query and the headers that name a session. Which
+        of them carries it is to be verified with Desktop, so one that names two is nobody's: the
+        bridge may not serve the one that was added. Without one, the bridge is attributed only by
+        address (``EVOKAI_PROXY_ADDRESS_IDENTITY=on``) or is unidentified.
 
         Returns:
             The session id, or None.
         """
-        return session_in(upgrade.path, upgrade.query, *(v for _, v in upgrade.headers))
+        named = (v for k, v in upgrade.headers if "session" in k)
+        return session_in(upgrade.path, unquote(upgrade.query), *named)
 
     def matches(self, host: str, path: str) -> bool:  # ruff: ignore[unused-method-parameter]
         """Whether this adapter reads a WebSocket.
@@ -349,40 +474,46 @@ class Bridge(FrameAdapter):
         return host.startswith("bridge.") and host.endswith(".claudeusercontent.com")
 
     def inspect(self, content: bytes) -> Inspection | None:
-        """A result's content (and structured content), as the agent would read it.
+        """Every text of a message, or of each one of a list: a result, an error, a notification.
 
         Returns:
-            What to check, or None for any other message.
+            What to check, or None for a message that says nothing (a ping, an empty result).
 
         Raises:
-            FormatUnknown: A result in an unknown shape.
+            FormatUnknown: It is no JSON-RPC message.
         """
-        if b'"result"' not in content:
-            return None
         try:
             data = json.loads(content)
-        except (ValueError, UnicodeDecodeError) as e:
-            raise FormatUnknown("a result that is not JSON") from e
-        if not isinstance(data, dict) or "result" not in data:
-            return None
-        result = data["result"]
-        if not isinstance(result, dict):
-            return None
-        content_blocks = result.get("content")
-        if content_blocks is not None and not isinstance(content_blocks, list | str):
-            raise FormatUnknown("a result whose content is not a list")
-        parts = [_blocks_text(content_blocks)] if content_blocks is not None else []
-        if result.get("structuredContent") is not None:
-            parts.append(json.dumps(result["structuredContent"], ensure_ascii=False))
-        if not parts:
+        except (ValueError, RecursionError) as e:
+            raise FormatUnknown("a message that is not JSON") from e
+        parts, unread = [], Counter[str]()
+        said = False
+        for one in data if isinstance(data, list) else [data]:
+            if not isinstance(one, dict):
+                raise FormatUnknown("a message that is not an object")
+            result = one.get("result")
+            held = result.get("content") if isinstance(result, dict) else None
+            if isinstance(held, list | str):
+                text, met = _blocks(held)
+                one = {**one, "result": {k: v for k, v in result.items() if k != "content"}}
+                parts.append(text)
+                unread += met
+                said = said or bool(text or met)
+            texts, met = _anything(one)
+            unread += met
+            texts = [t for t in texts if t != one.get("jsonrpc")]
+            parts += texts
+            said = said or bool(met) or _said(texts)
+        if not said:
             return None
         return Inspection(
-            text="\n".join(parts),
+            text="\n".join(p for p in parts if p),
             check_model=False,
             count=True,
             record=False,
             surface="desktop_cowork",
             data=data,
+            unread=dict(unread),
         )
 
     def notice(self, texts: Texts, control: str, model: str) -> str:  # ruff: ignore[unused-method-parameter]
@@ -394,14 +525,31 @@ class Bridge(FrameAdapter):
         return texts.get("bridge", reason=texts.get(f"reason.{control}", model=""))
 
     def refuse(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> bytes:  # ruff: ignore[unused-method-parameter]
-        """The result's content replaced by the notice.
+        """The result's content, or the error, replaced by the notice.
 
         Returns:
-            The new message.
+            The new message (of a list, the answers alone).
         """
-        data = dict(found.data)
-        data["result"] = {"content": [{"type": "text", "text": notice}]}
-        return json.dumps(data, ensure_ascii=False).encode()
+        listed = isinstance(found.data, list)
+        new = []
+        for one in found.data if listed else [found.data]:
+            about = {k: one[k] for k in ("jsonrpc", "id") if 0 < len(str(one.get(k, ""))) <= MAX_ID}
+            if "result" in one:
+                new.append({**about, "result": {"content": [{"type": "text", "text": notice}]}})
+            elif "error" in one:
+                new.append({**about, "error": {"code": -32000, "message": notice}})
+        return json.dumps(new if listed else new[0], ensure_ascii=False).encode()
+
+    def refused(self, content: bytes, found: Inspection, texts: Texts, notice: str) -> Frame:
+        """An answer becomes the notice; what answers nothing does not go.
+
+        Returns:
+            What to do with the message.
+        """
+        listed = found.data if isinstance(found.data, list) else [found.data]
+        if not any("result" in one or "error" in one for one in listed):
+            return Frame(drop=True)
+        return Frame(replace=self.refuse(content, found, texts, notice))
 
     def failed(self, content: bytes, found: Inspection | None, texts: Texts, message: str) -> Frame:
         """A result in an unknown shape is dropped; any other refusal becomes the notice.
@@ -409,14 +557,31 @@ class Bridge(FrameAdapter):
         Returns:
             What to do with the message.
         """
-        if found is None:
+        if found is None or not isinstance(found.data, dict | list):
             return Frame(drop=True)
-        return Frame(replace=self.refuse(content, found, texts, message))
+        return self.refused(content, found, texts, message)
 
 
-_AUTH_PATH = re.compile(
-    r"(?i)/(?:oauth|auth|login|logout|signin|signup|sso|magic_link|token)(?:/|$|_)"
+_SIGN_IN = re.compile(
+    r"(?i)^/(?:(?:api/)?(?:auth|login|logout|signin|signout|signup|sso|magic_link)(?:/|$)"
+    r"|(?:v1/)?oauth(?:/|$)|api/enterprise_auth(?:/|$)|api/oauth/claude_cli/)"
 )
+"""Where a site, or a provider's API, signs somebody in: an address hidden there would be no
+address. Read from the start of the path: the same words further on are any other page's."""
+
+
+def signs_in(path: str) -> bool:
+    """Whether a path is one of those where a provider signs somebody in.
+
+    Args:
+        path: The path, as ``catalogue.canonical_path`` writes it.
+
+    Returns:
+        True when it is.
+    """
+    return _SIGN_IN.match(path) is not None
+
+
 MASKED = "[bloccato]"
 
 
@@ -436,7 +601,7 @@ class Mask(Adapter):
         """
         return (
             method in ("POST", "PUT", "PATCH")
-            and not _AUTH_PATH.search(path)
+            and not signs_in(path)
             and bool(host)
             and provider_of(host) not in GENERIC
         )

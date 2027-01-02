@@ -44,7 +44,9 @@ async def test_server_keys_and_wrong_keys_cannot_log_in_and_retries_are_capped(e
     assert (await _login(env, env.server_key)).status_code == 401
     for _ in range(9):
         assert (await _login(env, "evk_adm_nope_wrongsecret")).status_code == 401
-    assert (await _login(env, env.admin_key)).status_code == 429
+    assert (await _login(env, "evk_adm_nope_wrongsecret")).status_code == 429
+    # Whoever fails on purpose does not lock out the others behind the same address.
+    assert (await _login(env, env.admin_key)).status_code == 204
 
 
 async def test_an_operator_login_ends_when_the_operator_key_changes(env: Env) -> None:
@@ -433,8 +435,9 @@ async def test_bad_codes_and_bad_code_requests_count_as_failed_attempts(env: Env
         assert (r.status_code, r.json()["error"]) == (401, "login_code")
     for _ in range(5):
         assert (await _code(env, "evk_adm_nope_wrongsecret")).status_code == 401
-    assert (await _code(env, env.admin_key)).status_code == 429
-    assert (await _login(env, env.admin_key)).status_code == 429
+    assert (await _code(env, "evk_adm_nope_wrongsecret")).status_code == 429
+    assert (await _code(env, env.admin_key)).status_code == 200
+    assert (await _login(env, env.admin_key)).status_code == 204
 
 
 async def test_a_code_from_a_key_revoked_meanwhile_does_not_sign_in(env: Env) -> None:

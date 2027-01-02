@@ -65,8 +65,8 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
   (the [AI services](#ai-services-block-them-by-group) an administrator blocks are refused, and the
   [other sites](#other-sites-block-or-pass-unread) they list are blocked or passed unread).
   Today's catalogue for Anthropic: `api.anthropic.com`, `claude.ai`, `*.claudeusercontent.com`, `claude.com`, and
-  `platform.claude.com` for identity only (Claude Code's OAuth token answer is read for its account; nothing else
-  there is read or masked, and no token is logged or kept). OpenAI: `chatgpt.com`, `api.openai.com`. GitHub
+  `platform.claude.com` (Claude Code's OAuth token answer is read for its account, and no token is logged or kept; what
+  the console there writes is masked like any other write, and an administrator may block it, sign-in excepted). OpenAI: `chatgpt.com`, `api.openai.com`. GitHub
   Copilot: `*.githubcopilot.com`, `copilot-proxy.githubusercontent.com`, and `api.github.com` for identity only
   (`GET /user`, `/copilot_internal/user` and `/copilot_internal/v2/token` are read for the account; everything else
   there passes unread and unmasked). Gemini (`google`): `gemini.google.com` and its two upload hosts. Le Chat (`mistral`):
@@ -81,6 +81,14 @@ PC (Claude Desktop, Claude Code)                     evokai proxy               
 - **Streaming.** Answers are passed on as they arrive, never buffered (Cowork's event stream never ends). Request bodies
   are read whole only on the paths an adapter inspects, up to `EVOKAI_PROXY_MAX_BODY_MB` (default 32); above that the
   request is refused with a readable message (fail closed).
+- **Limits on what is held.** A sender the proxy does not know may send 2 MB on a path that is read. All the PCs' bodies
+  waiting for a decision take at most 16 times `EVOKAI_PROXY_MAX_BODY_MB` (a request over that is asked to try again),
+  a quarter of it for unknown senders: give the proxy's container more memory than that. Headers over 256 KB, a
+  connection that asks for nothing in 60 seconds and a WebSocket message over `EVOKAI_PROXY_MAX_BODY_MB` are closed. A
+  write that takes more than 20 seconds to check is refused (2 for an unknown sender).
+- **A request goes where it says.** One whose `Host`, `CONNECT` and TLS name differ gets 421; one with two different
+  logins, or a path that can be read in two ways, 400; an upgrade to
+  anything but a WebSocket, 426. If a check fails, the request is refused, never passed unread.
 - **Upstream TLS** is verified against the public roots.
 - **A tunnel names one host.** A connection is passed without opening TLS only when both the `CONNECT`'s host and the
   name the client asks for in TLS (SNI) are tunnelled: a `CONNECT` to a host that is read cannot become a tunnel by
@@ -198,27 +206,34 @@ own: a person cannot claim a colleague's account by writing the colleague's id.
 | claude.ai (Chat, Cowork, titles) | the `sessionKey` cookie, read from every `cookie` header (HTTP/2 splits them) | `GET claude.ai/api/account` answered for that cookie (Desktop calls it at start) |
 | Claude Code (Desktop's Code tab, the CLI) | the OAuth access token in `Authorization` (or an API key in `x-api-key`) | `GET api.anthropic.com/api/oauth/profile` answered for that token (Claude Code after signing in), or the token answer that issued it (`POST platform.claude.com/v1/oauth/token`, Claude Code's token refresh) |
 | Cowork's bridge (files read on the PC) | none of its own: the Cowork session (`cse_...`) its opening request names | the session cookie that used that session on claude.ai with a 2xx answer; only with `EVOKAI_PROXY_ADDRESS_IDENTITY=on`, else the identity seen last from the same PC address |
-| Codex, ChatGPT (`chatgpt.com`, `api.openai.com`) | the ChatGPT login's JWT in `Authorization` | its own claims (the user, their e-mail, the ChatGPT account `chatgpt_account_id`), once the provider accepted the token |
+| Codex, ChatGPT (`chatgpt.com`, `api.openai.com`) | the ChatGPT login's JWT in `Authorization` | its own claims (the user, their e-mail, the ChatGPT account `chatgpt_account_id`), once the provider answered a request that needs that login |
 | GitHub Copilot (best effort) | the Copilot token in `Authorization` | the GitHub token that minted it (`GET api.github.com/copilot_internal/v2/token`) |
 
+- **One rule for every app.** A login is bound only by an answer that came from the provider's own host, over verified
+  TLS, to a request that needs that login. The proxy's own refusals, a page open to visitors and a WebSocket that only
+  opened bind nothing. Until then a token's claims are shown as `<name> (unconfirmed)`: the company's rules apply to
+  the request, but it is counted for the token, never for the person it names.
 - **Claude Code.** The account uuid Claude Code sends in `metadata.user_id` is a hint: a request whose token is bound
-  to another account is unidentified (`proxy.unidentified` with the rule `account_mismatch`). Of the token answer only
+  to another account is refused, also in `record` (`proxy.unidentified` with the rule `account_mismatch`). Of the token answer only
   `account`, `organization` and a digest of the new `access_token` are read; the refresh token is never read, and no
   token is logged or kept. A CLI signed in before it went through the proxy is recognised at its next token refresh
   (access tokens last hours) or after signing out and in.
-- **Codex and ChatGPT** need no identity answer: every request carries the ChatGPT login's JWT. Its claims are read,
-  never verified. Until the provider accepted the token (a 2xx answer, or a WebSocket it opened) they stand for the
-  request in hand only and nothing is stored: a forged token is refused upstream and binds nothing. Once accepted, the
-  token's digest is bound to its claims, and the same token cannot claim another account later. An OpenAI API key
+- **Codex and ChatGPT** need no identity answer: every request carries the ChatGPT login's JWT. Its signature is
+  checked against the keys OpenAI publishes at `auth.openai.com`, which the proxy must reach: a login OpenAI did not sign names
+  nobody (`proxy_login_forged` in the log), and one signed with a key that is not published counts only once the provider
+  accepted it. When the keys cannot be read (`proxy_openai_keys_not_read`) the rule below decides alone. Until the provider answered a request that needs the login (a 2xx answer, or
+  a model's answer on a WebSocket) they stand for the request in hand only and nothing is stored: a forged token is
+  refused upstream and binds nothing. Once accepted, the token's digest is bound to its claims, and the same token cannot claim another account later. An OpenAI API key
   names nobody: such requests are unidentified.
 - **GitHub Copilot** (best effort, not measured): the person's GitHub token is bound to the account by `GET
   api.github.com/user` or `/copilot_internal/user` (login, the e-mail when it is public, the organisations), and the
   Copilot token that `GET /copilot_internal/v2/token` mints from it inherits that binding (keyed on the whole token,
   never on the `tid` it states). A GitHub account without a public e-mail is found by a gateway person whose label is
-  the GitHub login.
+  `github:<number>`, the account's number: a login can be given up and taken by someone else. The event of a refused
+  request names it.
 
 Only a digest of each key is stored (`evokai_gateway_proxy_identities`) with the e-mail, account and organisation,
-and an expiry 30 days after its last use. The e-mail maps to a gateway person: give each person their work e-mail
+and an expiry 30 days after its last use (its organisation counts for 14 days after the provider last named it, whatever the use). The e-mail maps to a gateway person: give each person their work e-mail
 (`POST /v1/admin/gateways/{id}/people` with `{label, email}`; one live key per e-mail across every gateway). A person
 whose label is their e-mail is found too. A person just added is recognised within 30 seconds.
 
@@ -227,7 +242,8 @@ whose label is their e-mail is found too. A person just added is recognised with
   request is of the organisation its token's profile named; a Codex or ChatGPT request, of the ChatGPT account its JWT
   names; a Copilot request, of the GitHub organisations `/copilot_internal/user` listed (one allowed is enough). When
   `allowed_orgs` lists organisations for the provider, a request of any other one is refused ("account outside the
-  company") whatever the rest, with a `proxy.org_refused` event. **An organisation the proxy cannot tell is refused
+  company") whatever the rest, with a `proxy.org_refused` event. An account that left an organisation loses it at the
+  next answer that lists none. **An organisation the proxy cannot tell is refused
   too** (fail closed; the event's organisation is empty, shown as `-`): an identified account whose answers named no
   organisation, for example. Two exceptions: a write that only the `mask` adapter reads (it is masked, never a model
   request), and a request with no binding at all, which the `unidentified` setting decides (so `record` stays an
@@ -236,7 +252,8 @@ whose label is their e-mail is found too. A person just added is recognised with
   message to restart the app or contact IT (`proxy.unidentified` event); `record` lets the request through on the
   **default gateway** (`EVOKAI_PROXY_DEFAULT_GATEWAY`, a slug or an id), recorded as `unidentified <e-mail>`: that
   gateway's rules, records and retention apply. **Without a default gateway, `record` blocks.**
-- **Apps that name nobody.** Microsoft 365 Copilot's token names the person. Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
+- **Apps that name nobody.** Microsoft 365 Copilot's token names the person; Microsoft signs it for its own service
+  and nobody else can check the signature, so the name counts only once Microsoft accepted the login. Gemini, Le Chat, Grok, Cursor, Windsurf, Amp and
   Kiro name nobody the proxy can read: with `EVOKAI_PROXY_ADDRESS_IDENTITY=on` they are attributed to the account seen last
   from the same PC, otherwise their requests are unidentified.
 - **Events need a gateway.** A proxy event (`proxy.format_unknown`, `proxy.org_refused`, `proxy.unidentified`) goes to
@@ -264,7 +281,7 @@ for attribution, and it has limits an administrator should know:
   the proxy is unidentified until it is restarted; with `unidentified = block` its people read a message that says
   so.
 - **The e-mail must match.** A person is found by the work e-mail given on the gateway's People page (or a label
-  that is that e-mail; for GitHub Copilot, a label that is the GitHub login when the account's e-mail is not public).
+  that is that e-mail; for GitHub Copilot, the label `github:<number>` when the account's e-mail is not public).
   An account whose e-mail is in no gateway is unidentified, and so is an OpenAI API key (it names nobody).
 - **Organisations, where the provider states them.** claude.ai requests carry their organisation, Claude Code's
   comes from its token's profile, a ChatGPT login's token carries its account id (`chatgpt_account_id`), and
@@ -273,9 +290,9 @@ for attribution, and it has limits an administrator should know:
   either (they apply to the organisation's accounts only). Set `allowed_orgs` for every provider in use, and keep
   `unidentified = block` with it: in `record`, an account the proxy never bound passes on the default gateway.
 - **A credential, not a claim.** A binding names the credential an app sends (a session cookie, an OAuth token, a
-  login's JWT, a Copilot token), learned from the provider's answer to that credential. A provisional ChatGPT
-  identity (its token's claims, before the provider answered) can attribute one forged request to the account it
-  claims; the provider refuses that request, and nothing is bound.
+  login's JWT, a Copilot token), learned from the provider's answer to that credential. What a token claims before the
+  provider answered is recorded as `(unconfirmed)` and takes nothing from the person's limits; the provider refuses a
+  forged one, and nothing is bound.
 - **The bridge is best effort.** Cowork's file reads carry no credential of their own: they get the person of the
   Cowork session their opening request names, learned when that person's claude.ai session used it (shared by every
   replica through the database). Where the bridge names its session (path, query or a header) is still to be verified
@@ -333,15 +350,16 @@ person's e-mail in its context); anyone else's still are.
 | `claude.cowork` | `POST claude.ai/v1/code/sessions/{id}/events` | each user event that breaks the policy becomes a visible marker and the instruction | refuses (same reason) | tested with fixtures; to verify with Desktop |
 | `claude.bridge` | WebSocket `bridge.claudeusercontent.com`, the app's JSON-RPC results | the result is replaced by a notice the agent relays | refuses (a file's content goes to the agent, not to a model answer) | tested with fixtures; to verify with Desktop |
 | `claude.rpc` | `POST claude.ai/claudeai-rpc/<package>.ConversationService/PerformAction` (protobuf), how the site sends a message since December 2026 | the message is rewritten to the instruction and what was attached is dropped; any other action gets an error | refuses (same reason) | Evokai Desktop alone puts the values back; tried on the site with an account on 2026-12-31 |
-| `openai.codex_ws` | WebSocket `chatgpt.com/backend-api/codex/responses` (and `api.openai.com/v1/responses`), each `response.create` from Codex; the warm-up (`generate: false`, no input) is not a model request | the person's input is rewritten to make the real model repeat the refusal, and an offending tool output becomes a notice carrying the same instruction; refusals before the checks (format, account, organisation) drop the message and answer Codex with a synthetic event sequence in the public Responses streaming format | masked and restored on the WebSocket (placeholders kept for the connection, since the server keeps the history) | verified with the Codex CLI 0.167.2 |
+| `openai.codex_ws` | WebSocket `chatgpt.com/backend-api/codex/responses` (and `api.openai.com/v1/responses`), each `response.create` from Codex; the warm-up (`generate: false`) is read and masked like the others but is not a model request | the person's input is rewritten to make the real model repeat the refusal, and an offending tool output becomes a notice carrying the same instruction; refusals before the checks (format, account, organisation) drop the message and answer Codex with a synthetic event sequence in the public Responses streaming format | masked and restored on the WebSocket (placeholders kept for the connection, since the server keeps the history) | verified with the Codex CLI 0.167.2 |
 | `openai.responses_http` | `POST chatgpt.com/backend-api/codex/responses`, `POST api.openai.com/v1/responses` (Codex without WebSocket) | a synthetic answer in the public Responses format (SSE when `stream`, JSON otherwise) | masked and restored (SSE and JSON, text and function call arguments) | verified with the Codex CLI 0.167.2 |
 | `openai.chatgpt` | `POST chatgpt.com/backend-api/conversation` (ChatGPT on the web and the desktop app) | the newest user message's parts are rewritten to the instruction; its attachments are dropped | refuses (best effort format, server-side history) | the answer's format read in the site's public scripts, not measured with an account |
 | `openai.chatgpt_guest` | `POST chatgpt.com/unauth-mweb/conversation/updates` (the page of visitors without an account), a form with `prompt` | the message is rewritten to the instruction; its pictures are dropped | refuses (same reason) | recorded on the site without an account on 2026-12-31 |
 | `openai.chatgpt_ws` | WebSocket `ws.chatgpt.com`, on which an answer may arrive | none: the person's text is in the request | Evokai Desktop alone reads it, to put the values back | read in the site's public scripts, not measured |
 | `gemini.session` | `POST gemini.google.com`, the page's form that carries a message (the answer comes on another request) | the message is rewritten to the instruction; with a file attached, an error | refuses (same reason) | Evokai Desktop alone puts the values back; tried on the site with an account on 2026-12-31 |
 | `github.copilot_chat` | `POST *.githubcopilot.com/chat/completions`, and `/responses`, `/v1/messages` | a synthetic answer in the request's format: OpenAI chat completion chunks (JSON when not streaming), Responses events, Anthropic Messages events | refuses (best effort, not measured) | best effort, not measured |
-| `github.copilot_completions` | `POST .../v1/engines/{engine}/completions` or `.../completions` on the Copilot hosts (inline suggestions): `prompt` and `suffix` | an empty completion (no suggestion) and a security event, one per file every few minutes; not a usage row and not rate limited | refuses (no suggestion) | best effort, not measured |
+| `github.copilot_completions` | `POST .../v1/engines/{engine}/completions` or `.../completions` on the Copilot hosts (inline suggestions): `prompt`, `suffix` and every other text of the body, with the model it names | an empty completion (no suggestion) and a security event, one per file every few minutes; not a usage row and not rate limited, but none once the person's token cap is used up | refuses (no suggestion) | best effort, not measured |
 | `anything` | every `POST`, `PUT`, `PATCH` and WebSocket message of the apps that publish no format (Microsoft 365 Copilot, Gemini, Le Chat, Grok, Cursor, Windsurf, Amp, Kiro): the texts are found in JSON, forms, protobuf, gRPC and Connect messages. The new ones are those the person has not sent yet | an error in the transport's own shape (gRPC status, Connect, Amazon or JSON); a WebSocket message is dropped; a stream is closed | refuses (nobody published the format) | tested with fixtures, no real account |
+| `model` | a write no adapter above reads, to a model: any on `api.openai.com` (`/v1/chat/completions`, `/v1/embeddings`, batches), and the model endpoints of `api.anthropic.com` (message batches, `/v1/complete`) and of the Copilot hosts | an error in the provider's own shape (403) | refuses; the person, the models (each one a batch names), the limits and the record are those of any model request | tested with fixtures |
 | `mask` | any other `POST`, `PUT`, `PATCH` on the other intercepted hosts (titles carry the text) | matched values become `[bloccato]` (secrets, and personal data when `pii.model` is enforced); sign-in paths and fields holding credentials are left alone | unchanged: always `[bloccato]`, for good | tested with fixtures |
 
 On a person's own computer, [Evokai Desktop](desktop.md#chats-and-editors) uses these same adapters and
@@ -358,7 +376,9 @@ then looked for as `anything` does and pass the same checks, with a `proxy.forma
 updated. What cannot be read at all (a compression, an encrypted or a binary body) and the pictures and files inside a
 request follow `input.unread`: `off` lets them through, `monitor` (the default) lets them through and records them, `enforce`
 refuses ("format not recognised by the company policy"). Set it on the gateway, for a tool or for a person, or as a minimum in
-the system policy. An unread request still needs a known person, an allowed organisation and an allowed tool.
+the system policy. An unread request still needs a known person, an allowed organisation and an allowed tool. Two things of an
+app's own envelope are neither read nor recorded, because changing them would break the app: its bare numbers, and the fields named as
+a credential (`access_token`, `password`). Inside what the person writes, pastes or attaches both are read.
 
 **Fail closed.** A failure of the checks themselves (a database outage) refuses.
 
@@ -447,6 +467,9 @@ PCs ── CONNECT, TCP port 3128 ───> │ own identity, the CA key, TCP p
   company network must reach it (with the providers' IP allowlists, that is what keeps a laptop at home on the
   policy); internal when every PC comes through the company network or a VPN. TCP ingress hides the PC's address from
   the proxy: keep `EVOKAI_PROXY_ADDRESS_IDENTITY` off ([More than one replica](#more-than-one-replica)).
+- **Who may reach the port.** The proxy asks no password: whoever reaches it goes out from the address the providers'
+  allowlists trust. Without a list it serves private addresses only. An external port needs the list of the company's networks, `EVOKAI_PROXY_CLIENTS`, or, where the
+  ingress hides the PC's address, the same list on the ingress (Container Apps: IP restrictions).
 - **Its own identity, the CA key only there.** The proxy's managed identity reads the intermediate CA's key (a Key
   Vault secret, referenced as `EVOKAI_PROXY_CA_KEY`) and the secrets it needs to start: `EVOKAI_DATABASE_URL`,
   `EVOKAI_SIGNING_KEY`, `EVOKAI_ENCRYPTION_KEY`. The API's identity must not be able to read the CA key; the API gets
@@ -473,6 +496,7 @@ PCs ── CONNECT, TCP port 3128 ───> │ own identity, the CA key, TCP p
 | `EVOKAI_PROXY_PORT` | `3128` | the explicit proxy's port |
 | `EVOKAI_PROXY_LISTEN_HOST` | `0.0.0.0` | the address it binds |
 | `EVOKAI_PROXY_CA_KEY`, `EVOKAI_PROXY_CA_CERT` | | the intermediate's key, and its certificate followed by the root (PEM or file path) |
+| `EVOKAI_PROXY_CLIENTS` | `[]` | JSON, the networks whose PCs may use the proxy: `["203.0.113.0/24"]`; empty means private addresses only, none of the internet. It looks at the address the proxy sees |
 | `EVOKAI_PROXY_MAX_BODY_MB` | `32` | the largest body read on an inspected path |
 | `EVOKAI_PROXY_PUBLIC_ADDRESS` | | `host:port` in the PAC |
 | `EVOKAI_PROXY_PAC_FALLBACK` | `block` | `block` or `direct` |

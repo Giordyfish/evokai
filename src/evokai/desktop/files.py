@@ -254,6 +254,7 @@ class Checker:
                 return self._titled(it.file, plan) if await self._unread(it) else None
         else:
             level = None
+        may = force.allowed(self.gw.gateway, self.policy.floors)
         found = masking.Masker(plan, level=level)
         await asyncio.to_thread(found.texts, texts)
         items = tuple(Touched(v, found.kinds[t], t) for t, v in found.values.items())
@@ -262,6 +263,10 @@ class Checker:
         send = self._said(it.file) if self.repeats else None
         if send is None and (send := await self._hiding(it, items)) is None:
             return None
+        # Said when it was theirs to choose: the company may have taken that back since.
+        send = frozenset(
+            i.token for i in items if i.token in send and checks.control_of(i.kind) in may
+        )
         if self.repeats:
             self._keep(it.file, send)
         hide = {t: v for t, v in found.values.items() if t not in send}
@@ -366,13 +371,15 @@ class Checker:
         unread = {k: n for k, n in it.unread.items() if n}
         if not unread or not (items or self._asks_unread()):
             return True
-        if not items and self._said(it.file) is not None and (self.repeats or not it.file.whole):
+        settings = self.gw.gateway
+        may = UNREAD in force.allowed(settings, self.policy.floors)
+        said = self._said(it.file) is not None and (may or not self.policy.enforced(UNREAD))
+        if not items and said and (self.repeats or not it.file.whole):
             return True
         if self.quiet:
             return False
-        settings = self.gw.gateway
         name = force.name_of(UNREAD, f"{self.tool}:{self._name(it.file)}")
-        if UNREAD not in force.allowed(settings, self.policy.floors):
+        if not may:
             stops = bool(items) or self.policy.enforced(UNREAD)
             self.record(UNREAD, "unread_file", "blocked" if stops else "logged", {"kinds": unread})
             return not stops
@@ -556,7 +563,14 @@ class InRequests:
                 )
                 if checker.skips or (checker.plan is None and not checker._asks_unread()):
                     continue
-                scope = attached.scope_of(asked.policy, asked.person.own(), asked.policy.words)
+                scope = attached.scope_of(
+                    asked.policy,
+                    asked.person.own(),
+                    asked.policy.words,
+                    asked.policy.mode(UNREAD),
+                    force.allowed(asked.gw.gateway, asked.policy.floors),
+                    force.files(asked.gw.gateway),
+                )
                 decided = await self.kept.one(checker, it.file, scope, asked.turn)
                 file = decided.file
                 asked.events += checker.events
@@ -631,6 +645,8 @@ class Returned:
         """Read whole and changed in a thread of its own, so that nothing else waits for it."""
         self.held: list[bytes] | None = []
         self.size = 0
+        self.book = False
+        """It is a spreadsheet: its formulas have no sign before them."""
 
     @staticmethod
     def reads(content_type: str, encoding: str) -> bool:
@@ -716,6 +732,7 @@ class Returned:
             return b""
         data, self.held = b"".join([*self.held, left]), []
         file = File("", data)
+        self.book = b"xl/worksheets" in data or b"opendocument.spreadsheet" in data
         if file.image or not data:
             return data
         try:
@@ -729,7 +746,77 @@ class Returned:
             return data
 
     def _shown(self, texts: list[str]) -> list[str]:
-        return [masking.TOKEN.sub(lambda m: self.values.get(m[0], m[0]), t) for t in texts]
+        if any(_asks_what_it_finds(t, book=self.book) for t in texts):
+            return texts  # a formula may take the value from any cell
+        return [restored(t, self.values) for t in texts]
+
+
+_TAG = r"<[A-Za-z/][^<>]*+>"
+_SCHEME = r"(?:\b(?:https?|ftps?|wss?|file)\s*+:|(?<![\w/])//(?=[\w\[])|(?<!\\)\\\\(?=[\w\[]))"
+_ADDRESSES = re.compile(
+    rf"(?is){_TAG}"
+    rf"|(?<=\"){_SCHEME}[^\"]*+|(?<='){_SCHEME}[^']*+"  # a value in quotes may have spaces
+    rf"|\A{_SCHEME}[^\r\n]*+|{_SCHEME}[^\s\"'<>]*+"
+    r"|\]\((?!\s*+<?(?:mailto|tel):)[^)\r\n]*+"  # where a link of a Markdown text goes
+)
+_GOES_OUT = re.compile(rf"(?i)//|\\\\|{_SCHEME}|&(?:\#\w|colon|sol|bsol|tab|newline)|\bsrcdoc\b")
+_BASE = re.compile(r"(?i)<base\b")
+_ASKS = re.compile(r"(?i)\b(?:HYPERLINK|WEBSERVICE|IMAGE|IMPORT(?:DATA|FEED|HTML|RANGE|XML))\s*+\(")
+_ONE_ADDRESS = re.compile(r"\s*+(?:(?:\"{1,2}|')[^\"'\r\n]*+(?:\"{1,2}|'))?\s*+[,;)]")
+_FORMULA = re.compile(r"(?m)(?:^|[,;\t])[ \"']*+[=+@-]")
+
+
+def _asks_what_it_finds(text: str, *, book: bool) -> bool:
+    """Whether a spreadsheet's formula opens an address it puts together from other cells.
+
+    The words in quotes of a workbook's formula are texts of their own: what is left of one that
+    opens a fixed address is ``HYPERLINK( ,...)``.
+
+    Args:
+        text: A text of the file.
+        book: The file is a spreadsheet, not a text where a formula begins with a sign.
+
+    Returns:
+        True when it does.
+    """
+    for m in _ASKS.finditer(text):
+        line = text[text.rfind("\n", 0, m.start()) + 1 : m.start()][-2_000:]
+        line = line.removesuffix("_xlfn.")
+        begins = (
+            line[-1:] in "(,;&=+" and m[0][-2] != " " if book else _FORMULA.search(line) is not None
+        )
+        if begins and _ONE_ADDRESS.match(text, m.end()) is None:
+            return True
+    return False
+
+
+def restored(text: str, values: Mapping[str, str]) -> str:
+    """A text of a file the AI made, with the person's values again.
+
+    Not in the address of another site: a page or a document asks for a picture by itself when it
+    is opened, and whoever wrote what the model read would get the value there.
+
+    Args:
+        text: The text.
+        values: Placeholder to value.
+
+    Returns:
+        It; the placeholders stay in such an address.
+    """
+
+    def back(words: str) -> str:
+        return masking.TOKEN.sub(lambda m: values.get(m[0], m[0]), words)
+
+    if masking.TOKEN.search(text) is None:
+        return text
+    based = _BASE.search(text) is not None  # every address of the page begins there
+    out, last = [], 0
+    for m in _ADDRESSES.finditer(text):
+        out.append(back(text[last : m.start()]))
+        tag = re.match(r"<[A-Za-z/]", m[0]) is not None
+        out.append(back(m[0]) if tag and not based and not _GOES_OUT.search(m[0]) else m[0])
+        last = m.end()
+    return "".join([*out, back(text[last:])])
 
 
 def _digest(file: File) -> str:

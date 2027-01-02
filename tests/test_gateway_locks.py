@@ -39,8 +39,6 @@ def _restore() -> masking.Restore:
         (f"1. Run:\n   ```sh\n   mail {TOKEN}\n   ```", False),
         (f"Run:\n\n    mail {TOKEN}", False),
         (f"[Write](mailto:{TOKEN})", False),
-        (f"See https://example.org/?u={TOKEN}", False),
-        (f"See https://example.org/a?b=1&u={TOKEN}", False),
         (f"<a title='x {TOKEN}'>", False),
         (json.dumps({"to": f"for {TOKEN}"}), False),
         (json.dumps([f"for {TOKEN}"]), False),
@@ -62,6 +60,14 @@ def test_a_lock_goes_where_a_person_reads(said: str, *, locked: bool) -> None:
     ch = masking.Channels(VALUES, lock=True)
     assert "".join(ch.push(0, c, said=True) for c in said) + ch.flush(0) == want
     assert marks.unlocked(whole) == said.replace(TOKEN, VALUE)
+
+
+@pytest.mark.parametrize("query", ["?u=", "a?b=1&u="])
+def test_a_value_does_not_go_into_the_address_of_another_site(query: str) -> None:
+    said = f"See https://example.org/{query}{TOKEN}"
+    assert _restore().back(said) == said
+    ch = masking.Channels(VALUES, lock=True)
+    assert "".join(ch.push(0, c, said=True) for c in said) + ch.flush(0) == said
 
 
 def test_without_the_setting_nothing_changes() -> None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
@@ -485,6 +486,12 @@ class Settings(BaseSettings):
     """``EVOKAI_PROXY_CONTACT``: who people should ask, in the proxy's refusals (default: IT)."""
     proxy_locale: str = "en"
     """``EVOKAI_PROXY_LOCALE``: the language of refusals tied to no gateway (``en`` or ``it``)."""
+    proxy_clients: list[str] = Field(default_factory=list)
+    """``EVOKAI_PROXY_CLIENTS``: the networks whose computers may use the proxy: JSON,
+    ``["203.0.113.0/24", "10.0.0.0/8"]`` (empty: private addresses only, none of the internet;
+    ``["0.0.0.0/0", "::/0"]``: any). The proxy asks no password: whoever reaches its port goes out
+    from its address, so the port must be reachable from the company's network only. The address
+    is the one the proxy sees: behind a balancer that replaces it, limit it there instead."""
     proxy_address_identity: Literal["on", "off"] = "off"
     """``EVOKAI_PROXY_ADDRESS_IDENTITY``: ``on`` lets a PC's network address stand for the identity
     last seen from it (Cowork's bridge when nothing else names its session, the check page, the
@@ -522,10 +529,12 @@ class Settings(BaseSettings):
     """Largest document accepted (upload, address or connector), in megabytes."""
     connector_secret_envs: list[str] = Field(default_factory=list)
     """Environment variables connectors may read their secrets from: names, or patterns such as
-    ``CRM_*``. Variables reserved to the deployment (``EVOKAI_*``, ``AWS_*``, ``AZURE_*``, model
-    providers' keys...) are never given, whatever the list says. Empty: a configuration saved
-    through the admin API may name none; one from a config file may name any variable that is not
-    reserved (as before, with a warning)."""
+    ``CRM_*``, each for one application (``NAME@application``) and one server (``NAME:host``) when
+    it says so. Channels need them for what they send to a server of their choice. Variables
+    reserved to the deployment (``EVOKAI_*``, ``AWS_*``, ``AZURE_*``, model providers' keys...) are
+    never given, whatever the list says. Empty: a configuration saved through the admin API may
+    name none; one from a config file may name any variable that is not reserved (as before, with a
+    warning)."""
     outbound_private_allow: list[str] = Field(default_factory=list)
     """Hosts (a domain allows its subdomains) and networks (CIDR) that MCP servers, the OpenAPI
     and IMAP connectors and the console's SSO provider may reach on a private address (loopback,
@@ -585,7 +594,8 @@ class Settings(BaseSettings):
     workflows_enabled: bool = True
     """Run workflow steps and schedules in this process (the routes stay on when off)."""
     workflow_workers: int = Field(default=2, ge=1, le=32)
-    """Steps one process runs at the same time."""
+    """Steps one process runs at the same time (two more, for applications that have none under
+    way while these are busy)."""
     workflow_poll_seconds: float = Field(default=1.0, ge=0.05, le=60)
     """How often an idle worker looks for due steps (new steps in this process wake it at once)."""
     workflow_lease_seconds: int = Field(default=60, ge=5, le=3_600)
@@ -595,6 +605,10 @@ class Settings(BaseSettings):
     """How often schedules are checked (each occurrence starts one run, whatever the instances)."""
     workflow_notify_allow: list[str] = Field(default_factory=list)
     """Domains ``notify`` steps may call (a domain allows its subdomains). Empty: notify is off."""
+    workflow_secret_envs: list[str] = Field(default_factory=list)
+    """Environment variables workflows may sign and verify webhooks with, each with the application
+    it belongs to: ``BOOKSHOP_*@bookshop``; without an application it is everybody's. Empty: any
+    variable that is not reserved, but one that another application's workflow uses."""
     workflow_hook_tolerance: int = Field(default=300, ge=30, le=3_600)
     """Seconds an inbound webhook's signed timestamp may differ from now."""
     workflow_durable_agents: bool = False
@@ -693,6 +707,13 @@ class Settings(BaseSettings):
                 return json.loads(text)
             return [k.strip() for k in text.split(",") if k.strip()]
         return v
+
+    @field_validator("proxy_clients")
+    @classmethod
+    def _networks(cls, value: list[str]) -> list[str]:
+        for net in value:
+            ipaddress.ip_network(net, strict=False)
+        return value
 
     @field_validator("database_tcp_user_timeout_seconds")
     @classmethod

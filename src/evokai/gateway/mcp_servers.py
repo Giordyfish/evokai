@@ -18,8 +18,16 @@ import uuid
 from typing import Annotated, Any, Literal, get_args
 
 import sqlalchemy as sa
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
 
+from evokai.core import webhost
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.gateway.tools import TOOLS
@@ -33,15 +41,25 @@ SETTING = "mcp"
 MAX_SERVERS = 200
 """Servers one computer says it has."""
 MAX_RULES = 1_000
+MAX_KEPT = 1_000
+"""Servers remembered for one computer, those it no longer has too; the oldest of these go first."""
+MAX_LISTED = 50_000
+"""Rows read for the list of some gateways, the last seen first."""
 HIDDEN = "(hidden)"
 """In the place of a name that holds what reads as a key."""
+UNKNOWN = "(unknown)"
+"""The target of a server when nobody can say what it connects to."""
+_MAX_NAME = 400
+"""Characters of a name that are read: no more than 80 are shown."""
 
 Decision = Literal["allow", "review", "block"]
 """``review`` changes nothing on the computer: the server works, and waits for somebody's look."""
 Kind = Literal["local", "remote"]
 
-_KEY = re.compile(r"(?:remote:[a-z0-9.:\[\]-]{1,253}|local:[^:\x00-\x1f]{1,80}:[^\x00-\x1f]{1,80})")
-_HOST = re.compile(r"[a-z0-9.:\[\]-]{1,253}")
+_KEY = re.compile(
+    r"(?:remote:[a-z0-9_.:\[\]-]{1,253}|local:[^:\x00-\x1f]{1,80}:[^\x00-\x1f]{1,80})"
+)
+_HOST = re.compile(r"[^\s/\\?#@%]{1,260}")
 
 
 def clean_name(name: str) -> str:
@@ -50,7 +68,7 @@ def clean_name(name: str) -> str:
     Returns:
         One line of 80 characters at most, or ``HIDDEN`` when it holds what reads as a key.
     """
-    line = "".join(c for c in str(name) if c.isprintable()).strip()
+    line = "".join(c for c in str(name)[:_MAX_NAME] if c.isprintable()).strip()
     return (HIDDEN if secrets.find(line) else line[:80]) or "-"
 
 
@@ -60,11 +78,43 @@ def clean_target(kind: str, target: str) -> str:
     Returns:
         It; empty when nothing of it can be said.
     """
+    target = target.strip()
     if kind == "remote":
-        host = target.strip().lower()
-        return host if _HOST.fullmatch(host) else ""
-    name = re.split(r"[\\/]", target.strip())[-1].replace(":", "")
+        return place_of(f"//{target}") if _HOST.fullmatch(target) else ""
+    target = target[-_MAX_NAME:]
+    name = re.split(r"[\\/]", target)[-1].replace(":", "")
     return clean_name(re.sub(r"\.(exe|cmd|bat|ps1)$", "", name, flags=re.IGNORECASE))
+
+
+def place_of(address: str) -> str:
+    """Where an address leads, in the one form a decision is about.
+
+    The same for the gateway and for the computers: small letters, ASCII, no final dot, and no
+    port where it is the web's own.
+
+    Args:
+        address: ``https://...``, or ``//host:port``.
+
+    Returns:
+        ``host`` or ``host:port``; empty when two programs may read it differently, or nobody can.
+    """
+    if "\\" in address or any(c <= " " or c == "\x7f" for c in address):
+        return ""
+    found = webhost.read(address)
+    if found is None or not re.fullmatch(r"[a-z0-9_.:-]{1,240}", found[0]):
+        return ""
+    host = f"[{found[0]}]" if ":" in found[0] else found[0]
+    return host if found[1] in (None, 80, 443) else f"{host}:{found[1]}"
+
+
+def one_form(key: str) -> str:
+    """A server's key as :func:`key_of` makes it now (an older version kept ports and final dots).
+
+    Returns:
+        It; as it is when it is not one.
+    """
+    kind, _, rest = key.partition(":")
+    return f"remote:{clean_target(kind, rest) or rest}" if kind == "remote" else key
 
 
 def key_of(kind: str, name: str, target: str) -> str:
@@ -79,7 +129,7 @@ def key_of(kind: str, name: str, target: str) -> str:
 def _known_key(key: str) -> str:
     if not _KEY.fullmatch(key):
         raise ValueError("not a server of the list")
-    return key
+    return one_form(key)
 
 
 ServerKey = Annotated[str, AfterValidator(_known_key)]
@@ -95,13 +145,27 @@ class Decisions(BaseModel):
     """For a server nobody decided about."""
     rules: dict[ServerKey, Decision] = Field(default_factory=dict, max_length=MAX_RULES)
 
+    @field_validator("rules", mode="wrap")
+    @classmethod
+    def _strictest(cls, said: Any, read: ValidatorFunctionWrapHandler) -> dict[str, Decision]:
+        """Two forms of one server become one key: a block among them holds.
+
+        Returns:
+            The decisions.
+        """
+        out = read(said)
+        for key, decision in said.items() if isinstance(said, dict) else ():
+            if decision == "block" and isinstance(key, str):
+                out[one_form(key)] = "block"
+        return out
+
     def of(self, key: str) -> Decision:
         """What holds for a server.
 
         Returns:
             The decision.
         """
-        return self.rules.get(key, self.new)
+        return self.rules.get(one_form(key), self.new)
 
 
 def of(settings: Any) -> Decisions:
@@ -164,7 +228,8 @@ class McpServers:
     async def take(self, person: GatewayPerson, report: Report) -> int:
         """Keep what a computer of the person's has now.
 
-        What it no longer has stays, with the day it was last seen, until the records' retention.
+        What it no longer has stays, with the day it was last seen, until the records' retention
+        or until there are more than ``MAX_KEPT``.
 
         Returns:
             How many servers it has; 0 for a computer that is not theirs.
@@ -175,18 +240,23 @@ class McpServers:
             computer = await s.get(c, report.computer)
             if computer is None or computer.key_id != person.key_id:
                 return 0
-            q = sa.select(t).where(t.computer_id == report.computer)
-            have = {(r.tool, r.server): r for r in (await s.execute(q)).scalars()}
-            seen: set[tuple[str, str]] = set()
+            mine = t.computer_id == report.computer
+            said: dict[tuple[str, str], tuple[Seen, str, str]] = {}
             for x in report.servers:
                 # Cleaned here too: a server does not trust what a computer calls clean.
                 name, target = clean_name(x.name), clean_target(x.kind, x.target)
-                if x.tool not in TOOLS or not target:
-                    continue
-                key = (x.tool, key_of(x.kind, name, target))
-                if key in seen:
-                    continue
-                seen.add(key)
+                if x.tool in TOOLS and target:
+                    said.setdefault((x.tool, key_of(x.kind, name, target)), (x, name, target))
+            q = sa.select(t).where(mine, t.server.in_({key for _, key in said}))
+            have = {(r.tool, r.server): r for r in (await s.execute(q)).scalars()}
+            await s.execute(
+                sa
+                .update(t)
+                .where(mine, t.state != "gone", t.server.not_in({key for _, key in said}))
+                .values(state="gone")
+                .execution_options(synchronize_session=False)
+            )
+            for key, (x, name, target) in said.items():
                 row = have.get(key)
                 if row is None:
                     s.add(
@@ -208,9 +278,17 @@ class McpServers:
                 else:
                     row.name, row.state, row.last_seen = name, x.state, now
             for key, row in have.items():
-                if key not in seen:
-                    row.state = "gone"
-        return len(seen)
+                if key not in said:
+                    row.state = "gone"  # the same server, in another tool
+            await s.flush()
+            newest = sa.select(t.id).where(mine).order_by(t.state == "gone", t.last_seen.desc())
+            await s.execute(
+                sa
+                .delete(t)
+                .where(mine, t.id.in_(newest.offset(MAX_KEPT)))
+                .execution_options(synchronize_session=False)
+            )
+        return len(said)
 
     async def listed(self, gateway_ids: list[str]) -> list[dict[str, Any]]:
         """The servers of some gateways' computers, one row for each server of each gateway.
@@ -229,6 +307,7 @@ class McpServers:
                 .join(k, k.id == t.key_id)
                 .where(t.application_id.in_(gateway_ids))
                 .order_by(t.last_seen.desc())
+                .limit(MAX_LISTED)
             )
             found = [(r[0], r[1]) for r in (await s.execute(q)).all()]
         out: dict[tuple[str, str], dict[str, Any]] = {}

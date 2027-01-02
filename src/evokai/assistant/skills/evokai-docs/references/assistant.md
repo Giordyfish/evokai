@@ -252,6 +252,10 @@ Italian; a test checks that every place exists on the page its step opens.
 
 ## Configuration
 
+One person may use a quarter of the assistant's monthly cap (20 USD as shipped), so that nobody uses it up for the others;
+a subject cap an owner sets on its application replaces this. Only an owner changes the assistant once it is unlocked, its
+confirmation cards always name the tool and its arguments, and a viewer reads only their own use of it.
+
 | Variable | Default | |
 | --- | --- | --- |
 | `EVOKAI_ASSISTANT` | `on` | `off` creates nothing at start (an existing assistant stays as it is) |

@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from evokai.guard.classifiers.base import Result, Source, Status
+from evokai.guard.lanes import Lanes
 
 log = logging.getLogger("evokai.security")
 
@@ -153,7 +154,8 @@ class OnnxBackend:
             The probability of each window scored, and how many windows the text has.
         """
         np = self._np
-        windows = self.tokens.windows(text, MAX_TOKENS, OVERLAP_TOKENS)[:MAX_WINDOWS]
+        every = self.tokens.windows(text, MAX_TOKENS, OVERLAP_TOKENS)
+        windows = every[:MAX_WINDOWS]
         out: list[float] = []
         for b in range(0, len(windows), BATCH):
             if _late(deadline):
@@ -171,7 +173,7 @@ class OnnxBackend:
             feed = {k: v for k, v in feed.items() if k in self.inputs}
             logits = np.asarray(self.session.run(None, feed)[0], dtype=np.float64)
             out += [softmax_at(row.tolist(), self.malicious) for row in logits]
-        return out, len(windows)
+        return out, len(every)
 
 
 def _pad_id(tokens: Any, folder: Path) -> int:
@@ -231,7 +233,8 @@ class TransformersBackend:
         )
         enc.pop("overflow_to_sample_mapping", None)
         out: list[float] = []
-        n = min(int(enc["input_ids"].shape[0]), MAX_WINDOWS)
+        total = int(enc["input_ids"].shape[0])
+        n = min(total, MAX_WINDOWS)
         with self.torch.inference_mode():
             for b in range(0, n, BATCH):
                 if _late(deadline):
@@ -239,7 +242,7 @@ class TransformersBackend:
                 part = {k: v[b : min(b + BATCH, n)] for k, v in enc.items()}
                 probs = self.torch.softmax(self.model(**part).logits.float(), dim=-1)
                 out += [float(p) for p in probs[:, self.malicious].tolist()]
-        return out, n
+        return out, total
 
 
 def _looks_like_repo(model: str) -> bool:
@@ -277,6 +280,16 @@ class PromptGuard:
         self._error: str | None = None
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="prompt-guard")
+        self._lanes = Lanes()
+
+    @property
+    def longest(self) -> float:
+        """Seconds a text may take with the wait for its turn.
+
+        Returns:
+            Them.
+        """
+        return 2 * self.timeout + 1.5
 
     @classmethod
     def from_settings(cls, settings: Any) -> PromptGuard:
@@ -391,7 +404,9 @@ class PromptGuard:
     def _score(self, text: str, deadline: float | None = None) -> tuple[list[float], int]:
         if _late(deadline):
             return [], 1  # waited in the queue past its time: no work
-        return self._load().scores(text, deadline)
+        # Its own time starts now: what others had read before it does not shorten it.
+        own = None if deadline is None else time.monotonic() + self.timeout
+        return self._load().scores(text, own)
 
     async def classify(self, text: str, *, source: Source, budget: int) -> Result:
         """Score a text (at most ``budget`` characters of it) on the inference thread.
@@ -409,17 +424,21 @@ class PromptGuard:
         t0 = time.perf_counter()
         loop = asyncio.get_running_loop()
         deadline = time.monotonic() + self.timeout
-        future = loop.run_in_executor(self._pool, self._score, sent, deadline)
         result.chars = len(sent)
         try:
-            # The deadline stops between windows; this bounds a window already running.
-            scores, total = await asyncio.wait_for(future, self.timeout + 1.0)
+            async with self._lanes.turn(self.timeout):
+                future = loop.run_in_executor(self._pool, self._score, sent, deadline)
+                # The deadline stops between windows; this bounds a window already running.
+                left = deadline - time.monotonic() + self.timeout
+                scores, total = await asyncio.wait_for(future, left + 1.0)
         except TimeoutError:
             result.error = "timeout"
             return result
         result.score = max(scores, default=0.0)
-        if len(scores) < total:
+        if len(scores) < min(total, MAX_WINDOWS):
             result.error = "timeout"  # what was scored still counts
+        elif len(scores) < total:
+            result.capped = True
         result.latency_ms = round((time.perf_counter() - t0) * 1000)
         return result
 

@@ -50,17 +50,24 @@ class Judge:
 
     desk: Any
     client: httpx.AsyncClient | None = field(default=None)
+    near: httpx.AsyncClient | None = field(default=None)
+    """For a model on this computer: the network's proxy must not get what stays here."""
 
-    def _http(self) -> httpx.AsyncClient:
-        if self.client is None:
-            self.client = httpx.AsyncClient(timeout=TRY_SECONDS, follow_redirects=False)
+    def _http(self, provider: str) -> httpx.AsyncClient:
+        if provider in LOCAL:
+            self.near = self.near or httpx.AsyncClient(
+                timeout=TRY_SECONDS, follow_redirects=False, trust_env=False
+            )
+            return self.near
+        self.client = self.client or httpx.AsyncClient(timeout=TRY_SECONDS, follow_redirects=False)
         return self.client
 
     async def stop(self) -> None:
         """Close the connections."""
-        if self.client is not None:
-            await self.client.aclose()
-            self.client = None
+        for one in (self.client, self.near):
+            if one is not None:
+                await one.aclose()
+        self.client = self.near = None
 
     def _keys(self) -> dict[str, Any]:
         keys = profile.read(self.desk.home).get(KEYS)
@@ -104,7 +111,7 @@ class Judge:
         }
         if provider == "anthropic":
             body["max_tokens"] = 1000
-        r = await self._http().post(
+        r = await self._http(provider).post(
             f"{base}/chat/completions", json=body, headers={"authorization": f"Bearer {key}"}
         )
         r.raise_for_status()
@@ -112,7 +119,7 @@ class Judge:
 
     async def _installed(self, program: str) -> list[str] | None:
         try:
-            r = await self._http().get(f"{LOCAL[program]}/models", timeout=LOOK_SECONDS)
+            r = await self._http(program).get(f"{LOCAL[program]}/models", timeout=LOOK_SECONDS)
             r.raise_for_status()
             rows = r.json().get("data") or []
             return sorted(str(x["id"]) for x in rows if isinstance(x, dict) and x.get("id"))
@@ -143,7 +150,7 @@ class Judge:
         """
         watch = Watch(resolve({}), lambda *_: None, lambda *_: "")
         boss = supervisor.Supervisor(chosen, self._any, language=profile.language())
-        prompt, text = boss.question(Action("Bash", {"command": command}), watch)
+        prompt, (text, *_), _ = boss.questions(Action("Bash", {"command": command}), watch)
         t0 = time.monotonic()
         try:
             said = supervisor.read_answer(await self._any(chosen.model or "", prompt, text))

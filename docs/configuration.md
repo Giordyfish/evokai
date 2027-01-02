@@ -75,7 +75,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_UPDATER_DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker socket inside the updater |
 | `EVOKAI_STATE_DIR` | none | A private, persistent directory for generated keys (`keys.json`): signing, encryption and operator keys are created on the first start when the environment does not give them ([quick start](quickstart.md)) |
 | `EVOKAI_AUTO_MIGRATE` | `false` | Apply the migrations when `serve` starts (as the URL's user; on Postgres the schema is created if missing) |
-| `EVOKAI_PUBLIC_URL` | `http://localhost:{port}{base}` | Where people reach the API, for the first-start message; also the base of the OAuth redirect URI of [connections](connectors/connections.md) (`/v1/oauth/callback`) and of the [channel](channels/README.md) endpoints |
+| `EVOKAI_PUBLIC_URL` | `http://localhost:{port}{base}` | Where people reach the API, for the first-start message; also the base of the OAuth redirect URI of [connections](connectors/connections.md) (`/v1/oauth/callback`) and of the [channel](channels/README.md) endpoints, and the name a computer checks when a person [joins by signing in](desktop.md#in-a-company) |
 | `EVOKAI_SSO` / `EVOKAI_SSO_CLIENT_SECRET` | none | The console's OpenID Connect provider as JSON, and its client secret ([console sign-in](#console-sign-in-and-roles)) |
 | `EVOKAI_CONNECTION_IDLE_DAYS` | `90` | A person's connection to Microsoft 365, Google, GitHub or Slack nobody used for this many days is revoked at the provider and deleted; `0` keeps connections |
 | `EVOKAI_AUDIT_TTL_DAYS` | `400` | Audit log entries are deleted after this many days unless the application sets `audit_ttl_days` |
@@ -110,8 +110,8 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_RERANK_MODEL` | unset | A reranker (`provider:model`, Cohere v2 rerank API) connected by its provider catalog endpoint, for bases with `retrieval.rerank` ([reranking](knowledge.md#reranking)) |
 | `EVOKAI_ATTACHMENTS_REQUEST_MB` | `50` | Largest total of the files attached to one chat message; the body limit of `POST /v1/session/chat` follows it for a session whose application is granted attachments and whose agent has them on, 2 MB otherwise ([attachments](attachments.md)) |
 | `EVOKAI_KNOWLEDGE_MAX_FILE_MB` | `20` | Largest knowledge document (upload, address or connector file) |
-| `EVOKAI_CONNECTOR_SECRET_ENVS` | `[]` | Environment variables connectors may read their secrets from: names or patterns (`["CRM_DATABASE_URL", "ORDERS_*"]`). Variables reserved to the deployment (`EVOKAI_*`, `AWS_*`, `AZURE_*`, model providers' keys, ...) are never given, whatever the list says. Empty: the admin API accepts no connector variable, a config file any variable that is not reserved ([connectors](connectors/README.md#secrets)) |
-| `EVOKAI_OUTBOUND_PRIVATE_ALLOW` | `[]` | Hosts (with their subdomains) and networks (CIDR) that MCP servers, the OpenAPI and IMAP connectors and the console's SSO provider may reach on a private address (loopback, private, link-local, shared); empty: public addresses only; `["*"]`: no check, for development. Cloud metadata addresses are always refused ([security](security.md#addresses-applications-choose)) |
+| `EVOKAI_CONNECTOR_SECRET_ENVS` | `[]` | Environment variables connectors may read their secrets from: names or patterns (`["CRM_DATABASE_URL", "ORDERS_*"]`), each for one application and one server when it says so (`SHOP_MAIL_PASSWORD@shop:imap.shop.example`). The passwords and signing secrets a channel sends to a server of its own choice must be on it too. Variables reserved to the deployment (`EVOKAI_*`, `AWS_*`, `AZURE_*`, model providers' keys, ...) are never given, whatever the list says. Empty: the admin API accepts no connector variable, a config file any variable that is not reserved ([connectors](connectors/README.md#secrets)) |
+| `EVOKAI_OUTBOUND_PRIVATE_ALLOW` | `[]` | Hosts (with their subdomains) and networks (CIDR) that MCP servers, the OpenAPI and IMAP connectors, the mail servers of a channel and the console's SSO provider may reach on a private address (loopback, private, link-local, shared); empty: public addresses only; `["*"]`: no check, for development. Cloud metadata addresses are always refused ([security](security.md#addresses-applications-choose)) |
 | `EVOKAI_KNOWLEDGE_FETCH_ALLOW` | `[]` | Domains documents may be fetched from by address (with their subdomains); empty: off |
 | `EVOKAI_KNOWLEDGE_LINK_TTL` | `600` | Seconds a citation's signed link to a file stays valid |
 | `EVOKAI_KNOWLEDGE_WORKERS` | `2` | Documents ingested at the same time by one process |
@@ -128,6 +128,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_WORKFLOW_LEASE_SECONDS` | `60` | How long a stopped worker's step stays leased before another instance resumes it |
 | `EVOKAI_WORKFLOW_SCHEDULE_SECONDS` | `20` | How often schedules are checked |
 | `EVOKAI_WORKFLOW_NOTIFY_ALLOW` | empty | Domains workflow `notify` steps may call; empty turns them off |
+| `EVOKAI_WORKFLOW_SECRET_ENVS` | `[]` | Environment variables workflows may sign and verify webhooks with, by application (`["BOOKSHOP_*@bookshop"]`; without an application, everybody's). Empty: any variable that is not reserved, except one that another application's workflow uses |
 | `EVOKAI_WORKFLOW_HOOK_TOLERANCE` | `300` | Seconds an inbound workflow webhook's timestamp may differ from now |
 | `EVOKAI_CODE_ENABLED` | `false` | Offer `code_run` (Amazon Bedrock AgentCore Code Interpreter) to agents that ask for it, in applications granted `code` ([code](code.md)) |
 | `EVOKAI_CODE_REGION` | `EVOKAI_AWS_REGION` | Where the code sandbox runs; EU regions only |
@@ -653,9 +654,29 @@ changes need operator, the routes below need owner, and a route not listed is a 
 | Role | May |
 |---|---|
 | `viewer` | read everything of its applications: agents, permissions, MCP servers, skills, keys (never their secrets), limits, usage as shares, conversations, security events, the audit log |
-| `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and server keys (admin keys act as the owner, so they are the owner's), use the playground, test servers, answer data requests (export, erase, sign-out everywhere) |
+| `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and server keys (admin keys act as the owner, so they are the owner's), use the playground, test servers, answer data requests (export, erase, sign-out everywhere). Not what goes around an owner's decision: see below |
 | `owner` | also create, rotate, rename and revoke admin keys, change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices, look at [what a person has](#what-a-person-has) |
 | owner of `*` | a deployment owner: also creates applications, sets the sign-in provider, disables console users, reads the whole audit log (the console's **Access** page) |
+
+Some changes of an operator would undo what an owner decided, so they ask for the owner too (403 `role`):
+
+- an MCP server that receives each person's own credential (`auth: forward_user`) at an address none had before;
+- another name or another `tool_prefix` for a server's tools, or another name for an agent or a server, while the security
+  policy, an ask rule or a locked permission names them;
+- removing or changing an agent's ask rules with effect `refuse` or `manager`;
+- putting in test a version with another `security` policy than the one in production (tools act for real in test too);
+- a prompt or a skill that an active agent follows, while the red team gate is enforced;
+- any change of the console's own assistant, which acts with the rights of whoever opens it.
+
+### Signing in with a key
+
+The console trades a key, or a [one-time link](deployment.md), for a cookie. The cookie works only with the page that signed
+in: a value the page keeps in its own storage goes with every request, so another program on another port of the same
+computer does nothing with it. Signing out ends the login, copies of the cookie included, and so does revoking the key:
+the sessions opened from that login (the playground, the assistant) end with it.
+
+Ten failed attempts from one address in five minutes are answered 429, and only failures are: a right key always signs in. A
+link of somebody else than who is signed in changes nothing (409 `signed_in`): sign out first.
 
 ### Single sign-on
 
@@ -695,7 +716,9 @@ refused (`email_unverified`). A disabled user's login ends at once; roles are re
 `EVOKAI_CONSOLE_SESSION_TTL`, 30 minutes by default), so a role removed at the provider still applies to a login made
 before, until it expires: lower the lifetime for a shorter window, or disable the user on the Access page to end it at
 once. Admin keys and the
-operator key keep working, so a wrong provider never locks the console.
+operator key keep working, so a wrong provider never locks the console. Another provider (`issuer`), or none, ends the logins
+the one before it gave, and another `issuer` or `client_id` needs its client secret again (400 `client_secret`). Where the
+provider does not vouch for an e-mail, the audit log writes the person as `sso:<e-mail> (<the user's id>)`.
 
 The company's directory can say who leaves, and end every access of theirs at once: see
 [the company's directory](directory.md).

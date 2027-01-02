@@ -31,7 +31,9 @@ from pydantic_ai.toolsets.external import TOOL_SCHEMA_VALIDATOR
 from evokai.engine import messages
 from evokai.engine.batches import PARALLEL, current_slot
 from evokai.engine.state import FREE_SKILL_LOADS, RunState
+from evokai.guard import tools as tool_policy
 from evokai.guard.ask import REASON_POLICY, REASON_WRITES, AskMatch
+from evokai.guard.config import Effective
 from evokai.mcp.client import ToolResult
 from evokai.sessions.approvals import ELSEWHERE, gate
 from evokai.tools.client_tools import SKILL_LOAD
@@ -106,6 +108,22 @@ def blocked_text(decision: Any) -> str:
         A text the model can read.
     """
     return f"Blocked by the security policy: {decision.reason}. Do not retry this call."
+
+
+def policy_check(policy: Effective, name: str, args: dict[str, Any]) -> tool_policy.ToolDecision:
+    """What a second policy says of a call: its deny and allow lists, and its addresses.
+
+    Returns:
+        The decision.
+    """
+    limits = policy.settings.tools
+    if limits is None:
+        return tool_policy.ALLOW
+    if policy.enforced("tools.policy") and not tool_policy.offered(name, limits):
+        return tool_policy.ToolDecision(False, "denied_tool", "this tool is not allowed")
+    if policy.enforced("tools.egress"):
+        return tool_policy.check_egress(name, args, limits)
+    return tool_policy.ALLOW
 
 
 class EvokaiToolset(AbstractToolset[RunState]):
@@ -282,6 +300,8 @@ class GuardedToolset(WrapperToolset[RunState]):
             st.on_tool(name, "start")
         try:
             decision = await guard.check_call(name, args, spec.schema if spec else None)
+            if decision.allowed and st.also is not None:
+                decision = policy_check(st.also, name, args)
             if not decision.allowed:
                 ts.set(outcome="blocked", rule=decision.rule)
                 r = ToolResult(ok=False, text=blocked_text(decision))

@@ -607,7 +607,7 @@ async def verify(
         raise ValueError("a head is number:mac, as a check prints it")
     for _ in range(3):
         report, was = await _verify(db, keys, application_id, wanted)
-        if report.ok:
+        if report.ok or {p["kind"] for p in report.problems} == {"not_the_noted_head"}:
             return report
         async with db.read() as s:
             c = m.AuditChain
@@ -678,20 +678,13 @@ async def _verify(
             s.expunge_all()
             if not rows:
                 break
-            for row in rows:
-                n = int(row.chain_seq or 0)
-                if n != at + 1:
-                    out.found("missing", at + 1)
-                elif row.chain_prev != prev:
-                    out.found("link", n, row.id)
-                _check(out, keys, row, erased, noted)
-                if wanted and n == int(wanted[1]):
-                    seen = row.chain_mac
-                out.first = out.first or n
-                out.checked += 1
-                prev, at = str(row.chain_mac), n
+            if wanted:
+                number = int(wanted[1])
+                seen = next((x.chain_mac for x in rows if x.chain_seq == number), seen)
+            # The signatures of a page take a while: the others' requests go on meanwhile.
+            await asyncio.to_thread(_check_page, out, keys, rows, (prev, at), erased, noted)
+            prev, at = str(rows[-1].chain_mac), int(rows[-1].chain_seq or 0)
             out.last = at
-            await asyncio.sleep(0)
         if at != head.seq:
             out.found("missing", at + 1)
         elif prev != head.mac:
@@ -709,6 +702,28 @@ async def _verify(
     if wanted and int(wanted[1]) >= head.base_seq and seen != wanted[2]:
         out.found("not_the_noted_head", int(wanted[1]))
     return out, (head.base_seq, head.seq)
+
+
+def _check_page(
+    out: Report,
+    keys: Keys,
+    rows: list[m.AuditEntry],
+    last: tuple[str, int],
+    erased: dict[int, str],
+    noted: list[list[int]],
+) -> None:
+    """Check some entries in a row, after the ``last`` one's mac and number."""
+    prev, at = last
+    for row in rows:
+        n = int(row.chain_seq or 0)
+        if n != at + 1:
+            out.found("missing", at + 1)
+        elif row.chain_prev != prev:
+            out.found("link", n, row.id)
+        _check(out, keys, row, erased, noted)
+        out.first = out.first or n
+        out.checked += 1
+        prev, at = str(row.chain_mac), n
 
 
 def _check(

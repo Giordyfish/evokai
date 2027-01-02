@@ -172,8 +172,30 @@ def synthetic(model: str, text: str, *, stream: bool) -> Answer:
     )
 
 
+_LEFT = "left"
+"""An item after the person's last one: the tool put it there, as if the model had said it."""
+_FIELD = "field"
+"""The texts a request has beside its items."""
+
+
 def _new_parts(data: dict[str, Any]) -> tuple[list[tuple[int, str, str]], str]:
+    """What is new in a Responses request, part by part, and all together.
+
+    Returns:
+        (index in ``input``, kind, text) of each part, and the text of ``checks.openai_new_text``.
+    """
     items = checks.openai_new_items(data)
+    entries = data.get("input")
+    if isinstance(entries, list):
+        last = max((i for i, it in enumerate(entries) if checks._from_person(it)), default=-1)
+        items += [
+            (i, _LEFT, "\n".join(checks._strings([entries[i]])))
+            for i in range(last + 1, len(entries))
+            if last >= 0
+        ]
+    beside = checks.openai_new_parts({**data, "input": []})
+    if beside:
+        items.append((-1, _FIELD, "\n".join(beside)))
     return items, "\n".join(text for _, _, text in items if text)
 
 
@@ -183,7 +205,7 @@ def rewrite_items(
     """A Responses request whose offending new items say the refusal instead.
 
     The person's input becomes the instruction to repeat the refusal; a tool output becomes a
-    notice that carries the same instruction.
+    notice that carries the same instruction. What the tool put after them, or beside them, goes.
 
     Args:
         data: The request.
@@ -197,16 +219,43 @@ def rewrite_items(
     data = copy.deepcopy(data)
     items, _ = _new_parts(data)
     entries: Any = data.get("input")
+    gone: list[int] = []
     for n, (i, kind, _) in enumerate(items):
         if offending is not None and n not in offending:
             continue
-        if i < 0:
+        if kind == _LEFT:
+            gone.append(i)
+        elif kind == _FIELD:
+            data.pop("metadata", None)
+            if isinstance(data.get("prompt"), dict):
+                data["prompt"].pop("variables", None)
+        elif i < 0:
             data["input"] = texts.instruction(refusal)
         elif kind == "user":
             entries[i]["content"] = [{"type": "input_text", "text": texts.instruction(refusal)}]
         else:
             entries[i]["output"] = texts.get("tool_notice", refusal=refusal)
+    for i in reversed(gone):
+        del entries[i]
+    if offending is not None and offending <= {n for n, x in enumerate(items) if x[1] in _MORE}:
+        # None of the person's words changed, and the refusal has to be said somewhere.
+        entries = [data["input"]] if isinstance(data["input"], str) else data["input"]
+        said = [{"type": "input_text", "text": texts.instruction(refusal)}]
+        data["input"] = [
+            {"type": "message", "role": "user", "content": e} if isinstance(e, str) else e
+            for e in entries
+        ] + [{"type": "message", "role": "user", "content": said}]
     return data
+
+
+_MORE = (_LEFT, _FIELD)
+
+
+_CREATES = ("response.create", "response.append")
+_CONTROL = ("response.cancel", "response.processed")
+"""The messages with which Codex says what it did: they name an answer, and nothing else."""
+_STEP = re.compile(r"[a-z_]{1,40}(?:\.[a-z_]{1,40}){0,3}")
+_CONTROL_FIELDS = frozenset({"type", "event_id", "response_id"})
 
 
 class CodexSocket(FrameAdapter):
@@ -216,6 +265,8 @@ class CodexSocket(FrameAdapter):
     provider: ClassVar[str] = "openai"
     gateway_provider: ClassVar[str] = "openai"
     masks: ClassVar[str] = "responses"
+    asks: ClassVar[bool] = True
+    event_surface: ClassVar[str] = "codex"
 
     def matches(self, host: str, path: str) -> bool:
         """Whether this adapter reads a WebSocket.
@@ -241,33 +292,54 @@ class CodexSocket(FrameAdapter):
         """
         return _claims(upgrade)
 
-    def inspect(self, content: bytes) -> Inspection | None:
-        """A ``response.create`` message's new items (any other message passes unchecked).
-
-        A warm-up (``generate: false``, no output) is not a model request.
+    def proves(self, upgrade: Request, content: bytes) -> bool:  # ruff: ignore[unused-method-parameter]
+        """An answer began: only a valid login gets one.
 
         Returns:
-            What to check, or None.
-
-        Raises:
-            FormatUnknown: A ``response.create`` without an input list.
+            True for ``response.created``.
         """
-        if b"response.create" not in content:
-            return None
+        if b'"response.created"' not in content:
+            return False
         try:
             data = json.loads(content)
-        except (ValueError, UnicodeDecodeError) as e:
-            raise FormatUnknown("a response.create that is not JSON") from e
-        if not isinstance(data, dict) or data.get("type") != "response.create":
+        except ValueError:
+            return False
+        return isinstance(data, dict) and data.get("type") == "response.created"
+
+    def inspect(self, content: bytes) -> Inspection | None:
+        """A ``response.create`` message's new items.
+
+        A warm-up (``generate: false``, no output) is not a model request, but what it holds goes
+        to the provider all the same: it is read, and masked, as any other.
+
+        Returns:
+            What to check, or None for a message that only says what the app did.
+
+        Raises:
+            FormatUnknown: It is not JSON, or not one of the messages Codex sends.
+        """
+        try:
+            data = json.loads(content)
+        except (ValueError, RecursionError) as e:
+            raise FormatUnknown("a message that is not JSON") from e
+        kind = data.get("type") if isinstance(data, dict) else None
+        if kind in _CONTROL and all(k in _CONTROL_FIELDS for k in data):
             return None
+        if kind not in _CREATES and list(data) == ["type"] and _STEP.fullmatch(str(kind)):
+            return None
+        if kind not in _CREATES:
+            raise FormatUnknown("a message of another type")
         data = _responses_body(data)
         items, text = _new_parts(data)
-        if data.get("generate") is False and not text:
+        warm = data.get("generate") is False and not text
+        if warm and not data["input"] and not data.get("instructions"):
             return None
         return Inspection(
             text=text,
             model=str(data.get("model") or ""),
-            usage=True,
+            count=warm,
+            record=not warm,
+            usage=not warm,
             surface="codex",
             data=data,
             parts=[t for _, _, t in items],
@@ -385,6 +457,19 @@ class Responses(Adapter):
         )
 
 
+UPLOADED = "uploaded"
+"""A file a message names, that went to the site's storage before it (``Inspection.unread``)."""
+
+
+def _for_visitors(path: str) -> bool:
+    """Whether an address of ChatGPT serves who has no account: a login there proves nothing.
+
+    Returns:
+        True when it does.
+    """
+    return path.startswith(("/backend-anon/", "/unauth-"))
+
+
 class ChatGPT(Adapter):
     """``POST chatgpt.com/backend-api/conversation``, with an account.
 
@@ -407,12 +492,12 @@ class ChatGPT(Adapter):
         return method == "POST" and host == CHATGPT and path in CONVERSATION_PATHS
 
     def key(self, req: Request) -> Key | None:
-        """The ChatGPT login.
+        """The ChatGPT login, where the site looks at it.
 
         Returns:
-            The key, or None.
+            The key, or None (and on the addresses of who has no account).
         """
-        return _key(req)
+        return None if _for_visitors(req.path) else _key(req)
 
     def claims(self, req: Request) -> Claims | None:
         """The account the login's JWT names.
@@ -420,71 +505,89 @@ class ChatGPT(Adapter):
         Returns:
             The claims, or None.
         """
-        return _claims(req)
+        return None if _for_visitors(req.path) else _claims(req)
 
     @staticmethod
-    def newest(body: Any) -> dict[str, Any] | None:
-        """The newest message of a conversation request, if it is the person's.
+    def messages(body: Any) -> list[dict[str, Any]]:
+        """The messages a conversation request sends, whoever they say they are of.
 
         Returns:
-            Its ``content``, or None when the request sends no new message (a regenerate).
+            Them; none for an answer asked again.
 
         Raises:
-            FormatUnknown: No messages list, or a message without text parts.
+            FormatUnknown: No messages list, or a message without an author or text parts.
         """
         if not isinstance(body, dict):
             raise FormatUnknown("the body is not an object")
         messages = body.get("messages")
         if not messages and body.get("action") not in (None, "next"):
-            return None
+            return []
         if not isinstance(messages, list) or not messages:
             raise FormatUnknown("no messages list")
-        last = messages[-1]
-        author = last.get("author") if isinstance(last, dict) else None
-        if not isinstance(author, dict) or author.get("role") != "user":
-            return None
-        content = last.get("content")
-        if not isinstance(content, dict) or not isinstance(content.get("parts"), list):
-            raise FormatUnknown("a message without content parts")
-        return content
+        for one in messages:
+            author = one.get("author") if isinstance(one, dict) else None
+            if not isinstance(author, dict) or not isinstance(author.get("role"), str):
+                raise FormatUnknown("a message without an author")
+            content = one.get("content")
+            if not isinstance(content, dict) or not isinstance(content.get("parts"), list):
+                raise FormatUnknown("a message without content parts")
+        return messages
 
     def inspect(self, req: Request) -> Inspection | None:
-        """The newest user message's text parts.
+        """The text parts of every message sent: the history stays on ChatGPT's servers.
+
+        An answer asked again (``regenerate``) has no message, and is a request like the others.
 
         Returns:
-            What to check, or None.
+            What to check.
         """
         body = req.json()
-        content = self.newest(body)
-        if content is None:
-            return None
-        parts = []
-        for p in content["parts"]:
-            if isinstance(p, str):
-                parts.append(p)
-            elif isinstance(p, dict) and isinstance(p.get("text"), str):
-                parts.append(p["text"])
-        model = str(body.get("model") or "")
+        parts: list[str] = []
+        unread: Counter[str] = Counter()
+        for one in self.messages(body):
+            given = 0
+            for p in one["content"]["parts"]:
+                if isinstance(p, str):
+                    parts.append(p)
+                elif isinstance(p, dict) and isinstance(p.get("text"), str):
+                    parts.append(p["text"])
+                elif isinstance(p, dict) and "asset_pointer" in p:
+                    given += 1
+                else:
+                    unread["file"] += 1
+            meta = one.get("metadata")
+            files = meta.get("attachments") if isinstance(meta, dict) else None
+            files = files if isinstance(files, list) else [files] if files else []
+            names = [a.get("name") if isinstance(a, dict) else a for a in files]
+            parts += [n for n in names if isinstance(n, str)]
+            # A picture is both a part and an attachment.
+            if given := max(given, len(files)):
+                unread[UPLOADED] += given
         return Inspection(
-            text="\n".join(parts),
-            model=model,
-            check_model=bool(model),
+            text="\n".join(dict.fromkeys([*parts, *chat_formats.beside(body)])),
+            model=str(body.get("model") or ""),
             surface="chatgpt",
             data=body,
+            unread=dict(unread),
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
-        """The newest message becomes the instruction to repeat the refusal; attachments go.
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:
+        """The person's message becomes the instruction to repeat the refusal; the rest goes.
 
         Returns:
-            The rewritten request.
+            The rewritten request (an error for an answer asked again: nobody would say it).
         """
         body = copy.deepcopy(found.data)
-        last = body["messages"][-1]
+        if not (messages := self.messages(body)):
+            return self.failed(req, refusal)
+        mine = [m for m in messages if m["author"]["role"] == "user"]
+        last = mine[-1] if mine else {**messages[-1], "author": {"role": "user"}}
+        body["messages"] = [last]
         last["content"] = {"content_type": "text", "parts": [texts.instruction(refusal)]}
         meta = last.get("metadata")
         if isinstance(meta, dict):
             meta.pop("attachments", None)
+            chat_formats.beside(body, clear=True)
         return Rewrite(json.dumps(body, ensure_ascii=False).encode())
 
     def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-parameter]
@@ -511,10 +614,10 @@ class ChatGPTGuest(ChatGPT):
         return method == "POST" and host == CHATGPT and path == GUEST_PATH
 
     def inspect(self, req: Request) -> Inspection | None:
-        """The message written.
+        """The message written, and every other text of the form: the earlier messages too.
 
         Returns:
-            What to check, or None (no new message).
+            What to check.
 
         Raises:
             FormatUnknown: Another shape.
@@ -541,7 +644,8 @@ class ChatGPTGuest(ChatGPT):
             ]).encode()
 
         return Inspection(
-            text=said[0],
+            text="\n".join([said[0], *rest.texts]),
+            parts=[said[0], *rest.texts],
             check_model=False,
             surface="chatgpt",
             data={"prompt": said[0], "rest": list(rest.texts)},
@@ -549,7 +653,7 @@ class ChatGPTGuest(ChatGPT):
             unread=unread,
         )
 
-    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:  # ruff: ignore[unused-method-parameter]
+    def refuse(self, req: Request, found: Inspection, texts: Texts, refusal: str) -> Verdict:
         """The message becomes the instruction to repeat the refusal; pictures go.
 
         So do the earlier messages: what was hidden in them is there again as it was written.
@@ -557,13 +661,22 @@ class ChatGPTGuest(ChatGPT):
         Returns:
             The rewritten request.
         """
+        found.parts = found.parts or []
         new = {"prompt": texts.instruction(refusal), "imageAttachments": "[]"}
         fields = [(k, new.get(k, v)) for k, v in _form(req)]
-        return Rewrite(
-            urlencode([
-                (k, _without_messages(v) if k == "conversationState" else v) for k, v in fields
-            ]).encode()
-        )
+        fields = [(k, _without_messages(v) if k == "conversationState" else v) for k, v in fields]
+        others = urlencode([(k, v) for k, v in fields if k not in new]).encode()
+        rest = wire.read(others, "application/x-www-form-urlencoded")
+        # Of what is left, what breaks the policy, or all that somebody wrote.
+        bad = None if found.offending is None else {found.parts[n] for n in found.offending}
+        kept = rest.write([
+            "" if (_SPACE.search(t) if bad is None else t in bad) else t for t in rest.texts
+        ]).decode()
+        left = iter(parse_qsl(kept, keep_blank_values=True))
+        return Rewrite(urlencode([(k, v) if k in new else next(left) for k, v in fields]).encode())
+
+
+_SPACE = re.compile(r"[\s@]")
 
 
 def _form(req: Request) -> list[tuple[str, str]]:

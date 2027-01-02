@@ -13,11 +13,21 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from evokai.gateway.actions import CALLS, Action, Stop, Watch, _arguments, action_of
+from evokai.gateway.actions import (
+    Action,
+    Stop,
+    Watch,
+    _arguments,
+    action_of,
+    completion_call,
+    is_call,
+)
+from evokai.guard import output
 
 Event = tuple[str | None, Any, bytes]
 """An event's name, its data (or None when it is not JSON) and its bytes."""
@@ -33,6 +43,33 @@ def sse(name: str | None, payload: dict[str, Any]) -> bytes:
     return (f"event: {name}\n" if name else "").encode() + f"data: {data}\n\n".encode()
 
 
+_HOST = re.compile(r"[\w.:\[\]-]{1,255}")
+
+
+def reason(watch: Watch, stop: Stop, action: Action) -> str:
+    """What is read in the place of an action.
+
+    The name of the tool, the address and the supervisor's words come from the model, or from who
+    steers it: they go as plain words, without what makes a link, a picture or a secret of them.
+
+    Returns:
+        The text.
+    """
+    rule = "".join(c if c.isprintable() else " " for c in stop.rule)
+    if stop.control == "tools.egress":
+        rule = f"`{rule}`" if _HOST.fullmatch(rule) else "`?`"
+    elif stop.control in ("tools.policy", "tools.loop"):
+        rule = rule.replace("`", "'")
+    else:
+        rule = output.apply(rule, watch.rules(), output.Changes())
+    name = re.sub(r"//+", "/", re.sub(r"[^\w.:/@$-]+", " ", action.name).strip())[:80]
+    text = watch.say(replace(stop, rule=rule), replace(action, name=name))
+    if watch.rules().secrets:
+        rules = output.OutputRules(secrets=True, known_secrets=watch.known)
+        text = output.apply(text, rules, output.Changes())
+    return text
+
+
 @dataclass
 class Held:
     """An action whose events wait."""
@@ -42,6 +79,9 @@ class Held:
     name: str = ""
     args: str = ""
     action: Action = field(default_factory=lambda: Action("", {}))
+    id: str = ""
+    custom: bool = False
+    """Its arguments are a text, not JSON."""
 
 
 class Stage:
@@ -114,7 +154,7 @@ class Stage:
             self.kept += 1
             return b"".join(raw for _, _, raw in held.events)
         self.stopped += 1
-        return self.instead(held, stop, self.w.say(stop, held.action))
+        return self.instead(held, stop, reason(self.w, stop, held.action))
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """Read one event of the format."""
@@ -199,6 +239,13 @@ def _message(item: dict[str, Any], text: str) -> dict[str, Any]:
     }
 
 
+_NOTHING = (
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAA"
+    "SUVORK5CYII="
+)
+"""A picture of one clear point."""
+
+
 def result_of(item: dict[str, Any], text: str) -> dict[str, Any] | None:
     """The result of a stopped action, for a provider that keeps the conversation.
 
@@ -215,7 +262,14 @@ def result_of(item: dict[str, Any], text: str) -> dict[str, Any] | None:
         "custom_tool_call": "custom_tool_call_output",
         "local_shell_call": "local_shell_call_output",
         "shell_call": "shell_call_output",
+        "apply_patch_call": "apply_patch_call_output",
+        "computer_call": "computer_call_output",
     }.get(str(item.get("type")), "function_call_output")
+    if kind == "apply_patch_call_output":
+        return {"type": kind, "call_id": call, "status": "failed", "output": text}
+    if kind == "computer_call_output":  # it takes a picture of the screen and nothing else
+        screen = {"type": "computer_screenshot", "image_url": _NOTHING}
+        return {"type": kind, "call_id": call, "output": screen}
     if kind == "local_shell_call_output":
         return {"type": kind, "id": call, "output": text}
     return {"type": kind, "call_id": call, "output": text}
@@ -248,12 +302,12 @@ class ResponsesStage(Stage):
             return raw if fixed is response else sse(name, {**payload, "response": fixed})
         item = payload.get("item")
         at = payload.get("output_index")
-        if kind == "response.output_item.added" and _is_call(item):
+        if kind == "response.output_item.added" and is_call(item):
             self.held[at] = Held(at, [(name, payload, raw)])
             return b""
         held = self.held.get(at)
         if held is None:
-            if kind == "response.output_item.done" and _is_call(item):
+            if kind == "response.output_item.done" and is_call(item):
                 held = Held(at)  # it never announced itself
             else:
                 return raw
@@ -303,7 +357,7 @@ class ResponsesStage(Stage):
             self.response = str(response.get("id") or self.response)
             fixed = self._output(response)
             return payload if fixed is response else {**payload, "response": fixed}
-        if payload.get("type") != "response.output_item.done" or not _is_call(item):
+        if payload.get("type") != "response.output_item.done" or not is_call(item):
             return payload
         action = action_of(item)
         stop = self.w.judge(action)
@@ -319,7 +373,7 @@ class ResponsesStage(Stage):
         Returns:
             The message.
         """
-        return {**payload, "item": self.replace(payload["item"], self.w.say(stop, action))}
+        return {**payload, "item": self.replace(payload["item"], reason(self.w, stop, action))}
 
     def instead(self, held: Held, stop: Stop, text: str) -> bytes:  # ruff: ignore[unused-method-parameter]
         """A message with the same place in the answer.
@@ -351,20 +405,74 @@ class ResponsesStage(Stage):
         return b"".join(sse(e["type"] if name else None, e) for e in events)
 
 
-def _is_call(item: Any) -> bool:
-    return isinstance(item, dict) and str(item.get("type")) in CALLS
+def _entries(message: dict[str, Any]) -> list[Any]:
+    calls = message.get("tool_calls")
+    return calls if isinstance(calls, list) else [calls] if calls else []
+
+
+def _whole(args: str) -> bool:
+    try:
+        json.loads(args)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def _over(raw: bytes) -> bool:
+    """Whether an event is the one that ends a chat completions stream.
+
+    Returns:
+        True for ``data: [DONE]``.
+    """
+    data = [x[5:].strip() for x in raw.splitlines() if x.startswith(b"data:")]
+    return data == [b"[DONE]"]
 
 
 class CompletionsStage(Stage):
-    """Chat completions: ``delta.tool_calls``, whole when the choice ends."""
+    """Chat completions: ``delta.tool_calls`` (or ``function_call``), whole when the choice ends."""
 
     def __init__(self, watch: Watch) -> None:
         """Start an answer."""
         super().__init__(watch)
         self.calls: dict[tuple[Any, Any], Held] = {}
+        """The last action of each choice and index: what comes next may go on with it."""
+        self.pieces: dict[int, Held] = {}
+        """The action each piece of the chunks that wait is of, by the piece's ``id()``."""
         self.queue: list[Held] = []
+        self.judging: list[Held] = []
+        self.open: set[Any] = set()
+        """The choices with an action that have not ended."""
         self.chunks: list[Event] = []
-        self.stops: dict[tuple[Any, Any], str] = {}
+        self.stops: list[tuple[Held, str]] = []
+
+    def _take(self, at: Any, call: Any, *, legacy: bool = False) -> None:
+        """A piece of an action: it goes on with the one before it, or begins another."""
+        self.open.add(at)
+        given = call if isinstance(call, dict) else {}
+        said = given if legacy else given.get("function")
+        custom = given.get("custom")
+        said = custom if isinstance(custom, dict) else said
+        said = said if isinstance(said, dict) else {}
+        name, more = str(said.get("name") or ""), str(said.get("arguments") or "")
+        if isinstance(custom, dict):
+            more = str(said.get("input") or "")
+        key = (at, "function_call" if legacy else given.get("index"))
+        held, ident = self.calls.get(key), str(given.get("id") or "")
+        # Some providers give every action the same index, or none.
+        if held is None or (ident and held.id and ident != held.id):
+            held = None
+        elif name and held.name and not (ident and ident == held.id):
+            if given.get("type") or (held.args and _whole(held.args)):
+                held = None
+        if held is None:
+            held = self.calls[key] = Held(key)
+            self.queue.append(held)
+        held.id = held.id or ident
+        held.custom = held.custom or isinstance(custom, dict)
+        if name != held.name and not (held.args and name):
+            held.name += name
+        held.args += more
+        self.pieces[id(call)] = held
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One chunk.
@@ -373,27 +481,26 @@ class CompletionsStage(Stage):
             What goes out for it.
         """
         choices = payload.get("choices") if isinstance(payload, dict) else None
-        ends = False
         for choice in choices if isinstance(choices, list) else []:
             if not isinstance(choice, dict):
                 continue
-            ends = ends or bool(choice.get("finish_reason"))
-            delta = choice.get("delta")
-            for call in (delta.get("tool_calls") or []) if isinstance(delta, dict) else []:
-                if not isinstance(call, dict):
-                    continue
-                key = (choice.get("index"), call.get("index"))
-                held = self.calls.setdefault(key, Held(key))
-                fn = call.get("function") or {}
-                held.name += str(fn.get("name") or "")
-                held.args += str(fn.get("arguments") or "")
-        if not self.calls:
+            at, delta = choice.get("index"), choice.get("delta")
+            if isinstance(delta, dict):
+                for call in _entries(delta):
+                    self._take(at, call)
+                if delta.get("function_call"):
+                    self._take(at, delta["function_call"], legacy=True)
+            if choice.get("finish_reason"):
+                self.open.discard(at)
+        if not self.queue:
             return raw
-        # From the first action on, the answer waits for its end: its text is already out.
+        # From the first action on, the answer waits for its end: its text is already out. A
+        # comment that keeps the connection open is no end.
         self.chunks.append((name, payload, raw))
-        if not ends and payload is not None:
+        if self.open and not _over(raw):
             return b""
-        self.queue, self.calls = list(self.calls.values()), {}
+        self.calls, self.open = {}, set()
+        self.judging, self.queue = self.queue, []
         return self._more()
 
     def _more(self) -> bytes:
@@ -402,57 +509,67 @@ class CompletionsStage(Stage):
         Returns:
             Nothing while an action waits.
         """
-        while self.queue:
-            held = self.queue.pop(0)
-            self._judge(held, Action(held.name, _arguments(held.args or "{}")))
+        while self.judging:
+            held = self.judging.pop(0)
+            call = {"custom" if held.custom else "function": {"name": held.name}}
+            call["custom" if held.custom else "function"][
+                "input" if held.custom else "arguments"
+            ] = held.args
+            self._judge(held, completion_call(call))
             if self.waiting is not None:
                 return b""
         chunks, self.chunks = self.chunks, []
-        stops, self.stops = self.stops, {}
+        stops, self.stops = self.stops, []
+        pieces, self.pieces = self.pieces, {}
         if not stops:
             return b"".join(raw for _, _, raw in chunks)
-        return self._without(chunks, stops)
+        return self._without(chunks, stops, pieces)
 
     def _end(self, held: Held, stop: Stop | None) -> bytes:
         if stop is None:
             self.kept += 1
         else:
             self.stopped += 1
-            self.stops[held.key] = self.w.say(stop, held.action)
+            self.stops.append((held, reason(self.w, stop, held.action)))
         return b""
 
-    def _without(self, chunks: list[Event], stops: dict[tuple[Any, Any], str]) -> bytes:
+    @staticmethod
+    def _without(
+        chunks: list[Event], stops: list[tuple[Held, str]], pieces: dict[int, Held]
+    ) -> bytes:
         """The chunks without the stopped actions, whose reasons go out as text.
 
         Returns:
             The bytes.
         """
         out = b""
-        left = dict(stops)
+        gone = {id(held) for held, _ in stops}
+        left: dict[Any, list[str]] = {}
+        for held, text in stops:
+            left.setdefault(held.key[0], []).append(text)
+        kept = {held.key[0] for held in pieces.values() if id(held) not in gone}
         for name, payload, raw in chunks:
             if not isinstance(payload, dict) or not isinstance(payload.get("choices"), list):
                 out += raw
                 continue
             choices = []
             for choice in payload["choices"]:
-                at = choice.get("index") if isinstance(choice, dict) else None
                 delta = choice.get("delta") if isinstance(choice, dict) else None
                 if not isinstance(delta, dict):
                     choices.append(choice)
                     continue
-                delta = dict(delta)
-                kept = [
-                    c
-                    for c in delta.pop("tool_calls", None) or []
-                    if (at, c.get("index")) not in stops
-                ]
-                if kept:
-                    delta["tool_calls"] = kept
-                said = [left.pop(k) for k in list(left) if k[0] == at]
-                if said:
+                at, delta = choice.get("index"), dict(delta)
+                calls = [c for c in _entries(delta) if id(pieces.get(id(c))) not in gone]
+                delta.pop("tool_calls", None)
+                if calls:
+                    delta["tool_calls"] = calls
+                if id(pieces.get(id(delta.get("function_call")))) in gone:
+                    del delta["function_call"]
+                if said := left.pop(at, None):
                     delta["content"] = "\n\n".join([str(delta.get("content") or ""), *said]).strip()
                 choice = {**choice, "delta": delta}
-                if choice.get("finish_reason") == "tool_calls" and not self.kept:
+                asks = choice.get("finish_reason") in ("tool_calls", "function_call")
+                if asks and at not in kept:
                     choice["finish_reason"] = "stop"
                 choices.append(choice)
             out += sse(name, {**payload, "choices": choices})
@@ -504,7 +621,7 @@ class GeminiStage(Stage):
             self.kept += 1
         else:
             self.stopped += 1
-            self.stops[held.key] = self.w.say(stop, held.action)
+            self.stops[held.key] = reason(self.w, stop, held.action)
         return b""
 
     def instead(self, held: Held, stop: Stop, text: str) -> bytes:
@@ -559,7 +676,7 @@ class Whole:
 
         def said(action: Action) -> str | None:
             stop = next(stops)
-            return None if stop is None else self.w.say(stop, action)
+            return None if stop is None else reason(self.w, stop, action)
 
         return _instead(self.kind, self.data, self.w, said)
 
@@ -604,7 +721,7 @@ def _instead(kind: str, data: Any, watch: Watch, said: Callable[[Action], str | 
     elif kind == "responses" and isinstance(data.get("output"), list):
         items = []
         for i in data["output"]:
-            text = said(action_of(i)) if _is_call(i) else None
+            text = said(action_of(i)) if is_call(i) else None
             if text is not None and watch.stopped is not None and (result := result_of(i, text)):
                 watch.stopped(str(data.get("id") or ""), result)
             items.append(i if text is None else _message(i, text))
@@ -612,15 +729,18 @@ def _instead(kind: str, data: Any, watch: Watch, said: Callable[[Action], str | 
     elif kind == "completions" and isinstance(data.get("choices"), list):
         for choice in data["choices"]:
             message = choice.get("message") if isinstance(choice, dict) else None
-            if not isinstance(message, dict) or not message.get("tool_calls"):
+            if not isinstance(message, dict):
                 continue
+            calls, legacy = _entries(message), message.get("function_call")
             kept, texts = [], []
-            for c in message["tool_calls"]:
-                fn = (c.get("function") if isinstance(c, dict) else None) or {}
-                args = _arguments(fn.get("arguments"))
-                text = said(Action(str(fn.get("name") or ""), args))
-                kept += [c] if text is None else []
-                texts += [] if text is None else [text]
+            for c in [*calls, *([legacy] if legacy else [])]:
+                text = said(completion_call(c))
+                if text is not None:
+                    texts.append(text)
+                elif c is not legacy:
+                    kept.append(c)
+                else:
+                    legacy = None  # it stays where it is
             if texts:
                 message["content"] = "\n\n".join([
                     str(message.get("content") or ""),
@@ -629,6 +749,9 @@ def _instead(kind: str, data: Any, watch: Watch, said: Callable[[Action], str | 
                 message["tool_calls"] = kept
                 if not kept:
                     del message["tool_calls"]
-                    if choice.get("finish_reason") == "tool_calls":
-                        choice["finish_reason"] = "stop"
+                if legacy:
+                    del message["function_call"]
+                asks = choice.get("finish_reason") in ("tool_calls", "function_call")
+                if asks and not kept and "function_call" not in message:
+                    choice["finish_reason"] = "stop"
     return data

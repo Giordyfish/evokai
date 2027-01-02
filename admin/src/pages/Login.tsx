@@ -63,7 +63,8 @@ export function Login({ onIn, reason }: { onIn: () => Promise<void>; reason: str
       () => history.replaceState(history.state, '', urlWithoutCode(location)),
     ).then(async (r) => {
       if (r.ok) return onIn()
-      setError(r.error instanceof EvokaiError && r.error.status === 401 ? t('login.expiredLink') : describe(r.error))
+      const status = r.error instanceof EvokaiError ? r.error.status : 0
+      setError(status === 401 ? t('login.expiredLink') : status === 409 ? t('login.otherPerson') : describe(r.error))
       setOpening(false)
     })
   }, [])

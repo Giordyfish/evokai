@@ -18,9 +18,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import threading
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 from evokai.gateway import commands
@@ -67,8 +70,40 @@ class _Read:
     rules: tuple[str, ...]
 
 
-_seen: OrderedDict[str, _Read] = OrderedDict()
 _SEEN = 4096
+_SEEN_CHARS = 32_000_000
+"""Characters of cleaned results kept in memory, all together."""
+_SEEN_LONGEST = 1_000_000
+"""A longer one is cleaned again each time."""
+
+
+class _Cache:
+    """The results read last, within a number and a size."""
+
+    def __init__(self) -> None:
+        self.held: OrderedDict[str, _Read] = OrderedDict()
+        self.chars = 0
+        self.lock = threading.Lock()
+
+    def get(self, key: str) -> _Read | None:
+        with self.lock:
+            if (hit := self.held.get(key)) is not None:
+                self.held.move_to_end(key)
+            return hit
+
+    def set(self, key: str, read: _Read) -> None:
+        if len(read.text) > _SEEN_LONGEST:
+            return
+        with self.lock:
+            if key in self.held:
+                return
+            self.held[key] = read
+            self.chars += len(read.text)
+            while len(self.held) > _SEEN or self.chars > _SEEN_CHARS:
+                self.chars -= len(self.held.popitem(last=False)[1].text)
+
+
+_seen = _Cache()
 
 
 def _read(text: str, threshold: int) -> _Read:
@@ -92,11 +127,7 @@ def _read(text: str, threshold: int) -> _Read:
             n.verdict.score,
             tuple(n.verdict.rules) if flagged else (),
         )
-        _seen[key] = hit
-        while len(_seen) > _SEEN:
-            _seen.popitem(last=False)
-    else:
-        _seen.move_to_end(key)
+        _seen.set(key, hit)
     return hit
 
 
@@ -106,7 +137,14 @@ _OUTPUTS = frozenset({
     "local_shell_call_output",
     "shell_call_output",
     "mcp_tool_call_output",
+    "apply_patch_call_output",
+    "computer_call_output",
 })
+_NO_TEXT = frozenset({
+    *("type", "id", "call_id", "tool_use_id", "media_type", "mimeType", "signature", "status"),
+    *("role", "encrypted_content", "image_url", "file_id", "file_data", "cache_control"),
+})
+"""What a result holds that no model reads as words."""
 
 
 def _results(
@@ -120,13 +158,22 @@ def _results(
     out: list[tuple[Any, Any]] = more(body)
 
     def texts(holder: dict[str, Any], key: str) -> None:
-        value = holder.get(key)
-        if isinstance(value, str):
-            out.append((holder, key))
-        parts = value if isinstance(value, list) else []
-        out.extend(
-            (p, "text") for p in parts if isinstance(p, dict) and isinstance(p.get("text"), str)
-        )
+        # Every string, whatever holds it: a document, a search result, a shell's ``stdout``.
+        todo: list[tuple[Any, Any]] = [(holder, key)] if key in holder else []
+        while todo:
+            at, k = todo.pop()
+            value = at[k]
+            if isinstance(value, str):
+                out.append((at, k))
+            elif isinstance(value, list):
+                todo += [(value, i) for i in range(len(value))]
+            elif isinstance(value, dict):
+                encoded = value.get("type") in ("base64", "url")
+                todo += [
+                    (value, x)
+                    for x in value
+                    if x not in _NO_TEXT and not (encoded and x in ("data", "url"))
+                ]
 
     for m in body.get("messages") or []:
         if not isinstance(m, dict):
@@ -224,6 +271,20 @@ class Action:
     name: str
     args: Any
     """The arguments (an object), or the text of a tool that takes one."""
+    unread: bool = False
+    """What it does cannot be read: it is stopped where a control on actions is enforced."""
+    bare: str = ""
+    """Its name without the group a tool puts it in, when it says one apart."""
+
+    @cached_property
+    def found(self) -> commands.Found:
+        """What its arguments run, touch and reach."""
+        return commands.read(self.args, self.bare or self.name)
+
+    @property
+    def names(self) -> list[str]:
+        """Every name it goes by, and those of the tools its code calls."""
+        return [x for x in (self.name, self.bare, *self.found.tools) if x]
 
     @property
     def key(self) -> str:
@@ -246,11 +307,86 @@ def _arguments(raw: Any) -> Any:
     try:
         return json.loads(raw)
     except ValueError:
+        pass
+    except RecursionError:
+        return {"command": raw}
+    try:  # a number longer than Python reads: a tool may well take it
+        return json.loads(raw, parse_int=str)
+    except (ValueError, RecursionError):
         return {"command": raw} if raw else {}
 
 
-CALLS = frozenset({"function_call", "custom_tool_call", "local_shell_call", "shell_call"})
+CALLS = frozenset({
+    "function_call",
+    "custom_tool_call",
+    "local_shell_call",
+    "shell_call",
+    "apply_patch_call",
+    "computer_call",
+})
 """The items of a Responses answer that a tool on the person's computer carries out."""
+_THEIRS = frozenset({
+    "web_search_call",
+    "file_search_call",
+    "code_interpreter_call",
+    "image_generation_call",
+    "mcp_call",
+    "tool_search_call",
+})
+"""The ones the provider carries out itself."""
+
+
+def is_call(item: Any) -> bool:
+    """Whether an item of a Responses answer is an action of the person's tool.
+
+    Returns:
+        True for the known ones, and for one nobody knows that calls itself so.
+    """
+    kind = str(item.get("type")) if isinstance(item, dict) else ""
+    return kind in CALLS or (kind.endswith("_call") and kind not in _THEIRS)
+
+
+def called(name: Any, raw: Any, group: Any = None) -> Action:
+    """An action whose arguments are JSON in a text.
+
+    Args:
+        name: The tool's.
+        raw: The text.
+        group: Where the tool comes from, when it is said apart (``mcp__crm``).
+
+    Returns:
+        The action (``unread`` when they are not JSON).
+    """
+    args = _arguments(raw)
+    broken = isinstance(raw, str) and args == {"command": raw}
+    whole, bare = _joined(str(name or ""), group)
+    return Action(whole, args if raw else {}, unread=broken or not name, bare=bare)
+
+
+def _joined(name: str, group: Any) -> tuple[str, str]:
+    """A tool's whole name, as the rules write it (``mcp__<server>__<tool>``).
+
+    Returns:
+        It, and the name alone when they differ.
+    """
+    if not isinstance(group, str) or not group or name.startswith(group):
+        return name, ""
+    return f"{group.rstrip('_')}__{name.lstrip('_')}", name
+
+
+def completion_call(call: Any) -> Action:
+    """An action of a chat completions message: an entry of ``tool_calls``, or ``function_call``.
+
+    Returns:
+        The action (``unread`` in a shape nobody knows).
+    """
+    if not isinstance(call, dict):
+        return Action("", call, unread=True)
+    if isinstance(custom := call.get("custom"), dict):
+        return Action(str(custom.get("name") or ""), str(custom.get("input") or ""))
+    fn = call.get("function", call)
+    fn = fn if isinstance(fn, dict) else {}
+    return called(fn.get("name"), fn.get("arguments"))
 
 
 def action_of(item: dict[str, Any]) -> Action:
@@ -261,10 +397,18 @@ def action_of(item: dict[str, Any]) -> Action:
     """
     kind = item.get("type")
     if kind == "custom_tool_call":
-        return Action(str(item.get("name") or ""), str(item.get("input") or ""))
+        whole, bare = _joined(str(item.get("name") or ""), item.get("namespace"))
+        return Action(whole, str(item.get("input") or ""), bare=bare)
     if kind in ("local_shell_call", "shell_call"):
         return Action("shell", item.get("action") or {})
-    return Action(str(item.get("name") or ""), _arguments(item.get("arguments")))
+    if kind == "apply_patch_call":
+        return Action("apply_patch", item.get("operation") or {})
+    if kind == "computer_call":
+        return Action("computer", item.get("action") or item.get("actions") or {})
+    if kind != "function_call":
+        rest = {k: v for k, v in item.items() if k not in ("id", "call_id", "status", "type")}
+        return Action(str(item.get("name") or kind), rest, unread=True)
+    return called(item.get("name"), item.get("arguments"), item.get("namespace"))
 
 
 def done_before(body: dict[str, Any]) -> list[str]:
@@ -284,19 +428,56 @@ def done_before(body: dict[str, Any]) -> list[str]:
         for b in blocks:
             if b.get("type") == "tool_use":
                 out.append(Action(str(b.get("name") or ""), b.get("input")).key)
-        for c in m.get("tool_calls") or []:
-            fn = c.get("function") if isinstance(c, dict) else None
-            if isinstance(fn, dict):
-                out.append(Action(str(fn.get("name") or ""), _arguments(fn.get("arguments"))).key)
+        legacy = [m["function_call"]] if isinstance(m.get("function_call"), dict) else []
+        out += [completion_call(c).key for c in [*(m.get("tool_calls") or []), *legacy]]
     items = body.get("input")
     for it in items if isinstance(items, list) else []:
         if not isinstance(it, dict):
             continue
         if it.get("role") == "user":
             out = []
-        elif str(it.get("type")) in CALLS:
+        elif is_call(it):
             out.append(action_of(it).key)
     return out
+
+
+ANY = "*"
+"""Among the blocked servers: every one nobody allowed (a settings file could not be read)."""
+NOT_READ = "action_not_read"
+"""The rule of an action that may break one, and cannot be read."""
+
+
+def _fold(name: str) -> str:
+    return re.sub(r"_+", "_", re.sub(r"[^a-z0-9-]", "_", name.lower()))
+
+
+def of_server(action: str, server: str, tool: str = "") -> bool:
+    """Whether an action is of an MCP server.
+
+    Claude Code and Codex write ``mcp__<server>__<tool>``, Gemini CLI and Visual Studio Code
+    ``mcp_<server>_<tool>`` (the second cuts a long name), Mistral Vibe and OpenCode
+    ``<server>_<tool>``. Each replaces the other characters in its own way, so runs of ``_`` count
+    as one.
+
+    Args:
+        action: The action's name.
+        server: The server's (``evokai.desktop.mcp_servers.called``).
+        tool: The AI tool.
+
+    Returns:
+        True when it is.
+    """
+    name, wanted = action.lower(), _fold(server)
+    if name.startswith("mcp__"):
+        rest = name[5:]
+        ends = (m.start() for m in re.finditer(r"_(?=_)", rest))
+        return any(_fold(rest[:i]).rstrip("_") == wanted.rstrip("_") for i in ends)
+    said = _fold(name)
+    if said.startswith(f"mcp_{wanted}_".replace("__", "_")):
+        return True
+    if tool == "copilot" and len(wanted) > 13 and said.startswith(f"mcp_{wanted[:13]}"):
+        return True
+    return tool in ("vibe", "opencode") and said.startswith(f"{wanted}_".replace("__", "_"))
 
 
 @dataclass
@@ -322,7 +503,11 @@ class Watch:
     opinion: Callable[[Action], Awaitable[Stop | None]] | None = None
     """The supervisor's answer about an action."""
     servers: frozenset[str] = frozenset()
-    """The MCP servers the company blocks, as this tool's actions name them."""
+    """The MCP servers the company blocks, as this tool's actions name them; with :data:`ANY`
+    also every one that is not in ``allowed``."""
+    allowed: frozenset[str] = frozenset()
+    tool: str = ""
+    """The tool the answer goes to: each names a server's tools in its own way."""
     goes_on: bool = False
     """The request adds to a conversation the provider keeps, with no new message of the person:
     the actions before it are the ones of the last request."""
@@ -351,13 +536,19 @@ class Watch:
         if tools is None:
             return None
         if control == "tools.policy":
-            if matches(action.name, tools.deny or []):
-                return action.name
-            return commands.hit(found, tools.commands or [])
+            if tools.deny:
+                if denied := next((n for n in action.names if matches(n, tools.deny)), None):
+                    return denied
+                if found.any_tool:
+                    return NOT_READ
+            broken = commands.hit(found, tools.commands or [])
+            return broken or (NOT_READ if found.unread and tools.commands else None)
         if control == "tools.egress":
             if tools.egress_allow is None:
                 return None
-            return commands.stranger(found, tools.egress_allow)
+            return commands.stranger(found, tools.egress_allow) or (
+                NOT_READ if found.unread else None
+            )
         limit = tools.loop_threshold or LOOP_THRESHOLD
         same = 1
         for key in reversed(self.before):
@@ -366,21 +557,46 @@ class Watch:
             same += 1
         return str(same) if same >= limit else None
 
+    def _blocked(self, action: Action) -> str | None:
+        """The blocked server an action belongs to.
+
+        Returns:
+            Its name, or None.
+        """
+        if not self.servers:
+            return None
+        for name in action.names:
+            if s := next((s for s in self.servers if of_server(name, s, self.tool)), None):
+                return s
+            other = name.lower().startswith("mcp_") and name.strip("_").count("_") > 1
+            if (
+                ANY in self.servers
+                and other
+                and not any(of_server(name, s, self.tool) for s in self.allowed)
+            ):
+                return "(unknown)"
+        return "(unknown)" if ANY in self.servers and action.found.any_tool else None
+
     def judge(self, action: Action) -> Stop | None:
         """Read an action before the tool gets it.
 
         Returns:
             Why it is stopped, or None: it goes on.
         """
-        found = commands.read(action.args)
+        found = action.found
         stop = None
-        if server := next((s for s in self.servers if action.name.startswith(f"mcp__{s}__")), None):
+        if server := self._blocked(action):
             details = {"tool": action.name[:80], "rule": f"mcp:{server}"[:120]}
             self.record("tools.policy", "mcp_server", "blocked", details)
             stop = Stop("tools.policy", f"mcp:{server}")
+        unread = action.unread
+        holds = unread and any(mode_of(self.policy, c) == "enforce" for c in ACTS)
         for control in ACTS:
             mode = mode_of(self.policy, control)
             if mode == "off" or (rule := self._broken(control, action, found)) is None:
+                continue
+            if rule == NOT_READ:
+                unread, holds = True, holds or mode == "enforce"
                 continue
             blocks = mode == "enforce" and stop is None
             self.record(
@@ -395,6 +611,15 @@ class Watch:
             )
             if blocks:
                 stop = Stop(control, rule)
+        if unread and stop is None:
+            self.record(
+                "tools.policy",
+                NOT_READ,
+                "blocked" if holds else "logged",
+                {"tool": action.name[:80]},
+            )
+            if holds:
+                stop = Stop("tools.policy", NOT_READ)
         self.before.append(action.key)
         return stop
 
@@ -447,13 +672,15 @@ def watch_for(
     known: tuple[str, ...] = (),
     supervised: bool = False,
     servers: frozenset[str] = frozenset(),
+    allowed: frozenset[str] = frozenset(),
+    tool: str = "",
 ) -> Watch | None:
     """What reads a request's answer.
 
     Returns:
         The watch, or None when no control of the answer is on and nobody supervises it.
     """
-    watch = Watch(policy, record, say, known, servers=servers)
+    watch = Watch(policy, record, say, known, servers=servers, allowed=allowed, tool=tool)
     if not supervised and not watch.acts and not watch.says:
         return None
     if mode_of(policy, "tools.loop") != "off":
@@ -497,6 +724,10 @@ class Said:
         rest = f.flush()
         self.watch.said(f.raw)
         return rest
+
+    def forget(self, key: Any) -> None:
+        """One text comes again from its start."""
+        self._open.pop(key, None)
 
     def whole(self, text: str, *, record: bool = False) -> str:
         """A text that is already finished.

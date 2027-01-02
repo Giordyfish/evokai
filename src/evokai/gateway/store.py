@@ -18,6 +18,11 @@ from evokai.db.kinds import gateways_only
 from evokai.gateway.tools import DATA
 from evokai.inheritance import column_of
 
+COUNTED = "counted"
+"""The outcome of a request past its retention of which only the tokens are left."""
+EACH = 5_000
+"""Events of one person that the counts of what was hidden read."""
+
 
 def _rowcount(result: object) -> int:
     return int(getattr(result, "rowcount", 0) or 0)
@@ -43,9 +48,10 @@ class GatewayRepository:
         """
         r = m.GatewayRequest
         async with self.db.session() as s:
-            q = sa.select(sa.func.coalesce(sa.func.sum(r.input_tokens + r.output_tokens), 0)).where(
-                r.key_id == key_id, r.created_at >= since
-            )
+            q = sa.select(
+                sa.func.coalesce(sa.func.sum(r.input_tokens), 0)
+                + sa.func.coalesce(sa.func.sum(r.output_tokens), 0)
+            ).where(r.key_id == key_id, r.created_at >= since)
             return int((await s.execute(q)).scalar_one())
 
     async def usage(self, gateway_id: str, since: datetime) -> dict[str, Any]:
@@ -122,9 +128,10 @@ class GatewayRepository:
                     r.surface,
                     sa.func.max(r.person).label("person"),
                     sa.func.count().label("requests"),
-                    sa.func.coalesce(sa.func.sum(r.input_tokens + r.output_tokens), 0).label(
-                        "tokens"
-                    ),
+                    (
+                        sa.func.coalesce(sa.func.sum(r.input_tokens), 0)
+                        + sa.func.coalesce(sa.func.sum(r.output_tokens), 0)
+                    ).label("tokens"),
                     sa.func.sum(sa.case((r.outcome == "blocked", 1), else_=0)).label("blocked"),
                     sa.func.max(r.created_at).label("last"),
                 )
@@ -152,21 +159,31 @@ class GatewayRepository:
         """What the rules hid through the gateways, for the counts by kind.
 
         Returns:
-            (gateway, person, the event's details), the newest ``limit``.
+            (gateway, person, the event's details), the newest ``limit``, and of each person the
+            newest ``EACH``: nobody's events push out everybody else's.
         """
         if not gateway_ids:
             return []
         e = m.SecurityEvent
         async with self.db.session() as s:
-            q = (
+            nth = sa.func.row_number().over(
+                partition_by=(e.application_id, e.subject), order_by=e.created_at.desc()
+            )
+            each = (
                 sa
-                .select(e.application_id, e.subject, e.details)
+                .select(e.application_id, e.subject, e.details, e.created_at, nth.label("nth"))
                 .where(
                     e.application_id.in_(gateway_ids),
                     e.created_at >= since,
                     e.action.in_(("tokenized", "redacted")),
                 )
-                .order_by(e.created_at.desc())
+                .subquery()
+            )
+            q = (
+                sa
+                .select(each.c.application_id, each.c.subject, each.c.details)
+                .where(each.c.nth <= EACH)
+                .order_by(each.c.created_at.desc())
                 .limit(limit)
             )
             return [(x[0], x[1], x[2] or {}) for x in await s.execute(q)]
@@ -187,9 +204,10 @@ class GatewayRepository:
                     u.application_id,
                     u.agent_name,
                     sa.func.count().label("requests"),
-                    sa.func.coalesce(sa.func.sum(u.input_tokens + u.output_tokens), 0).label(
-                        "tokens"
-                    ),
+                    (
+                        sa.func.coalesce(sa.func.sum(u.input_tokens), 0)
+                        + sa.func.coalesce(sa.func.sum(u.output_tokens), 0)
+                    ).label("tokens"),
                     sa.func.count(sa.distinct(u.subject)).label("people"),
                     sa.func.max(u.created_at).label("last"),
                 )
@@ -226,6 +244,7 @@ class GatewayRepository:
                 .where(
                     r.application_id == gateway_id,
                     r.provider == DATA if data else r.provider != DATA,
+                    r.outcome != COUNTED,
                 )
                 .order_by(r.created_at.desc())
                 .limit(limit)
@@ -245,7 +264,12 @@ class GatewayRepository:
             q = (
                 sa
                 .select(r)
-                .where(r.application_id == gateway_id, r.created_at >= start, r.provider != DATA)
+                .where(
+                    r.application_id == gateway_id,
+                    r.created_at >= start,
+                    r.provider != DATA,
+                    r.outcome != COUNTED,
+                )
                 .order_by(r.created_at.desc())
                 .limit(limit)
             )
@@ -268,12 +292,15 @@ class GatewayRepository:
         """Delete records past their gateway's time to live.
 
         A gateway keeps its requests as long as its security events (its own setting, else the
-        deployment's).
+        deployment's). Of this month's model requests the tokens stay until the month is over,
+        without the person's name, the model or anything else: the monthly caps are their sum.
 
         Returns:
             How many were deleted.
         """
         now = now or utcnow()
+        month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        r = m.GatewayRequest
         deleted = 0
         async with self.db.session() as s:
             gateways = (
@@ -289,11 +316,31 @@ class GatewayRepository:
                 days = column_of("security_event_ttl_days", ttl) or ttl_days
                 if not days:
                     continue
-                q = sa.delete(m.GatewayRequest).where(
-                    m.GatewayRequest.application_id == gateway_id,
-                    m.GatewayRequest.created_at < now - timedelta(days=int(days)),
+                past = sa.and_(
+                    r.application_id == gateway_id, r.created_at < now - timedelta(days=int(days))
                 )
+                counted = sa.and_(
+                    r.created_at >= month, r.provider != DATA, r.input_tokens + r.output_tokens > 0
+                )
+                q = sa.delete(r).where(past, sa.not_(counted))
                 deleted += _rowcount(await s.execute(q))
+                bare = (
+                    sa
+                    .update(r)
+                    .where(past, r.outcome != COUNTED)
+                    .values(
+                        person="",
+                        model="",
+                        outcome=COUNTED,
+                        control=None,
+                        surface=None,
+                        request_bytes=0,
+                        response_bytes=0,
+                        first_byte_ms=None,
+                        duration_ms=0,
+                    )
+                )
+                await s.execute(bare)
                 v = m.DesktopMcpServer
                 old = v.last_seen < now - timedelta(days=int(days))
                 await s.execute(sa.delete(v).where(v.application_id == gateway_id, old))

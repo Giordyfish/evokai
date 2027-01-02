@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import time
 from typing import Any, ClassVar, cast
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import httpx
 from pydantic import Field, field_validator, model_validator
 
-from evokai.connectors.base import Connector, ConnectorConfig, secret, tool
+from evokai.connectors.base import Connector, ConnectorConfig, fetch, secret, tool
 from evokai.connectors.text import Unreadable, extract_text
 from evokai.mcp.client import McpTool
 
@@ -115,8 +115,11 @@ class MicrosoftFilesConnector(Connector):
             LookupError: No such file or folder.
             PermissionError: Graph refused the request.
         """
-        r = await self.http.get(
+        r = await fetch(
+            self.http,
+            "GET",
             f"{GRAPH}{path}",
+            max_bytes=self.max_file_bytes,
             params=params,
             headers={"Authorization": f"Bearer {await self.token()}"},
             timeout=self.cfg.timeout_seconds,
@@ -136,7 +139,7 @@ class MicrosoftFilesConnector(Connector):
         """
         path = str((item.get("parentReference") or {}).get("path") or "")
         _, _, inner = path.partition("root:")
-        return "/" + inner.strip("/")
+        return "/" + unquote(inner).strip("/")  # Graph writes it as in an address
 
     def inside(self, item: dict[str, Any]) -> bool:
         """Whether an item is in an allowed folder (or is one).
@@ -276,13 +279,18 @@ class MicrosoftFilesConnector(Connector):
             return {"files": out[:limit]}
         if tool_name == "list_folder":
             path = "/" + str(args.get("path") or self.cfg.folders[0]).strip().strip("/")
-            if not any(path == f or path.startswith(f.rstrip("/") + "/") for f in self.cfg.folders):
+            # Dot segments climb out of the folder: an address is shortened before it is sent.
+            climbs = {".", ".."} & set(path.replace("\\", "/").split("/"))
+            if climbs or not any(
+                path == f or path.startswith(f.rstrip("/") + "/") for f in self.cfg.folders
+            ):
                 raise PermissionError("this folder is not shared with the assistant")
             r = await self.get(
                 f"{self.drive}/root:{quote(path, safe='/')}:/children",
                 **{"$select": SELECT, "$top": "200"},
             )
-            return {"path": path, "files": [self._item(i) for i in r.json().get("value", [])]}
+            found = [self._item(i) for i in r.json().get("value", []) if self.inside(i)]
+            return {"path": path, "files": found}
         item_id = str(args.get("item_id") or "")
         meta = (
             await self.get(f"{self.drive}/items/{quote(item_id, safe='')}", **{"$select": SELECT})
