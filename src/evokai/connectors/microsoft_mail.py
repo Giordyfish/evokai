@@ -27,7 +27,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import Field
 
-from evokai.connectors.base import ConnectorConfig, secret, tool
+from evokai.connectors.base import ConnectorConfig, fetch, secret, tool
 from evokai.connectors.imap import GONE, read_view
 from evokai.connectors.mailbox import (
     ADDRESS,
@@ -182,7 +182,8 @@ class MicrosoftMailConnector(MailboxConnector):
         """
         base = f"{GRAPH}/users/{quote(self.cfg.mailbox, safe='@')}"
         url = path if path.startswith(f"{GRAPH}/") else base + path
-        r = await self.http.request(
+        r = await fetch(
+            self.http,
             method,
             url,
             params=params,

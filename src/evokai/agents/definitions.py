@@ -14,13 +14,16 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator, model
 
 from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.waiting import WaitPhrasesDef
-from evokai.core import schemas
+from evokai.core import linear, schemas
 from evokai.guard.ask import AskRule
 from evokai.guard.ask import stored as ask_stored
 from evokai.llm.caching import PromptCache
 from evokai.llm.catalog import AzureApi
 from evokai.llm.policy import check_agent_settings
 from evokai.tools.components.catalog import COMPONENTS
+
+MAX_PATH = 2_000
+"""Longest path of a page of the application an agent opens (browsers stop near there too)."""
 
 
 class NavigateDef(BaseModel):
@@ -30,6 +33,19 @@ class NavigateDef(BaseModel):
     description: str = "Take the user to a page of the application."
     path_pattern: str = r"^/[A-Za-z0-9/_?=&.-]*$"
     """Only paths that match are sent to the client; anything else is refused."""
+
+    def allows(self, path: str) -> bool:
+        """Whether a path may be sent to the client.
+
+        Returns:
+            True when it matches; False also when it is too long or the pattern cannot be run.
+        """
+        if len(path) > MAX_PATH:
+            return False
+        try:
+            return linear.compiled(self.path_pattern).match(path)
+        except linear.PatternError:
+            return False
 
 
 CLIENT_TOOL_NAME = r"^[a-z][a-z0-9_]{1,47}$"

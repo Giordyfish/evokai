@@ -872,7 +872,12 @@ async def context(
         for c in enabled:
             provider = credentials.provider_of(c)
             if provider is not None:
-                ctx.secrets[provider] = credentials.resolve(provider, kept.get(provider))
+                own = kept.get(provider)
+                ctx.secrets[provider] = credentials.resolve(provider, own)
+                try:
+                    await credentials.check_address(provider, own or {})
+                except ValueError as e:
+                    ctx.loaded[f"refused:{provider}"] = str(e)
     return ctx
 
 
@@ -958,6 +963,8 @@ def with_credentials(ctx: Context, capability: str, config: dict[str, Any]) -> A
     if who == "person":
         return _as_person(ctx, capability, config)
     provider = credentials.provider_of(capability)
+    if refused := ctx.loaded.get(f"refused:{provider}"):
+        raise caps.CapabilityError(f"{capability}: {refused}")
     values = ctx.secrets.get(provider or "") or (
         credentials.resolve(provider, None) if provider else {}
     )

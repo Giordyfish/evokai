@@ -29,8 +29,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 
+import httpx
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from evokai.core import outbound
 from evokai.core.errors import BadRequest, ConfigError
 from evokai.mcp.client import McpTool, ToolResult
 
@@ -41,6 +43,41 @@ SECRET_KEY = re.compile(
 )
 """A configuration key that names a secret: only its ``_env`` form is accepted."""
 MAX_RESULT_CHARS = 12_000
+MAX_FILE_BYTES = 50_000_000
+"""The longest answer of a system, a file it gives included."""
+
+
+async def fetch(
+    http: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    max_bytes: int = MAX_FILE_BYTES,
+    **kwargs: Any,
+) -> httpx.Response:
+    """A request whose answer is read up to a size (``evokai.core.outbound.read``).
+
+    Args:
+        http: The client.
+        method: The method.
+        url: The address, of a system the connector itself knows.
+        max_bytes: The longest answer.
+        **kwargs: As ``httpx.AsyncClient.request``.
+
+    Returns:
+        The response.
+
+    Raises:
+        BadRequest: It is longer (``too_large``).
+    """
+    follow = bool(kwargs.pop("follow_redirects", False))
+    request = http.build_request(method, url, **kwargs)
+    try:
+        return await outbound.read(http, request, max_bytes=max_bytes, follow_redirects=follow)
+    except outbound.AnswerTooLong as e:
+        raise BadRequest(
+            f"The file is larger than {max_bytes // 1_000_000} MB.", code="too_large"
+        ) from e
 
 
 def plaintext_secrets(config: Any, path: str = "") -> list[str]:
@@ -140,6 +177,10 @@ def reserved_env(name: str) -> bool:
     return any(upper.startswith(p) for p in RESERVED_ENV_PREFIXES)
 
 
+ANYWHERE = "*"
+"""The server of a check made before it is known where a value goes."""
+
+
 @dataclass(frozen=True)
 class Binding:
     """An entry of ``EVOKAI_CONNECTOR_SECRET_ENVS``.
@@ -174,17 +215,32 @@ class Binding:
         """
         return bool(self.name) and fnmatch.fnmatchcase(name, self.name)
 
-    def serves(self, application: str | None, host: str | None) -> bool:
-        """Whether an application may send the variable to a server (None: not known, not asked).
+    def serves(self, application: str | None, host: str | None = ANYWHERE) -> bool:
+        """Whether an application may send the variable to a server.
+
+        Args:
+            application: Its slug; None: not known here.
+            host: The server; ``ANYWHERE``: not known yet; None: nowhere a list can name.
 
         Returns:
             True when nothing in the entry says otherwise.
         """
         if self.application and application is not None and self.application != application:
             return False
-        if self.host and host is not None:
-            return fnmatch.fnmatchcase(host.lower().rstrip("."), self.host)
+        if self.host and host != ANYWHERE:
+            return fnmatch.fnmatchcase((host or "").lower().rstrip("."), self.host)
         return True
+
+
+def env_listed(
+    name: str, allow: list[str], *, application: str | None = None, host: str | None = ANYWHERE
+) -> bool:
+    """Whether a list of environment variables has one for an application and a server.
+
+    Returns:
+        True when an entry (``Binding``) allows it.
+    """
+    return any(b.names(name) and b.serves(application, host) for b in map(Binding.of, allow))
 
 
 def granted_to(name: str, allow: list[str], application: str) -> bool:
@@ -202,7 +258,7 @@ def env_refusal(
     *,
     listed_only: bool,
     application: str | None = None,
-    host: str | None = None,
+    host: str | None = ANYWHERE,
 ) -> str | None:
     """Why a connector may not read an environment variable, if it may not.
 
@@ -212,7 +268,7 @@ def env_refusal(
         listed_only: Refuse a name the list does not have even when the list is empty (a
             configuration saved through the admin API).
         application: The slug of the application whose configuration it is, when known.
-        host: The server the value is sent to, when the configuration chooses it.
+        host: The server the value is sent to (``Binding.serves``).
 
     Returns:
         The reason, or None when it may.
@@ -226,7 +282,7 @@ def env_refusal(
     found = [b for b in map(Binding.of, allow) if b.names(name)]
     if not found:
         return f"{name} is not in EVOKAI_CONNECTOR_SECRET_ENVS"
-    if not any(b.serves(application, host) for b in found):
+    if not env_listed(name, allow, application=application, host=host):
         return f"{name} is listed in EVOKAI_CONNECTOR_SECRET_ENVS for another application or server"
     return None
 
@@ -277,11 +333,16 @@ def check_env_names(
         )
 
 
-def secret(name: str | None, what: str) -> str:
+def secret(name: str | None, what: str, *, host: str | None = None) -> str:
     """A secret from the environment variable a configuration names.
 
     The variable must not be reserved to the deployment (``RESERVED_ENV_PREFIXES``) and, when the
     operator set ``EVOKAI_CONNECTOR_SECRET_ENVS``, must be on it.
+
+    Args:
+        name: The variable.
+        what: Names the connector in a refusal.
+        host: The host the value is sent to, when the configuration chooses it.
 
     Returns:
         The value.
@@ -290,7 +351,7 @@ def secret(name: str | None, what: str) -> str:
         ConfigError: No variable named, one a connector may not read, or it is empty.
     """
     allow = allowed_envs()
-    if name and (why := env_refusal(name, allow, listed_only=False)):
+    if name and (why := env_refusal(name, allow, listed_only=False, host=host)):
         raise ConfigError(f"{what}: {why}")
     value = os.environ.get(name or "", "") if name else ""
     if not value:
@@ -379,6 +440,8 @@ class Connector(ABC):
     kind: ClassVar[str]
     title: ClassVar[str]
     Config: ClassVar[type[ConnectorConfig]]
+    max_file_bytes: int = MAX_FILE_BYTES
+    """The longest file it downloads (a knowledge base sets its own limit)."""
 
     def __init__(self, name: str, config: ConnectorConfig) -> None:
         """Bind the connector to its configuration.

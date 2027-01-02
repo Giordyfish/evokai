@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
-from evokai.core import schemas
+from evokai.core import linear, schemas
 from evokai.core.util import utcnow
 from evokai.guard import pii
 from evokai.quality.judge import Ask, Evidence
@@ -54,7 +54,7 @@ class Regex(BaseModel):
     @field_validator("pattern")
     @classmethod
     def _compiles(cls, v: str) -> str:
-        re.compile(v)
+        linear.compiled(v)
         return v
 
 
@@ -157,9 +157,11 @@ def json_in(text: str) -> Any:
         ValueError: No JSON in it.
     """
     candidates = [text.strip()]
-    candidates += re.findall(r"```(?:json)?\s*(.*?)```", text, re.S)
-    if m := re.search(r"[\[{].*[\]}]", text, re.S):
-        candidates.append(m.group(0))
+    candidates += re.findall(r"```(?:json)?(.*?)```", text, re.S)
+    starts = [i for i in (text.find("["), text.find("{")) if i >= 0]
+    end = max(text.rfind("]"), text.rfind("}"))
+    if starts and min(starts) < end:
+        candidates.append(text[min(starts) : end + 1])
     for c in candidates:
         try:
             return json.loads(c)
@@ -294,9 +296,12 @@ async def run_checks(
                 outcome = "passed" if ok else "failed"
                 detail = "" if ok else ("not in the answer" if not found else "in the answer")
             case Regex():
-                flags = re.I if check.ignore_case else 0
-                ok = re.search(check.pattern, answer, flags) is not None
-                outcome, detail = ("passed", "") if ok else ("failed", "no match")
+                try:
+                    found = linear.compiled(check.pattern, ignore_case=check.ignore_case)
+                    ok = found.search(answer)
+                    outcome, detail = ("passed", "") if ok else ("failed", "no match")
+                except linear.PatternError as e:
+                    outcome, detail = "failed", str(e)
             case JsonSchema():
                 try:
                     value = json_in(answer)

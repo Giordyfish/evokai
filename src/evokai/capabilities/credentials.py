@@ -29,6 +29,8 @@ class Field:
     secret: bool = True
     """Write-only: never returned once set."""
     required: bool = True
+    address: bool = False
+    """Where the provider's other values are sent."""
 
 
 PROVIDERS: dict[str, tuple[Field, ...]] = {
@@ -60,7 +62,7 @@ PROVIDERS: dict[str, tuple[Field, ...]] = {
     "sprites": (Field("token", "SPRITE_TOKEN"),),
     "opensandbox": (
         Field("api_key", "OPEN_SANDBOX_API_KEY"),
-        Field("domain", "OPEN_SANDBOX_DOMAIN", secret=False),
+        Field("domain", "OPEN_SANDBOX_DOMAIN", secret=False, address=True),
     ),
     "boxd": (Field("api_key", "BOXD_API_KEY"),),
 }
@@ -152,16 +154,35 @@ def resolve(
 ) -> dict[str, str]:
     """A provider's values: the application's own, else the deployment's environment.
 
+    All of them come from one place: once the application sets any, the deployment's key never
+    joins them (it would go to an address, or a workspace, the application chose).
+
     Returns:
-        Field name to value (only the ones set somewhere).
+        Field name to value (only the ones set).
     """
     env = os.environ if env is None else env
-    out: dict[str, str] = {}
+    own = {f.name: (stored or {}).get(f.name) or "" for f in PROVIDERS[provider]}
+    if not any(own.values()):
+        own = {f.name: env.get(f.env) or "" for f in PROVIDERS[provider]}
+    return {k: v for k, v in own.items() if v}
+
+
+async def check_address(provider: str, stored: Mapping[str, str]) -> None:
+    """Check where the application sends a provider's credential (``evokai.core.outbound``).
+
+    Raises:
+        ValueError: An address the service may not call.
+    """
+    from evokai.core import outbound
+
     for f in PROVIDERS[provider]:
-        value = (stored or {}).get(f.name) or env.get(f.env) or ""
+        value = stored.get(f.name) if f.address else None
         if value:
-            out[f.name] = value
-    return out
+            url = value if "://" in value else f"https://{value}"
+            try:
+                await outbound.check(url, f"{provider}.{f.name}")
+            except outbound.OutboundRefused as e:
+                raise ValueError(str(e)) from e
 
 
 def missing(
@@ -309,11 +330,14 @@ async def save(
 ) -> list[str]:
     """Set a provider's values: a non-empty value replaces, an empty one keeps, null clears.
 
+    A new address needs the secrets given again with it: a stored key was given for the old one.
+
     Returns:
         The field names now set.
 
     Raises:
-        ValueError: An unknown provider or field.
+        ValueError: An unknown provider or field, or an address the service may not call or that
+            came without its secrets.
     """
     import json
 
@@ -324,6 +348,7 @@ async def save(
     if unknown:
         raise ValueError(f"{provider} has no credential {', '.join(unknown)}")
     current = (await stored(store, keyring, app_id)).get(provider, {})
+    before = dict(current)
     for name, value in values.items():
         if value is None:
             current.pop(name, None)
@@ -332,6 +357,16 @@ async def save(
     if not current:
         await store.capability_credentials.delete(app_id, provider)
         return []
+    if any(f.address and current.get(n) != before.get(n) for n, f in known.items()):
+        again = [
+            n
+            for n, f in known.items()
+            if f.secret and before.get(n) and not str(values.get(n) or "").strip()
+            if n in current
+        ]
+        if again:
+            raise ValueError(f"{provider}: a new address needs {', '.join(again)} given again")
+        await check_address(provider, current)
     plain = {k: v for k, v in current.items() if not known[k].secret}
     await store.capability_credentials.put(
         app_id,
@@ -370,7 +405,7 @@ async def view(
                     "required": f.required,
                     "env": f.env,
                     "set": f.name in names,
-                    "fromEnvironment": f.name not in names and bool(env.get(f.env)),
+                    "fromEnvironment": not names and bool(env.get(f.env)),
                     **({"value": plain.get(f.name)} if not f.secret else {}),
                 }
                 for f in flds

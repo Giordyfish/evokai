@@ -14,7 +14,7 @@ import math
 import re
 from collections.abc import Callable
 from datetime import date, datetime, time
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -60,6 +60,14 @@ class FormOption(BaseModel):
 
     value: str = Field(max_length=200)
     label: str | None = Field(default=None, max_length=200)
+
+
+class Said(Protocol):
+    """What the model reads of a form's text (``option``: when it is one of the field's)."""
+
+    def __call__(self, text: str, f: FormField, option: FormOption | None = None) -> str:
+        """The text as the model reads it."""
+        ...
 
 
 class FormField(BaseModel):
@@ -225,7 +233,7 @@ def fitted(v: Any, f: FormField) -> Value:
     return _text(v, f)
 
 
-def _line(f: FormField, value: str) -> str:
+def _line(f: FormField, value: str, said: Said) -> str:
     about = [f.type.replace("_", " ")]
     if f.required:
         about.append("required")
@@ -236,9 +244,9 @@ def _line(f: FormField, value: str) -> str:
     if f.min is not None or f.max is not None:
         about.append(f"from {_plain(f.min) or '-'} to {_plain(f.max) or '-'}")
     if f.options:
-        about.append("options: " + " | ".join(o.label or o.value for o in f.options))
-    label = f" «{f.label}»" if f.label and f.label != f.name else ""
-    hint = f" ({f.hint})" if f.hint else ""
+        about.append("options: " + " | ".join(said(o.label or o.value, f, o) for o in f.options))
+    label = f" «{said(f.label, f)}»" if f.label and f.label != f.name else ""
+    hint = f" ({said(f.hint, f)})" if f.hint else ""
     return f"- {f.name}{label} [{'; '.join(about)}]{hint}: {value or '(empty)'}"
 
 
@@ -251,6 +259,8 @@ class OpenForm:
         self.fields = {f.name: f for f in form.fields}
         self.hidden: set[str] = set()
         """Values the model reads masked: a mask is never written back in a field."""
+        self.masked: dict[str, dict[str, str]] = {}
+        """Options the model reads masked, by field: what it reads and the option's value."""
 
     async def _shown(self, f: FormField, guard: TurnGuard) -> str:
         raw = _plain(f.value)
@@ -267,7 +277,23 @@ class OpenForm:
         Returns:
             The text.
         """
-        lines = [_line(f, await self._shown(f, guard)) for f in self.form.fields]
+        await guard.learn([
+            (x, None, ())
+            for f in self.form.fields
+            for x in (f.label, f.hint, *(o.label or o.value for o in f.options))
+            if x
+        ])
+
+        def said(text: str, f: FormField, option: FormOption | None = None) -> str:
+            out = guard.protect_text(text)
+            if option is not None and out != text and guard.call_args({"v": out})["v"] != text:
+                # Masks look alike: a number tells the options apart.
+                known = self.masked.setdefault(f.name, {})
+                out = f"{out} #{len(known) + 1}"
+                known[out.casefold()] = option.value
+            return out
+
+        lines = [_line(f, await self._shown(f, guard), said) for f in self.form.fields]
         text = await guard.untrusted("\n".join(lines), "form")
         title = await guard.protect(await guard.untrusted(self.form.title or "", "form"))
         return "\n".join([
@@ -278,6 +304,14 @@ class OpenForm:
             guard.mark(text, "form"),
             '"""',
         ])
+
+    def _unmasked(self, v: Any, f: FormField) -> Any:
+        known = self.masked.get(f.name)
+        if not known:
+            return v
+        if isinstance(v, list):
+            return [self._unmasked(x, f) for x in v]
+        return known.get(v.strip().casefold(), v) if isinstance(v, str) else v
 
     async def read(self, result: Any, guard: TurnGuard) -> None:
         """Keep what the form holds after a write, as the client answered."""
@@ -320,7 +354,7 @@ class OpenForm:
                     raise Rejected(f"no such field. Fields: {', '.join(self.fields)}")
                 if not f.write:
                     raise Rejected("only the person writes this field")
-                got = fitted(v, f)
+                got = fitted(self._unmasked(v, f), f)
                 if isinstance(got, str) and any(h in got for h in self.hidden):
                     raise Rejected(
                         "you do not see the whole value of this field: leave it as it is"

@@ -11,8 +11,9 @@ it, the TTS and the output drop what was queued, and the agent cancels its turn.
 from __future__ import annotations
 
 import asyncio
-import functools
+import contextlib
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +23,6 @@ from pipecat.frames.frames import ErrorFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.worker import PipelineWorker
 from pipecat.processors.audio.vad_processor import VADProcessor
-from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.services.stt_service import STTService
 from pipecat.services.tts_service import TTSService
 from pipecat.transports.base_transport import TransportParams
@@ -49,6 +49,8 @@ from pipecat.turns.user_turn_strategies import UserTurnStrategies
 from pipecat.workers.runner import WorkerRunner
 
 from evokai.audio.voice.agent import EvokaiAgentProcessor
+from evokai.audio.voice.client import ClientMessages, Listened, voice_only
+from evokai.audio.voice.lifetime import VoiceLife
 from evokai.audio.voice.providers import (
     close_service,
     make_stt,
@@ -57,7 +59,7 @@ from evokai.audio.voice.providers import (
     tts_caps,
     voice_model,
 )
-from evokai.core.errors import AppError, Forbidden, NotFound
+from evokai.core.errors import AppError, BadRequest, Forbidden, NotFound
 from evokai.i18n import speech_language
 from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import locked_by, voice_of
@@ -67,6 +69,15 @@ if TYPE_CHECKING:
     from evokai.services import Services
 
 log = logging.getLogger("evokai.voice")
+
+MAX_SESSIONS = 100
+"""How many voice connections one process keeps (each has its own models and engines)."""
+MAX_PER_APPLICATION = 50
+"""How many of them one application may have."""
+CONNECT_SECONDS = 30.0
+"""How long a browser has to connect after its offer was answered."""
+LAST_WORDS_SECONDS = 0.5
+"""How long the message that says why a session ends has to leave before the connection closes."""
 
 
 def agent_chain(
@@ -80,7 +91,8 @@ def agent_chain(
     app: Any = None,
     speech_tags: bool = False,
     may_say: Callable[[list[str]], Awaitable[None]] | None = None,
-) -> list[FrameProcessor]:
+    life: VoiceLife | None = None,
+) -> tuple[STTService, EvokaiAgentProcessor, TTSService]:
     """STT → agent → TTS: the part of a voice pipeline that does not depend on the transport.
 
     Args:
@@ -93,6 +105,7 @@ def agent_chain(
         app: The application (locale and messages).
         speech_tags: The TTS performs speech tags: segments go to it in their ``tagged`` form.
         may_say: Reads a sentence with the application's rules on models before the voice gets it.
+        life: The session's life: read before each turn, and told what is spoken.
 
     Returns:
         The processors, in order.
@@ -110,8 +123,9 @@ def agent_chain(
         app=app,
         speech_tags=speech_tags,
         may_say=may_say,
+        life=life,
     )
-    return [stt, agent, tts]
+    return stt, agent, tts
 
 
 def user_turns(smart_turn: bool) -> UserTurnProcessor:
@@ -136,6 +150,24 @@ def user_turns(smart_turn: bool) -> UserTurnProcessor:
     )
 
 
+async def _connected(connection: SmallWebRTCConnection) -> bool:
+    """Wait for the browser to connect.
+
+    Returns:
+        False when it does not in ``CONNECT_SECONDS``, or went away.
+    """
+    until = time.monotonic() + CONNECT_SECONDS
+    while time.monotonic() < until:
+        # The peer connection is read each time: an ICE restart replaces it.
+        state = connection.pc.connectionState
+        if state == "connected":
+            return True
+        if state in {"failed", "closed"}:
+            return False
+        await asyncio.sleep(0.05)
+    return False
+
+
 class VoiceServer:
     """WebRTC voice sessions in this process."""
 
@@ -149,7 +181,8 @@ class VoiceServer:
         ice = [IceServer(urls=u) for u in svc.settings.voice_ice_servers] or None
         self.handler = SmallWebRTCRequestHandler(ice_servers=ice)
         self._owners: dict[str, tuple[str, str, str]] = {}
-        self._tasks: set[asyncio.Task] = set()
+        self._tasks: dict[str, asyncio.Task] = {}
+        self._opening: list[tuple[str, str, str]] = []
 
     @staticmethod
     def _owner(principal: SessionPrincipal) -> tuple[str, str, str]:
@@ -164,6 +197,29 @@ class VoiceServer:
             raise NotFound("Voice connection not found.")
         if owner != self._owner(principal):
             raise Forbidden("This voice connection belongs to another session.")
+
+    def _room(self, owner: tuple[str, str, str]) -> None:
+        """Make room for a connection: a session has one, a new offer closes the one before.
+
+        Raises:
+            AppError: Another offer of the session is being answered, or this process or the
+                application has all the connections it may (429 ``voice_busy``).
+        """
+        for pc_id in [x for x, o in self._owners.items() if o == owner]:
+            self._close(pc_id)
+        held = [*self._owners.values(), *self._opening]
+        mine = sum(1 for o in held if o[0] == owner[0])
+        if owner in self._opening or len(held) >= MAX_SESSIONS or mine >= MAX_PER_APPLICATION:
+            raise AppError(
+                "Too many voice sessions are open: try again in a moment.",
+                code="voice_busy",
+                status=429,
+            )
+
+    def _close(self, pc_id: str) -> None:
+        self._owners.pop(pc_id, None)
+        if (task := self._tasks.pop(pc_id, None)) is not None:
+            task.cancel()
 
     async def offer(
         self,
@@ -190,26 +246,44 @@ class VoiceServer:
 
         Raises:
             RuntimeError: The connection produced no answer.
+            BadRequest: Not an offer for a voice session.
         """
         self._check(principal, pc_id)
+        if type_ != "offer":
+            raise BadRequest("Send an offer.", code="voice_offer")
+        sdp = voice_only(sdp)
+        owner = self._owner(principal)
+        c = principal.claims
+        life = VoiceLife(
+            self.svc,
+            principal,
+            stt=c.speech_stt or self.svc.settings.voice_stt,
+            tts=c.speech_tts or self.svc.settings.voice_tts,
+        )
         if pc_id is None:
-            await self._may_hear(
-                await self.svc.store.applications.get(principal.claims.application_id),
-                principal.claims.speech_stt or self.svc.settings.voice_stt,
-            )
+            await self._may_hear(await life.check(), life.stt)
+            await life.afford()
+            self._room(owner)
+            self._opening.append(owner)
 
         async def started(connection: SmallWebRTCConnection) -> None:  # ruff: ignore[unused-async] (Pipecat awaits it)
-            task = asyncio.create_task(self._run(connection, principal, history))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._owners[connection.pc_id] = owner
+            self._tasks[connection.pc_id] = asyncio.create_task(
+                self._session(connection, life, history)
+            )
 
-        answer = await self.handler.handle_web_request(
-            SmallWebRTCRequest(sdp=sdp, type=type_, pc_id=pc_id, restart_pc=restart_pc),
-            started,
-        )
+        try:
+            answer = await self.handler.handle_web_request(
+                SmallWebRTCRequest(sdp=sdp, type=type_, pc_id=pc_id, restart_pc=restart_pc),
+                started,
+            )
+        except ValueError as e:
+            raise BadRequest("The offer cannot be read.", code="voice_offer") from e
+        finally:
+            if pc_id is None:
+                self._opening.remove(owner)
         if answer is None:
             raise RuntimeError("no SDP answer")
-        self._owners[answer["pc_id"]] = self._owner(principal)
         return answer
 
     async def candidates(
@@ -227,23 +301,46 @@ class VoiceServer:
             SmallWebRTCPatchRequest(pc_id=pc_id, candidates=[IceCandidate(**c) for c in candidates])
         )
 
+    async def _session(
+        self,
+        connection: SmallWebRTCConnection,
+        life: VoiceLife,
+        history: list[HistoryMessage] | None,
+    ) -> None:
+        """One connection from its offer to its end.
+
+        The pipeline (its models, its engines' connections) starts only for a browser that
+        really connects: an offer alone costs next to nothing.
+        """
+        try:
+            if await _connected(connection):
+                await self._run(connection, life, history)
+        except Exception:
+            log.exception("voice_session_failed")
+        finally:
+            self._owners.pop(connection.pc_id, None)
+            self._tasks.pop(connection.pc_id, None)
+            # Also when this task is being cancelled: what was used is recorded.
+            await asyncio.shield(life.record())
+            with contextlib.suppress(Exception):
+                await connection.disconnect()
+
     async def _run(
         self,
         connection: SmallWebRTCConnection,
-        principal: SessionPrincipal,
+        life: VoiceLife,
         history: list[HistoryMessage] | None,
     ) -> None:
         settings = self.svc.settings
-        app = await self.svc.store.applications.get(principal.claims.application_id)
+        principal = life.principal
+        app = await life.check()
         sess = await self.svc.store.sessions.get(principal.who, principal.claims.conversation_id)
         storage = (sess.storage_mode if sess else None) or (app.storage_mode if app else None)
         external = storage == "external"
         transport = SmallWebRTCTransport(
             connection, TransportParams(audio_in_enabled=True, audio_out_enabled=True)
         )
-        c = principal.claims
-        stt_name = c.speech_stt or settings.voice_stt
-        tts_name = c.speech_tts or settings.voice_tts
+        stt_name, tts_name = life.stt, life.tts
         language = speech_language(app, sess)
         await self._may_hear(app, stt_name)
         stt = make_stt(stt_caps(stt_name).realtime or stt_name, language=language)
@@ -252,11 +349,10 @@ class VoiceServer:
         tuning = record.settings if record else None
         own = {"settings": tuning} if tuning else {}
         tts = make_tts(tts_name, voice=voice, language=language, **own)
-        may_say = (
-            None
-            if app is None
-            else functools.partial(self.svc.models.check, app, f"tts:{tts_name}")
-        )
+
+        async def may_say(texts: list[str]) -> None:
+            await self.svc.models.check(life.app, f"tts:{tts_name}", texts)
+
         chain = agent_chain(
             self.svc,
             principal,
@@ -267,30 +363,43 @@ class VoiceServer:
             app=app,
             speech_tags=tts_caps(tts_name, voice_model(tts_name, tuning)).speech_tags,
             may_say=may_say,
+            life=life,
         )
+        # Each loads a model from disk: not on the event loop.
+        vad = await asyncio.to_thread(SileroVADAnalyzer)
+        turns = await asyncio.to_thread(user_turns, settings.voice_smart_turn)
         worker = PipelineWorker(
             Pipeline([
                 transport.input(),
-                VADProcessor(vad_analyzer=SileroVADAnalyzer()),
+                VADProcessor(vad_analyzer=vad),
+                Listened(life.heard),
                 chain[0],
-                user_turns(settings.voice_smart_turn),
+                turns,
                 *chain[1:],
                 transport.output(),
             ]),
             enable_rtvi=True,
+            rtvi_processor=ClientMessages(renew=life.renew),
         )
 
         @transport.event_handler("on_client_disconnected")
         async def _gone(_transport: Any, _client: Any) -> None:
             await worker.cancel(reason="disconnected")
 
+        async def over(code: str, text: str) -> None:
+            log.info("voice_session_over", extra={"reason": code})
+            await chain[1].tell({"type": "error", "code": code, "message": text})
+            await asyncio.sleep(LAST_WORDS_SECONDS)
+            await worker.cancel(reason=code)
+
+        watch = asyncio.create_task(life.watch(over))
         log.info("voice_session", extra={"conversationId": principal.claims.conversation_id})
         try:
             runner = WorkerRunner(handle_sigint=False)
             await runner.add_workers(worker)
             await runner.run()
         finally:
-            self._owners.pop(connection.pc_id, None)
+            watch.cancel()
             await close_service(tts)
             await close_service(stt)
 
@@ -319,6 +428,6 @@ class VoiceServer:
 
     async def close(self) -> None:
         """Close every connection."""
-        for task in list(self._tasks):
-            task.cancel()
+        for pc_id in list(self._tasks):
+            self._close(pc_id)
         await self.handler.close()

@@ -5,13 +5,16 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import inspect
+import ipaddress
 import logging
 import os
+import socket
 import typing
 from collections.abc import Callable
 from functools import cache
 from importlib import metadata
 from typing import Any
+from urllib.parse import urlsplit
 
 from packaging.requirements import Requirement
 from pydantic import TypeAdapter
@@ -28,11 +31,24 @@ from evokai.capabilities.catalog import (
     THRESHOLD_SETTINGS,
     Entry,
 )
+from evokai.core import outbound
 
 log = logging.getLogger("evokai.capabilities")
 
 SANDBOX_KEY = "sandbox"
 """The setting of a workspace capability that names its remote sandbox."""
+
+
+ADDRESS_SETTINGS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "github": ("url", ("api.githubcopilot.com",)),
+    "logfire_mcp": ("url", ("logfire-us.pydantic.dev", "logfire-eu.pydantic.dev")),
+    "stackone": ("base_url", ("api.stackone.com",)),
+}
+"""The setting that says where a provider's credential goes, and the provider's own hosts: an agent
+chooses among those, never another address for a key or a person's token."""
+
+NEVER_SET: dict[str, tuple[str, ...]] = {"ssh_workspace": ("ssh_args",)}
+"""Settings an agent may not carry: ``ssh`` takes options that run a command on this machine."""
 
 
 class CapabilityError(ValueError):
@@ -232,6 +248,8 @@ def schema(capability: str) -> dict[str, Any]:
             required.append(p.name)
         props[p.name] = prop
     entry = get(capability)
+    for name in NEVER_SET.get(capability, ()):
+        props.pop(name, None)
     props.update(OWN_SETTINGS.get(capability, {}))
     for name in entry.models:
         props[name] = {"type": "string", "description": "A model id allowed to the application."}
@@ -273,6 +291,104 @@ def check_use(capability: str, config: dict[str, Any]) -> None:
             )
 
 
+def check_settings(capability: str, config: dict[str, Any]) -> None:
+    """Whether the settings send a credential elsewhere or reach the service's own machine.
+
+    Checked when an agent is saved and when a run builds the capability: an agent saved before with
+    such a setting still loads, without that capability.
+
+    Raises:
+        CapabilityError: An address that is not the provider's own, or a setting no agent may carry.
+    """
+    from evokai.capabilities.credentials import PROVIDER_OF
+
+    refused = sorted(set(config) & set(NEVER_SET.get(capability, ())))
+    if refused:
+        raise CapabilityError(
+            f"{capability}: {', '.join(refused)} cannot be set by an agent; put it in the "
+            "service's own ssh configuration"
+        )
+    if capability not in PROVIDER_OF:
+        return
+    setting, hosts = ADDRESS_SETTINGS.get(capability, ("", ()))
+    for name in ("url", "base_url"):
+        value = config.get(name)
+        if value is None:
+            continue
+        try:
+            parts = urlsplit(str(value).strip())
+            plain = parts.port is None and not parts.username and not parts.password
+        except ValueError:
+            parts, plain = urlsplit(""), False
+        if not (name == setting and plain and parts.scheme == "https" and parts.hostname in hosts):
+            own = f" ({', '.join(hosts)})" if hosts else ""
+            raise CapabilityError(
+                f"{capability}: {name} must be an https address of the provider itself{own}: the "
+                "credential is sent there"
+            )
+
+
+async def check_destination(config: dict[str, Any]) -> None:
+    """Whether ``ssh_workspace`` reaches another machine, its name resolved.
+
+    A ``Host`` alias of the service's own ssh configuration does not resolve: the operator of the
+    service wrote where it goes.
+
+    Raises:
+        CapabilityError: The destination is this machine or a cloud metadata service.
+    """
+    there = await _addresses(_ssh_host(str(config.get("destination") or "")))
+    here = await _addresses(socket.gethostname())
+    if there & here or any(_here(ip) or outbound.metadata(ip) for ip in there):
+        raise CapabilityError("ssh_workspace must reach another machine, never the service's own")
+
+
+async def _addresses(host: str) -> set[str]:
+    try:
+        return set(await outbound.resolve(host, 22))
+    except (OSError, UnicodeError):
+        return set()
+
+
+def _ssh_host(destination: str) -> str:
+    """The host of ``user@host``, ``host`` or ``ssh://user@host:port``, in lower case.
+
+    Returns:
+        The host.
+    """
+    text = destination.strip()
+    if text.lower().startswith("ssh://"):
+        text = text[6:].split("/", 1)[0].rsplit("@", 1)[-1]
+        text = text[1:].split("]", 1)[0] if text.startswith("[") else text.split(":", 1)[0]
+    else:
+        text = text.rsplit("@", 1)[-1]
+    return text.strip("[]").rstrip(".").lower()
+
+
+def _here(ip: str) -> bool:
+    addr = ipaddress.ip_address(ip.split("%", 1)[0])
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    return addr.is_loopback or addr.is_unspecified
+
+
+def _this_machine(host: str) -> bool:
+    """Whether a host as written is this machine, without resolving it.
+
+    Returns:
+        True for ``localhost`` and every spelling of a loopback address (``127.1``, ``0``).
+    """
+    if host == "localhost" or host.endswith(".localhost") or not host:
+        return True
+    try:
+        return _here(host)
+    except ValueError:
+        pass
+    try:
+        return _here(socket.inet_ntoa(socket.inet_aton(host)))
+    except OSError:
+        return False
+
+
 def build(
     capability: str,
     config: dict[str, Any],
@@ -298,6 +414,7 @@ def build(
         CapabilityError: It cannot be built as asked.
     """
     check_use(capability, config)
+    check_settings(capability, config)
     entry = get(capability)
     if entry.host == HOST_WORKSPACE and str(config.get(SANDBOX_KEY)) not in (enabled or set()):
         raise CapabilityError(f"{capability} needs its sandbox enabled for the agent too")
@@ -321,11 +438,7 @@ def build(
     for name in entry.models:
         if name in args:
             args[name] = model_of(str(args[name]))
-    if entry.id == "ssh_workspace" and str(args.get("destination", "")).split("@")[-1] in (
-        "localhost",
-        "127.0.0.1",
-        "::1",
-    ):
+    if entry.id == "ssh_workspace" and _this_machine(_ssh_host(str(args.get("destination", "")))):
         raise CapabilityError("ssh_workspace must reach another machine, never the service's own")
     try:
         if capability in STRATEGIES:

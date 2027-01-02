@@ -19,7 +19,7 @@ import httpx
 from pydantic import Field
 
 from evokai.connections.providers import Provider
-from evokai.connectors.base import Connector, ConnectorConfig, as_text
+from evokai.connectors.base import Connector, ConnectorConfig, as_text, fetch
 from evokai.core.errors import BadRequest, ConfigError
 from evokai.mcp.client import McpTool, ToolResult
 
@@ -113,7 +113,7 @@ class DelegatedConnector(Connector):
             ApiError: Any other error status, with the provider's own message.
         """
         headers = {"Authorization": f"Bearer {token}", **kwargs.pop("headers", {})}
-        r = await self.http.request(method, url, headers=headers, timeout=30, **kwargs)
+        r = await fetch(self.http, method, url, headers=headers, timeout=30, **kwargs)
         if r.status_code == 401:
             raise NotConnected()
         if r.status_code >= 400:

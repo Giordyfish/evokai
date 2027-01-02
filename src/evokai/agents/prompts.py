@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationInfo, field_validator
 from pydantic_ai.messages import InstructionPart
 
 from evokai.agents.definitions import AgentDef
@@ -29,12 +29,25 @@ from evokai.i18n import language_name
 log = logging.getLogger(__name__)
 
 
+MAX_PAGE_PATH = 2_000
+MAX_PAGE_TITLE = 300
+MAX_PAGE_TEXT = 100_000
+"""How much of the open page a message may bring; the rest is left out."""
+
+
 class PageContext(BaseModel):
     """What the user is looking at in the client."""
 
     path: str | None = None
     title: str | None = None
     text: str | None = None
+
+    @field_validator("path", "title", "text")
+    @classmethod
+    def _short(cls, v: str | None, info: ValidationInfo) -> str | None:
+        # Cut, not refused: a page with a long title is still a page to ask about.
+        limits = {"path": MAX_PAGE_PATH, "title": MAX_PAGE_TITLE}
+        return v[: limits.get(str(info.field_name), MAX_PAGE_TEXT)] if v else v
 
 
 def long_date(now: datetime, timezone: str = "UTC") -> str:

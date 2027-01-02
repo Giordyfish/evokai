@@ -19,7 +19,7 @@ import httpx
 import jwt
 from pydantic import Field, model_validator
 
-from evokai.connectors.base import Connector, ConnectorConfig, secret, tool
+from evokai.connectors.base import Connector, ConnectorConfig, fetch, secret, tool
 from evokai.connectors.text import Unreadable, extract_text
 from evokai.mcp.client import McpTool
 
@@ -140,8 +140,11 @@ class GoogleDriveConnector(Connector):
             LookupError: No such file.
             PermissionError: Drive refused the request.
         """
-        r = await self.http.get(
+        r = await fetch(
+            self.http,
+            "GET",
             f"{API}{path}",
+            max_bytes=self.max_file_bytes,
             params=params,
             headers={"Authorization": f"Bearer {await self.token()}"},
             timeout=self.cfg.timeout_seconds,

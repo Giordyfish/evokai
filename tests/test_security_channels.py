@@ -235,7 +235,7 @@ def test_a_mail_server_s_certificate_is_checked(monkeypatch: pytest.MonkeyPatch)
         seen.append(ssl_context)
         return SimpleNamespace(login=lambda *_a: None)
 
-    monkeypatch.setattr(imap_pieces.imaplib, "IMAP4_SSL", opened)
+    monkeypatch.setattr(imap_pieces, "_Tls", opened)
     imap_pieces.open_imap("imap.acme.example", 993, tls=True, timeout=5)
     assert seen[0].check_hostname and seen[0].verify_mode is ssl.CERT_REQUIRED
 
