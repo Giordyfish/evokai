@@ -32,7 +32,7 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
     "pypdf>=7.4.2",
-    "pypdfium2>=5.15.2",
+    "pypdfium2>=5.16.1",
     "pyyaml>=6.0.5",
     "redis>=8.2.1",
     "sqlalchemy[asyncio]>=2.1.10",
@@ -83,18 +83,18 @@ harness-lite = [
     "pydantic-ai-harness[absurd,acp,anthropic,aws-lambda,azure-durable-task,boxd,cdp-browser,cli,codemode,coder,day-ai,dbos,dynamic-workflow,e2b,exa,github,google-workspace,grain,linear,logfire,logfire-mcp,modal,mongodb,notion,opensandbox,ordinal,pgtask,posthog,prompt-injection-defender,pylon,render,repair-tool-arguments,researcher,skills,slack,sprites,stackone,youdotcom]",
 ]
 pii = [
-    "numpy>=2.5",
+    "numpy>=2.6.0",
     "onnxruntime>=1.32.0",
     "tokenizers>=0.22",
 ]
 # Reading the text of pictures to cover the personal data in them (evokai.guard.pictures).
 ocr = [
-    "numpy>=2.5",
+    "numpy>=2.6.0",
     "onnxruntime>=1.32.0",
     "pillow>=12.0",
 ]
 prompt-guard = [
-    "numpy>=2.5",
+    "numpy>=2.6.0",
     "onnxruntime>=1.32.0",
     "tokenizers>=0.22",
 ]
