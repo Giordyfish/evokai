@@ -96,7 +96,7 @@ def _both(text: str) -> tuple[set[str], set[str]]:
         ("tel 06 1234 5678 00184 Roma", "06 1234 5678"),
         (f"联系{'人' * 70}olivia@example.com", "olivia@example.com"),
         ('{"password": "hunter2hunter2"}', 'password": "hunter2hunter2'),
-        ("{'api_key': 'qwertyuiop123'}", "api_key': 'qwertyuiop123"),
+        ("{'api_key': 'qwertyuiop123'}", "api_key': 'qwertyuiop123"),  # gitleaks:allow (made up)
         ("DB_PASSWORD=hunter2hunter2", "PASSWORD=hunter2hunter2"),
         ('{"password": "Hunter2!x marks"}', "Hunter2!x"),
         ("password_prod: hunter2hunter2", "password_prod: hunter2hunter2"),
@@ -266,9 +266,9 @@ def test_an_unknown_tool_gets_every_strict_rule() -> None:
 @pytest.mark.parametrize(
     ("text", "value"),
     [
-        ('{"client_secret": "k3Jf9sLq0ZpXw2"}', "k3Jf9sLq0ZpXw2"),
-        ('{"access_token": "b7c1e09a4d2f5b6c"}', "b7c1e09a4d2f5b6c"),
-        ("session_token: 9fK2mQ7xT4vB1nL8", "9fK2mQ7xT4vB1nL8"),
+        ('{"client_secret": "k3Jf9sLq0ZpXw2"}', "k3Jf9sLq0ZpXw2"),  # gitleaks:allow (made up)
+        ('{"access_token": "b7c1e09a4d2f5b6c"}', "b7c1e09a4d2f5b6c"),  # gitleaks:allow (made up)
+        ("session_token: 9fK2mQ7xT4vB1nL8", "9fK2mQ7xT4vB1nL8"),  # gitleaks:allow (made up)
         ('{"cvv": "123", "otp": "482913"}', "482913"),
         ("| user | token |\n|---|---|\n| a | 9fK2mQ7xT4vB1nL8 |", "9fK2mQ7xT4vB1nL8"),
     ],

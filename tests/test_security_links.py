@@ -101,7 +101,7 @@ def _streamed(text: str, size: int, rules: output.OutputRules) -> str:
 
 
 VALUES = ("S3cret", "wJalr", "abcdefghijkl", "MIIabc")
-KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "EXAMPLEKEY"
+KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "EXAMPLEKEY"  # gitleaks:allow (made up)
 
 
 @pytest.mark.parametrize(
@@ -112,8 +112,8 @@ KEY = "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "EXAMPLEKEY"
         f"the aws secret access key is: {KEY} ok",
         "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789ABCD then",
         "client_secret: 8Q~abcdefghijklmnopqrstuvwxyz0123456 end",
-        "access_token=ya29abcdefghijklmnop0123456789xyz end",
-        "-----BEGIN PRIVATE KEY-----\n"
+        "access_token=ya29abcdefghijklmnop0123456789xyz end",  # gitleaks:allow (made up)
+        "-----BEGIN PRIVATE KEY-----\n"  # gitleaks:allow (made up)
         + "MIIabc0123456789/+\n" * 60
         + "-----END PRIVATE KEY-----\nbye",
     ],
@@ -158,7 +158,9 @@ def test_a_link_too_long_to_hold_never_goes_out(shape: str) -> None:
 
 def test_a_key_too_long_to_hold_never_goes_out() -> None:
     rules = output.OutputRules(secrets=True, pii=False, links=False, leak=False)
-    text = "-----BEGIN PRIVATE KEY-----\n" + "MIIabc0123456789/+\n" * 600
+    text = (
+        "-----BEGIN PRIVATE KEY-----\n" + "MIIabc0123456789/+\n" * 600
+    )  # gitleaks:allow (made up)
     assert _streamed(text + "-----END PRIVATE KEY-----\nbye", 9, rules) == "[SECRET]\nbye"
 
 

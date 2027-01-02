@@ -166,7 +166,7 @@ def test_what_is_too_deep_is_said() -> None:
 
 
 def test_hexadecimal_is_looked_at_and_raises_no_alarm() -> None:
-    key = "0123456789abcdef" * 4
+    key = "0123456789abcdef" * 4  # gitleaks:allow (made up)
     assert texts(json.dumps({"q": key, "hash": key}).encode()) == [key]
     rng = random.Random(7)  # ruff: ignore[suspicious-non-cryptographic-random-usage]
     digests = [rng.randbytes(n).hex() for n in (16, 20, 32, 64) for _ in range(200)]
