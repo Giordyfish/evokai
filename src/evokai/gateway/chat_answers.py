@@ -245,17 +245,19 @@ class Shown(wire.Reader):
     and the first text has the mark.
     """
 
-    def __init__(self, values: Any, due: str = "") -> None:
+    def __init__(self, values: Any, due: str = "", said: Any = None) -> None:
         """Start an answer.
 
         Args:
             values: Placeholder to value, with what else is remembered (``desktop.chats.Values``).
             due: Where the mark of the next answer waits, when the message did not name it.
+            said: What the policy takes out of an answer (``actions.Said``), if anything.
         """
         super().__init__(lambda _where, text: self._other(text))
         self.values = values
         self.due = due
-        self.ch = masking.Channels(values, lock=values.lock)
+        self.said = said
+        self.ch = masking.Channels(values, said, lock=values.lock)
         self._roles: dict[str, int] = {}
         self._groups: dict[str, str] = {}
         self._texts: dict[str, str] = {}
@@ -268,11 +270,15 @@ class Shown(wire.Reader):
 
     def _other(self, text: str) -> str:
         if self._drawing:  # code, the name of a language, a link
+            text = self._clean(text)
             return masking.restore(text if self._ended else text[: masking.held(text)], self.values)
         if self.values.own(text, escape=False) != text:
             return self.mine(text)
         sent = self.values.wrote(text)
         return masking.restore(text, self.values) if sent is None else sent
+
+    def _clean(self, text: str) -> str:
+        return text if self.said is None else self.said.whole(text)
 
     # The person's own words, and the answers
 
@@ -297,8 +303,12 @@ class Shown(wire.Reader):
             What the page shows.
         """
         self.ch.lock = self.values.lock  # the page may have opened this answer long before
-        cut = len(text) if ended else masking.held(text)
+        if self.said is not None:
+            self.said.forget(part)
         self.ch.flush(part)
+        if self.said is not None:  # what is added later goes on from here (``_added``)
+            text = self.said.push(part, text) + (self.said.flush(part) if ended else "")
+        cut = len(text) if ended else masking.held(text)
         new = self.ch.whole(part, text[:cut])
         if cut < len(text):
             self.ch._held[part] = text[cut:]
@@ -318,7 +328,9 @@ class Shown(wire.Reader):
 
     def _message(self, data: bytes, where: str, depth: int) -> bytes | None:
         if self._drawing and where.endswith(".2"):
-            said = drawn.message(data, self.values, lock=self.values.lock, ended=self._ended)
+            said = drawn.message(
+                data, self.values, lock=self.values.lock, ended=self._ended, clean=self._clean
+            )
             if said is not None:
                 return said
         found = wire.fields(data)
@@ -436,7 +448,7 @@ class Shown(wire.Reader):
             The same object when nothing in it changed.
         """
         if self._drawing and where.endswith("/1"):
-            said = drawn.listed(value, self.values, lock=self.values.lock)
+            said = drawn.listed(value, self.values, lock=self.values.lock, clean=self._clean)
             if said is not None:
                 return said
         match value:

@@ -498,6 +498,10 @@ class Said:
         self.watch.said(f.raw)
         return rest
 
+    def forget(self, key: Any) -> None:
+        """One text comes again from its start."""
+        self._open.pop(key, None)
+
     def whole(self, text: str, *, record: bool = False) -> str:
         """A text that is already finished.
 

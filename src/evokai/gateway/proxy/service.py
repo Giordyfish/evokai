@@ -518,6 +518,34 @@ class ProxyService:
             return "tunnel" if catalogue.is_tunnelled(host) else None
         return "tunnel" if action == sites.PASS else None
 
+    def strange(self, client: int, server: int) -> bool:  # ruff: ignore[unused-method-parameter] (only a computer's own proxy asks)
+        """Whether a connection inside this computer comes from another account of it.
+
+        Args:
+            client: The port it comes from.
+            server: The port it goes to.
+
+        Returns:
+            False: a proxy for many people has ``admits``.
+        """
+        return False
+
+    def foreign(self, req: Request) -> bool:  # ruff: ignore[unused-method-parameter] (no value is kept here)
+        """Whether a page of somebody else's makes a request: no value kept here goes back to it.
+
+        Returns:
+            False.
+        """
+        return False
+
+    async def typed_in(self, req: Request) -> str | None:  # ruff: ignore[unused-method-parameter] (only Desktop can hide it)
+        """What a person typed in an address (a search), hidden.
+
+        Returns:
+            The query that goes instead, or None (unchanged).
+        """
+        return None
+
     def admits(self, address: str) -> bool:
         """Whether a network address may use the proxy (``EVOKAI_PROXY_CLIENTS``).
 
@@ -1783,6 +1811,16 @@ class ProxyService:
                     record(control, min(kinds), action, named)
         if partly:
             record("input.unread", "write_partly_read", "logged", {})
+        await self._keep(req, found.text, who, gw, events)
+        if all(a is b for a, b in zip(new, found.data.texts, strict=True)):
+            return None
+        body = found.data.write(new)
+        return None if body == req.body else Rewrite(body)
+
+    async def _keep(
+        self, req: Request, text: str, who: Who, gw: m.Application, events: list[dict[str, Any]]
+    ) -> None:
+        """Store what was found in a write, once for the same text."""
         for e in events:
             e["details"] |= {"surface": "mask", "host": req.host}
             if e["action"] == "redacted":
@@ -1790,16 +1828,12 @@ class ProxyService:
         if events and not gw.id:
             log.info("proxy_masked_without_gateway", extra={"count": len(events)})
         elif events:
-            once = hashlib.sha256(found.text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
+            once = hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()[:24]
             subject = who.person.counted if who.person else req.client
             if await self.svc.shared.set_once(
                 f"proxy:mask:{subject}:{once}", "1", EVENT_ONCE_SECONDS
             ):
                 self.gws._later(self.svc.guard.store_events(events))
-        if all(a is b for a, b in zip(new, found.data.texts, strict=True)):
-            return None
-        body = found.data.write(new)
-        return None if body == req.body else Rewrite(body)
 
     def _look(self, policy: Any, who: Who, texts: list[str]) -> tuple[writes.Look | None, bool]:
         """What a policy has to find in a write.

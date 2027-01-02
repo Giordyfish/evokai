@@ -316,6 +316,10 @@ class EvokaiAddon:
                 log.info("proxy_client_refused")
                 self.proxy.refused("client")
                 client.error = "this address may not use the proxy"
+            elif self.proxy.strange(client.peername[1], client.sockname[1]):
+                log.info("proxy_client_refused")
+                self.proxy.refused("client")
+                client.error = "this connection comes from another account of the computer"
             elif not self.guard.opened(client):
                 client.error = "too many connections"
             else:
@@ -512,6 +516,8 @@ class EvokaiAddon:
                 return
             # Compressed, a message of a few bytes could open to any size before it is seen.
             r.headers.pop("sec-websocket-extensions", None)
+        if "?" in r.path and (query := await self.proxy.typed_in(head)) is not None:
+            r.path = f"{raw}?{query}"
         if adapter is None:
             r.stream = True
             return
@@ -684,7 +690,8 @@ class EvokaiAddon:
         pending: Pending | None = flow.metadata.get("evokai_pending")
         if pending is None:
             again = None
-            if flow.metadata.get("evokai_reread") and flow.response.status_code < 400:
+            reads = flow.metadata.get("evokai_reread") and not self.proxy.foreign(_request(flow))
+            if reads and flow.response.status_code < 400:
                 h = flow.response.headers
                 again = self.proxy.reread(
                     h.get("content-type", ""),
@@ -969,7 +976,8 @@ class EvokaiAddon:
 
     def _joiner(self, flow: http.HTTPFlow, adapter: Any) -> wire.Joiner | None:
         if WS_JOINER not in flow.metadata:
-            flow.metadata[WS_JOINER] = self.proxy.joiner(adapter)
+            own = not self.proxy.foreign(_request(flow))
+            flow.metadata[WS_JOINER] = self.proxy.joiner(adapter) if own else None
         return flow.metadata[WS_JOINER]
 
     def _joined(self, flow: http.HTTPFlow, msg: Any, joiner: wire.Joiner) -> None:

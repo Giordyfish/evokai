@@ -10,9 +10,11 @@ a company, listening on this computer only. What differs here:
   earlier message may return in a later answer, or when the conversation is opened again. The
   values stay in memory while Evokai runs (``MAX_VALUES``), and in an encrypted file of this
   computer unless the person turned that off (:mod:`evokai.desktop.kept`).
-- **Everything written is read**, whatever the page, so a new page of an app does not let data out.
-  Only what concerns the account (an invitation, a payment) goes on as it is: a placeholder in an
-  address would break it.
+- **Everything written is read**, whatever the page, so a new page of an app does not let data out:
+  the words of a search too, when they are in the address. Only what concerns the account (an
+  invitation, a payment) goes on as it is: a placeholder in an address would break it.
+- **For the person's own programs.** Another account of the computer, and a page of another site,
+  get no value back.
 - **A tool let through is not read at all**: its hosts leave the PAC, and pass unopened meanwhile.
 """
 
@@ -38,12 +40,12 @@ from collections.abc import Callable, Coroutine, Iterable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote_plus, urlsplit
 
 from cryptography import x509
 
 from evokai.db import models as m
-from evokai.desktop import copilot_files, profile
+from evokai.desktop import copilot_files, peers, profile
 from evokai.desktop import files as chat_files
 from evokai.desktop.kept import Kept
 from evokai.gateway import (
@@ -51,6 +53,7 @@ from evokai.gateway import (
     chat_formats,
     checks,
     force,
+    levels,
     marks,
     masking,
     rules,
@@ -58,9 +61,10 @@ from evokai.gateway import (
     uploads,
     wire,
 )
+from evokai.gateway.actions import Said, Watch
 from evokai.gateway.ai_services import Blocks
 from evokai.gateway.chatgpt_stream import QUIET, ChatGPTEvents, GuestLines, Turns
-from evokai.gateway.proxy import ca, catalogue
+from evokai.gateway.proxy import ca, catalogue, writes
 from evokai.gateway.proxy.adapters import (
     Adapter,
     Answer,
@@ -170,11 +174,53 @@ def conversation(host: str, path: str) -> bool:
 
 
 _ACCOUNT = re.compile(
-    r"(?i)/(?:accounts?|members?|users?|invites?|invitations?|referrals?|billing|payments?|checkout"
+    r"(?i)^/(?:(?:api|rest|ajax|trpc|backend-(?:api|anon)|v\d+|_|u/\d+|dashboard|settings"
+    r"|(?:organizations|workspaces|teams)/[^/]+)/){0,4}"
+    r"(?:accounts?|members?|users?|invites?|invitations?|referrals?|billing|payments?|checkout"
     r"|subscriptions?|customers?|sentinel)(?:/|$)"
 )
 """Writes that go on as they are: an address in an invitation or an invoice must stay an address,
-and ``sentinel`` carries the site's own proof that a browser is there. Any other text is masked."""
+and ``sentinel`` carries the site's own proof that a browser is there. Any other text is masked.
+Only where a site's own addresses begin: further on, the same word may be a name a person gave."""
+_TYPED = frozenset({
+    "keyword",
+    "keywords",
+    "message",
+    "prompt",
+    "q",
+    "query",
+    "search",
+    "search_query",
+    "search_term",
+    "searchquery",
+    "searchterm",
+    "term",
+    "text",
+})
+"""The names an address gives to what a person typed. Of others nobody knows what would break."""
+_PAGES = (
+    ".cloud.microsoft",
+    ".github.com",
+    ".github.dev",
+    ".google.com",
+    ".live.com",
+    ".microsoft.com",
+    ".office.com",
+    ".office365.com",
+    ".sharepoint.com",
+    ".vscode.dev",
+    ".x.com",
+)
+"""Whose pages have an AI of the ones read here inside: what they ask is the person's."""
+_PUBLISHED = (
+    ".claudeusercontent.com",
+    "." + uploads.STORAGE,
+    ".script.google.com",
+    ".sites.google.com",
+)
+"""Where the providers put what their users publish: a page there is anybody's."""
+_OTHERS = re.compile(r"(?i)/(?:shared?|shares|public|published|chat_snapshots)(?:/|$)")
+"""What another person wrote, and may have put a placeholder in."""
 
 
 _CHECK = {
@@ -462,7 +508,104 @@ class OnePerson(ProxyService):
             (found.mask and not conversation(host, path))
             or (found.hides == wire.ANY and not anything.asks(path))
         )
-        return None if writes and _ACCOUNT.search(path) else found
+        account = _ACCOUNT.match(path) and catalogue.provider_of(host) != catalogue.GITHUB
+        return None if writes and account else found
+
+    def strange(self, client: int, server: int) -> bool:
+        """Whether a connection comes from another account of this computer.
+
+        Returns:
+            True when it surely does.
+        """
+        return peers.of_another(client, server)
+
+    def foreign(self, req: Request) -> bool:
+        """Whether a page of another site makes a request, as a browser says it.
+
+        Returns:
+            True for it. An app's own page, and what is no page, are the person's.
+        """
+        origin = req.header("origin").strip().lower()
+        if origin == "null":  # a frame that hides where it is from
+            return req.header("sec-fetch-site") in ("cross-site", "same-site")
+        if not origin.startswith(("http://", "https://")):
+            return False
+        with contextlib.suppress(ValueError):
+            host = urlsplit(origin).hostname or ""
+            if host == catalogue.canonical_host(req.host):
+                return False
+            if f".{host}".endswith(_PUBLISHED):
+                return True
+            read = any(h.matches(host) for hosts in HOSTS.values() for h in hosts)
+            return not read and not f".{host}".endswith(_PAGES)
+        return True
+
+    async def typed_in(self, req: Request) -> str | None:
+        """Hide what a search, or a prompt in an address, holds.
+
+        Returns:
+            The query that goes instead, or None (unchanged).
+        """
+        if not self._any_typed(req.query):
+            return None
+        return await self._at_home(self._typed_in(req))
+
+    @staticmethod
+    def _any_typed(query: str) -> bool:
+        names = (piece.partition("=")[0] for piece in query.split("&"))
+        return any(unquote_plus(n).lower() in _TYPED for n in names)
+
+    async def _typed_in(self, req: Request) -> str | None:
+        who = await self._who(None, None)
+        if who.gw is None or who.person is None or copilot_files.HOST.matches(req.host):
+            return None
+        provider, surface = _place(req.host)
+        policy = self._policy(who.gw, who.person, provider, surface)
+        pieces = [piece.partition("=") for piece in req.query.split("&")]
+        at = [i for i, (n, _, v) in enumerate(pieces) if v and unquote_plus(n).lower() in _TYPED]
+        old = [unquote_plus(pieces[i][2]) for i in at]
+        new, _, _ = await self._hidden(who.gw, policy, old)
+        if new == old:
+            return None
+        for i, text in zip(at, new, strict=True):
+            pieces[i] = (pieces[i][0], "=", quote(text, safe=""))
+        return "&".join("".join(p) for p in pieces)
+
+    async def _hidden(
+        self, gw: m.Application, policy: Any, texts: list[str]
+    ) -> tuple[list[str], dict[str, str], bool]:
+        """Texts that are no message, without what the policy acts on, whether it hides or refuses.
+
+        Returns:
+            The texts, the kind of each placeholder put in them, and whether all that the policy
+            looks for could be looked for.
+        """
+        plan = checks.find_plan(
+            policy,
+            key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, self.person.key_id)),
+            known=self.svc.guard.known_secrets,
+            own=self.person.own(),
+        )
+        words = policy.words if policy.words and policy.words.hide else None
+        if words is not None:
+            key = bytes.fromhex(self.svc.guard.keyed("gateway-mask", gw.id, self.person.key_id))
+            plan = plan or masking.Plan(key, False, frozenset(), only=frozenset())
+            plan = replace(plan, words=words)
+        texts = [self.values.hide(t) for t in texts]
+        if plan is None:
+            return texts, {}, True
+        level = None
+        if policy.enforced("pii.model") and sum(map(len, texts)) <= writes.LEVEL_TEXT:
+            level = levels.open_(policy, self.person.own(), chat=True)
+        if level is not None:
+            await level.learn(texts, self.svc.guard.detector)
+            if level.unchecked:
+                return texts, {}, False
+        masker = masking.Masker(plan, level=level)
+        long = sum(map(len, texts)) > masking.THREAD_CHARS
+        texts = await asyncio.to_thread(masker.texts, texts) if long else masker.texts(texts)
+        self.values.remember(masker.values)
+        return texts, masker.kinds, True
 
     @staticmethod
     def leaves(head: Request) -> bool:
@@ -506,10 +649,12 @@ class OnePerson(ProxyService):
         told: bytes | Answer | None = None
         if piece is not None and not piece.total:
             return Decision(None, adapter=adapter.name)
-        gw = (await self._who(None, None)).gw
-        if copilot_files.TOOL in ((gw.gateway or {}) if gw else {}).get("blocked_tools", []):
+        who = await self._who(None, None)
+        if who.gw is not None and rules.blocked(
+            who.gw.gateway or {}, who.person, copilot_files.TOOL
+        ):
             self.refused("gateway.tool", adapter.name)
-            said = self.texts(gw).refusal("gateway.tool")
+            said = self.texts(who.gw).refusal("gateway.tool")
             return Decision(adapter.failed(req, said), adapter=adapter.name)
         if piece is not None and piece.total > min(self.max_body, MOST_AT_ONCE):
             if piece.first:
@@ -574,6 +719,33 @@ class OnePerson(ProxyService):
         """What a WebSocket's message hid comes back in its answers, and later."""
         self.values.remember(values)
 
+    def _says(self, host: str) -> Watch | None:
+        """The controls on the text of a chat's answers, for one that comes with no request here.
+
+        The engine asks, from a thread of its own; nothing is recorded, as the answer was read when
+        it came the first time.
+
+        Returns:
+            They, or None when no one is on.
+        """
+        try:
+            here = asyncio.get_running_loop()
+        except RuntimeError:
+            here = None
+        if here is self.home or not self.home.is_running():
+            return None
+        try:
+            who = asyncio.run_coroutine_threadsafe(self._who(None, None), self.home).result(5)
+        except TimeoutError:
+            log.warning("chat_policy_not_read")
+            return None
+        if who.gw is None:
+            return None
+        policy = self._policy(who.gw, who.person, *_place(host))
+        known = self.svc.guard.known_secrets
+        watch = Watch(policy, lambda *_: None, lambda *_: "", known)
+        return watch if watch.says else None
+
     def _shown(self, notice: str) -> None:
         with contextlib.suppress(RuntimeError):  # the service is stopping
             self.home.call_soon_threadsafe(self.gws.notice_shown, self.person, notice)
@@ -597,7 +769,10 @@ class OnePerson(ProxyService):
         if restore is not None and (page or kind == chat_formats.ELSEWHERE):
             if not wire.Answer.reads(content_type, encoding):
                 return None
-            shown = chat_answers.Shown(self.values)
+            shown = chat_answers.Shown(
+                self.values,
+                said=self._said_in(chat_answers.GEMINI_HOST if page else claude.HOST),
+            )
             return chat_answers.Elsewhere(shown, content_type, encoding, inner)
         if restore is not None and kind == chat_formats.CHATGPT_GUEST:
             if status < 400 and "ndjson" in content_type and encoding.lower() in ("", "identity"):
@@ -614,6 +789,10 @@ class OnePerson(ProxyService):
             self.turns.ended(pending.restore[1])
             with contextlib.suppress(RuntimeError):  # the service is stopping
                 self.home.call_soon_threadsafe(self.home.call_later, QUIET + 1, self._stale)
+
+    def _said_in(self, host: str) -> Said | None:
+        watch = self._says(host)
+        return Said(watch) if watch is not None else None
 
     def _stale(self) -> None:
         if not self.turns.stale:
@@ -754,6 +933,10 @@ class OnePerson(ProxyService):
         if who.gw is None or who.person is None:
             return None
         provider, surface = _place(req.host)
+        size = length or len(req.body)
+        if rules.blocked(who.gw.gateway or {}, who.person, tool_of(provider, surface)):
+            self._stopped(who.gw, who.person, adapter.name, "gateway.tool", req.host, size)
+            return adapter.failed(req, self.texts(who.gw).refusal("gateway.tool"))
         checker = chat_files.Checker(
             self.gws,
             who.gw,
@@ -781,22 +964,35 @@ class OnePerson(ProxyService):
         if files is not None:
             return files
         control = checker.stopped or "input.unread"
-        self.refused(control, adapter.name)
+        self._stopped(who.gw, who.person, adapter.name, control, req.host, size)
+        return adapter.failed(req, self.texts(who.gw).get("cancelled"))
+
+    def _stopped(
+        self,
+        gw: m.Application,
+        person: GatewayPerson,
+        adapter: str,
+        control: str,
+        host: str,
+        size: int,
+    ) -> None:
+        """Record something that does not go, and is no message."""
+        provider, surface = _place(host)
+        self.refused(control, adapter)
         self.gws._later(
             self.gws._record(
-                who.gw,
-                who.person,
+                gw,
+                person,
                 provider,
                 "",
                 "blocked",
                 403,
-                length or len(req.body),
-                time.monotonic(),
+                size,
+                time.perf_counter(),
                 control=control,
                 surface=surface,
             )
         )
-        return adapter.failed(req, self.texts(who.gw).get("cancelled"))
 
     async def too_long(self, req: Request, adapter: Adapter, length: int) -> Answer | None:
         """A file too long to be read goes only with the person's yes; anything else does not.
@@ -874,6 +1070,10 @@ class OnePerson(ProxyService):
             return decision
         kind = pending.restore[0] if pending.restore is not None else self.masks(adapter, req)
         if kind not in CHAT_FORMATS:
+            return decision
+        if self.foreign(req):
+            if kind in (wire.ANY, chat_formats.ELSEWHERE):
+                pending.restore = None  # their answers have every value known here
             return decision
         if pending.restore is not None:
             restore = pending.restore[1]
@@ -1025,26 +1225,35 @@ class OnePerson(ProxyService):
 
     async def _mask(
         self, req: Request, found: Inspection, who: Who, provider: str
-    ) -> Verdict | None:
+    ) -> Verdict | str | None:
         """A title, a project's text: the known values and what the policy finds.
 
+        It is hidden whether the policy hides or refuses: an app does not show why one of its own
+        writes failed.
+
         Returns:
-            The rewritten request, or None (unchanged).
+            The rewritten request, None (unchanged), or why it must not go.
         """
-        if who.gw is None:
+        if who.gw is None or who.person is None:
             return None
-        policy = self._policy(who.gw, who.person, provider, found.surface)
-        plan = checks.mask_plan(
-            policy,
-            key=bytes.fromhex(self.svc.guard.keyed("gateway-mask", who.gw.id, self.person.key_id)),
-            known=self.svc.guard.known_secrets,
-        )
-        texts = [self.values.hide(t) for t in found.data.texts]
-        if plan is not None:
-            masker = masking.Masker(plan)
-            texts = masker.texts(texts)
-            self.values.remember(masker.values)
-        elif texts == found.data.texts:
+        surface = found.surface or _place(req.host)[1]
+        saved = conversation(req.host, req.path) or chat_files.takes(req.method, req.path)
+        if saved and rules.blocked(who.gw.gateway or {}, who.person, tool_of(provider, surface)):
+            self._stopped(who.gw, who.person, "mask", "gateway.tool", req.host, len(req.body))
+            return self.texts(who.gw).refusal("gateway.tool")
+        policy = self._policy(who.gw, who.person, provider, surface)
+        texts, kinds, looked = await self._hidden(who.gw, policy, found.data.texts)
+        if not looked:
+            return self.texts(who.gw).refusal("pii.model")
+        events, record = checks.event_rows(who.gw.id, who.person.shown, provider, "")
+        for control in force.VALUES:
+            some = sorted({k for k in kinds.values() if checks.control_of(k) == control})
+            if not some:
+                continue
+            named = {"types" if control == "pii.model" else "rules": some}
+            record(control, min(some), "redacted", named)
+        await self._keep(req, found.text, who, who.gw, events)
+        if texts == found.data.texts:
             return None
         new = found.data.write(texts)
         return None if new == req.body else Rewrite(new)
@@ -1055,7 +1264,7 @@ class OnePerson(ProxyService):
         Returns:
             True for them.
         """
-        if copilot_files.HOST.matches(host):
+        if copilot_files.HOST.matches(host) or _OTHERS.search(path):
             return False
         if chat_files.takes(method, path):
             return True
@@ -1083,7 +1292,8 @@ class OnePerson(ProxyService):
         if file and chat_files.Returned.reads(content_type, enc):
             return chat_files.Returned(self.values, enc)
         if _elsewhere(host, path) and wire.Answer.reads(content_type, encoding):
-            shown = chat_answers.Shown(self.values, anything.session_of(query))
+            due = anything.session_of(query)
+            shown = chat_answers.Shown(self.values, due, self._said_in(host))
             return chat_answers.Elsewhere(shown, content_type, encoding)
         if host == openai.CHATGPT and openai.SOCKET_ADDRESS.match(path):
             return _Address(self._socket, enc) if enc in ("", "identity", "gzip") else None
