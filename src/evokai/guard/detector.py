@@ -35,10 +35,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from evokai.guard.classifiers.base import Status
+from evokai.guard.lanes import Lanes
 
 log = logging.getLogger("evokai.security")
 
 ID = "pii_model"
+MOST_TOKENS = 1_024
+"""Tokens read at once: a longer piece is read in two."""
 PIECE_CHARS = 1_200
 CACHE_PIECES = 8_192
 """Pieces remembered by the process (a few hundred bytes each, no text)."""
@@ -156,6 +159,14 @@ class OnnxBackend:
         """
         np = self._np
         found, offsets = self.tokens.encode(text)
+        if len(found) > MOST_TOKENS and len(text) > 1:
+            # Letters the vocabulary does not have are one token for each byte: the work grows with
+            # the square of the tokens, so the text is read in two.
+            half = len(text) // 2
+            space = text.rfind(" ", half // 2, half)
+            half = space + 1 if space > 0 else half
+            after = [(a + half, b + half, kind) for a, b, kind in self.find(text[half:])]
+            return [*self.find(text[:half]), *after]
         ids = np.array([found], dtype=np.int64)
         feed = {"input_ids": ids, "attention_mask": np.ones_like(ids)}
         logits = np.asarray(self.session.run(["logits"], feed)[0], dtype=np.float32)[0]
@@ -264,6 +275,7 @@ class PiiDetector:
         self._error: str | None = None
         self._lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pii-model")
+        self._lanes = Lanes()
         self._key = os.urandom(32)
         self._cache: OrderedDict[bytes, tuple[Hit, ...]] = OrderedDict()
 
@@ -377,7 +389,7 @@ class PiiDetector:
                 known = self._cache.get(key)
                 if known is not None:
                     self._cache.move_to_end(key)
-                elif out.error is None:
+                elif out.error != "timeout":
                     known = await self._read_piece(loop, key, piece, deadline, out)
                 if known is None:
                     hits = None
@@ -388,6 +400,26 @@ class PiiDetector:
         return out
 
     async def _read_piece(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        key: bytes,
+        piece: str,
+        deadline: float,
+        out: Reading,
+    ) -> tuple[Hit, ...] | None:
+        """Read a piece when the person's turn comes (one at a time for each).
+
+        Returns:
+            What was found, or None when it was not read.
+        """
+        try:
+            async with self._lanes.turn(deadline - time.monotonic()):
+                return await self._read_now(loop, key, piece, deadline, out)
+        except TimeoutError:
+            out.error = "timeout"
+            return None
+
+    async def _read_now(
         self,
         loop: asyncio.AbstractEventLoop,
         key: bytes,

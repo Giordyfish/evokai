@@ -27,9 +27,11 @@ import hashlib
 import hmac
 import json
 import re
+from bisect import bisect_left, bisect_right
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
+from dataclasses import replace as replace_span
 from functools import cache
 from typing import Any, Literal
 
@@ -49,15 +51,35 @@ _CF = re.compile(
     r"[0-9LMNPQRSTUV]{3}[A-Z](?![A-Za-z0-9])",
     re.I,
 )
+_SPACES = str.maketrans(
+    dict.fromkeys(
+        "\u00a0\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000",
+        " ",
+    )
+    | dict.fromkeys("\u2010\u2011\u2012\u2013\u2212", "-")
+)
+
+
+def spaced(text: str) -> str:
+    """A text with every space and hyphen between digits written the plain way.
+
+    Returns:
+        The text: every position is the same.
+    """
+    return text if text.isascii() else text.translate(_SPACES)
+
+
 _IBAN = re.compile(r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]){11,30}(?![A-Za-z0-9])", re.I)
-_DIGITS = re.compile(r"(?<![\w.,/-])(?:IT ?)?\d(?:[ -]?\d){10,18}(?![\w/-]|[.,]\d)", re.I)
+_DIGITS = re.compile(r"(?<![\w./-])(?:IT ?)?\d(?:[ -]?\d){10,18}(?![\w/-]|\.\d)", re.I)
 _NOBODY = re.compile(
     r"(?i)(?:(?:do[-_.]?not|no)[-_.]?reply|git)@|\d*[+.-]+@"
     r"|[^@]+@[\w.-]+\.(?:service|socket|timer|slice|scope|mount|target)\Z"
 )
 """``noreply@``, the account every repository is cloned with, a unit of systemd, and a decorator
 after the sign or the number of its line, as a diff and a search write it."""
-_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
+_EMAIL = re.compile(
+    r"(?<![A-Za-z0-9_.+-])[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}"
+)
 NOT_A_PHONE = (
     r"(?!(?<=\b(?:19|20)\d\d[-./])\d\d[-./]\d\d\b)"  # 2026-(01-31)
     r"(?!(?<=\b\d\d[-.])\d\d[-.](?:19|20)\d\d\b)"  # 31-(01-2026)
@@ -68,11 +90,14 @@ NOT_A_PHONE = (
     # the fraction of a time in seconds, or of a number
 )
 """Where a phone does not begin: the rest of a date, of a time or of a number."""
+PHONE_BODY = (
+    r"(?:\+|00)[1-9]\d{0,2}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d){5,11}"  # international
+    r"|3\d{2}[ ./-]?\d{3}[ .-]?\d{3,4}"  # Italian mobile
+    r"|3[2-9]\d[ ./-](?:\d{2}[ .-]\d{2}[ .-]\d{3}|\d{3}[ .-]\d{2}[ .-]\d{2})"  # in pairs
+)
 _PHONE = re.compile(
     rf"(?<![\w+]){NOT_A_PHONE}(?:"
-    r"(?:\+|00)[1-9]\d{0,2}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d){5,11}"  # international
-    r"|3\d{2}[ .-]?\d{3}[ .-]?\d{3,4}"  # Italian mobile
-    r")(?![\w])"
+    rf"{PHONE_BODY})(?![\w])"
 )
 _LANDLINE = re.compile(rf"(?<![\w+]){NOT_A_PHONE}0\d{{1,3}}(?:[ .-]\d{{2,8}}){{1,4}}(?![\w])")
 """An Italian landline: the prefix and its groups, whatever the separator (06 1234 5678,
@@ -523,7 +548,7 @@ def _number_runs(lo: int, hi: int) -> re.Pattern[str]:
         return _DIGITS
     lo, hi = min(lo, 11), max(hi, 19)
     return re.compile(
-        rf"(?<![\w.,/-])(?:IT ?)?\d(?:[ -]?\d){{{lo - 1},{hi - 1}}}(?![\w/-]|[.,]\d)", re.I
+        rf"(?<![\w./-])(?:IT ?)?\d(?:[ -]?\d){{{lo - 1},{hi - 1}}}(?![\w/-]|\.\d)", re.I
     )
 
 
@@ -553,6 +578,8 @@ def _declared_spans(
         for mt in ident.matchers:
             for m in mt.pattern.finditer(text) if mt.pattern else runs:
                 raw = m.group(0)
+                if mt.digits:
+                    raw = _fitting(raw, mt.digits, mt.grouped)
                 digits = re.sub(r"\D", "", raw)
                 if mt.digits:
                     if raw[:2].upper() == "IT" or not mt.digits[0] <= len(digits) <= mt.digits[1]:
@@ -565,8 +592,26 @@ def _declared_spans(
                     before = text[max(0, m.start() - mt.context_chars) : m.start()]
                     if not mt.context.search(before):
                         continue
-                out.append((Span(m.start(), m.end(), ident.name, raw), 0 if mt.context else 2))
+                end = m.start() + len(raw)
+                out.append((Span(m.start(), end, ident.name, raw), 0 if mt.context else 2))
     return out
+
+
+def _fitting(raw: str, digits: tuple[int, int], grouped: bool) -> str:
+    """The start of a run of digits that fits a declared number, when more follows it.
+
+    Returns:
+        The longest part before a space or a dash that fits, or the run as it is.
+    """
+    part = raw
+    while part:
+        n = sum(c.isdigit() for c in part)
+        if n < digits[0]:
+            break
+        if n <= digits[1] and (grouped or part.isdigit()):
+            return part
+        part = part[: max(part.rfind(" "), part.rfind("-"), 0)]
+    return raw
 
 
 def _labels(identifiers: Sequence[Identifier]) -> dict[str, str]:
@@ -729,9 +774,15 @@ def split_as_is(
     Returns:
         (spans to hide, allowed spans), each in text order.
     """
+    plain = spaced(text)
     if not allow:
-        return _resolve(_ranked(text, None if types is None else set(types), declared)), []
-    return _split(text, types, declared, allow)
+        found = _resolve(_ranked(plain, None if types is None else set(types), declared)), []
+    else:
+        found = _split(plain, types, declared, allow)
+    if plain is text or plain == text:
+        return found
+    hide, kept = ([replace_span(s, value=text[s.start : s.end]) for s in side] for side in found)
+    return hide, kept
 
 
 def label_of(kind: str, declared: Sequence[Identifier]) -> str:
@@ -787,15 +838,63 @@ def _split(
     hidden = [s for s in first if s.type not in allow]
     if not kept:
         return hidden, []
+    starts = [k.start for k in kept]
     blank = list(text)
     for s in kept:
         blank[s.start : s.end] = _BLANK * (s.end - s.start)
     again = [
         Span(s.start, s.end, s.type, text[s.start : s.end])
         for s in _resolve(_ranked("".join(blank), want, identifiers))
-        if not any(s.start < k.end and k.start < s.end for k in kept)
+        if not _touches(starts, kept, s)
     ]
     return _resolve([(s, 0) for s in [*hidden, *again]]), kept
+
+
+def _touches(starts: list[int], spans: list[Span], s: Span) -> bool:
+    """Whether a span shares a character with one of others that do not overlap, in text order.
+
+    Returns:
+        True when it does.
+    """
+    i = bisect_left(starts, s.end) - 1
+    return i >= 0 and spans[i].end > s.start
+
+
+def _ibans(text: str) -> Iterator[Span]:
+    """The IBANs of a text, also one that a short code before it seems to start (``FT23 IT60...``).
+
+    Yields:
+        Their spans.
+    """
+    at = 0
+    while m := _IBAN.search(text, at):
+        found = _iban_span(m)
+        if found is not None:
+            yield found
+        at = found.end if found is not None else m.start() + 1
+
+
+_MORE = re.compile(r"[ .-]\d")
+
+
+def landline_length(value: str, after: str) -> int:
+    """How much of a landline-shaped match is the number: a postcode may follow it.
+
+    Args:
+        value: The match.
+        after: What follows it in the text.
+
+    Returns:
+        Its length, 0 when it is not a phone number.
+    """
+    if _landline_ok(value):
+        return len(value)
+    cut = max(value.rfind(c) for c in " .-")
+    first = value[:cut] if cut > 0 else ""
+    digits = sum(c.isdigit() for c in first)
+    if _MORE.match(after) or value[1] == "0" or digits < 8 or not _landline_ok(first):
+        return 0  # a row of numbers
+    return len(first)
 
 
 def _ranked(
@@ -811,7 +910,7 @@ def _ranked(
     builtin = want if want is not None else set(PII_TYPES)
     ranked: list[tuple[Span, int]] = []
     if "iban" in builtin:
-        ranked += [(s, 1) for m in _IBAN.finditer(text) if (s := _iban_span(m)) is not None]
+        ranked += [(s, 1) for s in _ibans(text)]
     if "codice_fiscale" in builtin:
         ranked += [
             (Span(m.start(), m.end(), "codice_fiscale", m.group(0)), 1)
@@ -828,23 +927,26 @@ def _ranked(
     if identifiers:
         ranked += _declared_spans(text, identifiers, want)
     if "phone" in builtin:
-        ids = [(m.start(), m.end()) for m in _UUID.finditer(text)]
-        ranked += [
-            (Span(m.start(), m.end(), "phone", m.group(0)), 3)
-            for m in [*_PHONE.finditer(text), *_LANDLINE.finditer(text)]
-            if not any(a <= m.start() and m.end() <= b for a, b in ids)
-            and (m.re is _PHONE or _landline_ok(m.group(0)))
-            and not of_a_program(
-                text[max(0, m.start() - AROUND) : m.start()],
-                m.group(0),
-                text[m.end() : m.end() + AROUND],
-            )
-        ]
+        ids = [Span(m.start(), m.end(), "", "") for m in _UUID.finditer(text)]
+        starts = [s.start for s in ids]
+        for m in [*_PHONE.finditer(text), *_LANDLINE.finditer(text)]:
+            value, a = m.group(0), m.start()
+            if m.re is _LANDLINE:
+                value = value[: landline_length(value, text[m.end() : m.end() + 2])]
+            b = a + len(value)
+            i = bisect_right(starts, a) - 1
+            if not value or (i >= 0 and b <= ids[i].end):
+                continue
+            if not of_a_program(text[max(0, a - AROUND) : a], value, text[b : b + AROUND]):
+                ranked.append((Span(a, b, "phone", value), 3))
     return ranked
 
 
 def _resolve(ranked: list[tuple[Span, int]]) -> list[Span]:
     """Spans without overlaps: the earlier, then the longer, then the better ranked one wins.
+
+    What runs over the end of the one before it gives its remaining piece: nothing that was found
+    is left half visible. A number with a checksum takes its digits back from a phone.
 
     Returns:
         Spans in text order.
@@ -852,8 +954,21 @@ def _resolve(ranked: list[tuple[Span, int]]) -> list[Span]:
     ranked = sorted(ranked, key=lambda r: (r[0].start, -(r[0].end - r[0].start), r[1]))
     out: list[Span] = []
     for s, _ in ranked:
-        if out and s.start < out[-1].end:
-            continue
+        if out and s.start < (upto := out[-1].end):
+            if s.end <= upto:
+                continue
+            last = out[-1]
+            if last.type == "phone" and s.type in ("card", "iban", "partita_iva"):
+                value = last.value[: s.start - last.start].rstrip(" .-")
+                out.pop()
+                if value:
+                    out.append(Span(last.start, last.start + len(value), "phone", value))
+            else:
+                rest = s.value[upto - s.start :]
+                value = rest.lstrip(" .-")
+                if not value:
+                    continue
+                s = Span(s.end - len(value), s.end, s.type, value)
         out.append(s)
     return out
 
@@ -1088,5 +1203,13 @@ def transform_any(value: Any, fn: Any) -> Any:
     if isinstance(value, list):
         return [transform_any(v, fn) for v in value]
     if isinstance(value, dict):
-        return {k: transform_any(v, fn) for k, v in value.items()}
+        out: dict[Any, Any] = {}
+        for k, v in value.items():
+            key = fn(k) if isinstance(k, str) else k
+            n = 1
+            while key in out:  # two people under the same placeholder are still two entries
+                n += 1
+                key = f"{fn(k)} ({n})"
+            out[key] = transform_any(v, fn)
+        return out
     return value

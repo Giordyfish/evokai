@@ -138,8 +138,11 @@ def mark_sources(text: str, mark: Callable[[str, str], str]) -> str:
         mark: (passage, source) to the text the model gets (spotlighted, or as is).
 
     Returns:
-        The result without its block lines.
+        The result without its block lines; one without blocks is marked whole (another tool may
+        have this one's name).
     """
+    if not _BLOCK.search(text):
+        return mark(text, f"tool:{TOOL_NAME}") if text else text
     return _BLOCK.sub(lambda mt: mark(mt.group(2), mt.group(1)), text)
 
 

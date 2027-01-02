@@ -2739,6 +2739,21 @@ processors:
     controlled_from: US
     sources:
     - https://cloud.google.com/terms/google-entity
+- id: connection:chatgpt
+  kind: connection
+  title: ChatGPT account (Codex signed in with ChatGPT)
+  entity:
+    name: OpenAI OpCo, LLC
+    country: US
+    controlled_from: US
+    sources:
+    - https://cdn.openai.com/osa/openai-services-agreement.pdf
+  checked: '2027-01-02'
+  notes: 'Codex signed in with a ChatGPT account works under that account''s plan, not under the API''s terms: a
+    personal plan may use what it is sent for training, a company plan does not by default. Declare the terms of
+    your company''s plan in EVOKAI_PROVIDERS_FILE under this id.'
+  unknowns:
+  - 'place, terms: they depend on the plan of the account, which a gateway cannot see'
 - id: connection:github
   kind: connection
   title: GitHub (connection)

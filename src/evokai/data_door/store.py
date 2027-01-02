@@ -50,6 +50,22 @@ class DataDoorRepository:
             )
             s.add(row)
 
+    async def trim_clients(self, keep: int) -> int:
+        """Forget the oldest registered apps that nobody ever connected, past a number of them.
+
+        Returns:
+            How many went.
+        """
+        c = m.DataClient
+        never = c.used_at == c.created_at
+        async with self.db.session() as s:
+            q = sa.select(c.created_at).where(never).order_by(c.created_at.desc())
+            last = (await s.execute(q.offset(keep).limit(1))).scalar_one_or_none()
+            if last is None:
+                return 0
+            done = await s.execute(sa.delete(c).where(never, c.created_at <= last))
+            return int(getattr(done, "rowcount", 0) or 0)
+
     async def client(self, client_id: str) -> m.DataClient | None:
         """An app by its ``client_id``.
 

@@ -33,6 +33,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from evokai.core.errors import BadRequest
+from evokai.core.inflate import InflateError, TooLarge, inflate
 
 Resolver = Callable[[str, int], Awaitable[list[str]]]
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -54,6 +55,16 @@ METADATA: frozenset[Address] = frozenset(
     )
 )
 """Cloud metadata and credential services: never reached, whatever the allow-list says."""
+
+
+MAX_ANSWER = 32 * 1024 * 1024
+"""The longest answer read from an address an application chose, once open."""
+MAX_SECONDS = 600.0
+"""The longest such an answer may take in all: a client's own timeout starts again at each byte."""
+
+
+class AnswerTooLong(httpx.RequestError):
+    """A server that sent more than is read."""
 
 
 class OutboundRefused(BadRequest):
@@ -298,12 +309,76 @@ async def check(url: str, what: str = "The address") -> None:
         await check_host(urlsplit(url.strip()).hostname or "", _port(url), what)
 
 
+async def read(
+    http: httpx.AsyncClient,
+    request: httpx.Request,
+    *,
+    max_bytes: int = MAX_ANSWER,
+    seconds: float = MAX_SECONDS,
+    **kwargs: Any,
+) -> httpx.Response:
+    """Send a request and read its answer, never past a size (as sent, and once open) or a time.
+
+    Args:
+        http: The client.
+        request: The request.
+        max_bytes: The longest answer.
+        seconds: The longest it may take in all.
+        **kwargs: As ``httpx.AsyncClient.send``.
+
+    Returns:
+        The response, read and open.
+
+    Raises:
+        AnswerTooLong: It is longer.
+        httpx.ReadTimeout: It takes longer.
+        httpx.DecodingError: Its compression cannot be read.
+    """
+    try:
+        async with asyncio.timeout(seconds):
+            res = await http.send(request, stream=True, **kwargs)
+            try:
+                if res.is_stream_consumed:
+                    if len(res.content) > max_bytes:
+                        raise AnswerTooLong("the answer is too long", request=request)
+                    return res
+                declared = res.headers.get("content-length", "")
+                large = declared.isdigit() and int(declared) > max_bytes
+                if large and request.method != "HEAD":
+                    raise AnswerTooLong("the answer is too long", request=request)
+                raw = bytearray()
+                async for part in res.aiter_raw():
+                    raw += part
+                    if len(raw) > max_bytes:
+                        raise AnswerTooLong("the answer is too long", request=request)
+            finally:
+                await res.aclose()
+    except TimeoutError as e:
+        raise httpx.ReadTimeout("the answer takes too long", request=request) from e
+    try:
+        body = inflate(bytes(raw), res.headers.get("content-encoding", ""), max_bytes)
+    except TooLarge as e:
+        raise AnswerTooLong("the answer is too long", request=request) from e
+    except InflateError as e:
+        raise httpx.DecodingError(str(e), request=request) from e
+    gone = {"content-encoding", "content-length", "transfer-encoding"}
+    return httpx.Response(
+        res.status_code,
+        headers=[(k, v) for k, v in res.headers.multi_items() if k.lower() not in gone],
+        content=body,
+        request=res.request,
+        extensions={k: v for k, v in res.extensions.items() if k != "network_stream"},
+        history=res.history,
+    )
+
+
 async def request(
     http: httpx.AsyncClient,
     method: str,
     url: str | httpx.URL,
     *,
     what: str = "The address",
+    max_bytes: int = MAX_ANSWER,
     **kwargs: Any,
 ) -> httpx.Response:
     """Send a request to a checked address, pinned to it, never following a redirect.
@@ -313,6 +388,7 @@ async def request(
         method: The method.
         url: The address (its query is kept; ``params`` are added as usual).
         what: Names the address in a refusal.
+        max_bytes: The longest answer that is read (``AnswerTooLong`` past it).
         **kwargs: As ``httpx.AsyncClient.request`` (``follow_redirects`` is always off).
 
     Returns:
@@ -321,19 +397,31 @@ async def request(
     text = str(url)
     parts = urlsplit(text.strip())
     kwargs.pop("follow_redirects", None)
+    auth = kwargs.pop("auth", httpx.USE_CLIENT_DEFAULT)
+
+    async def plain() -> httpx.Response:
+        req = http.build_request(method, text, **kwargs)
+        return await read(http, req, max_bytes=max_bytes, auth=auth, follow_redirects=False)
+
     if not parts.scheme and not parts.netloc:
         # A path on the client's own base URL (set in code, never by an application).
-        return await http.request(method, text, follow_redirects=False, **kwargs)
+        return await plain()
     check_syntax(text, what)
     host = parts.hostname or ""
     ips = [] if _own(text) else await check_host(host, _port(text), what)
     if not ips or _ip(host) is not None:
-        return await http.request(method, text, follow_redirects=False, **kwargs)
-    return await pinned(http, method, text, ips[0], **kwargs)
+        return await plain()
+    return await pinned(http, method, text, ips[0], max_bytes=max_bytes, auth=auth, **kwargs)
 
 
 async def pinned(
-    http: httpx.AsyncClient, method: str, url: str, ip: str, **kwargs: Any
+    http: httpx.AsyncClient,
+    method: str,
+    url: str,
+    ip: str,
+    *,
+    max_bytes: int = MAX_ANSWER,
+    **kwargs: Any,
 ) -> httpx.Response:
     """Send a request to an address already checked, connecting to that IP (no second lookup).
 
@@ -345,6 +433,7 @@ async def pinned(
         method: The method.
         url: The address.
         ip: One of the addresses its host resolved to, checked.
+        max_bytes: The longest answer that is read (``AnswerTooLong`` past it).
         **kwargs: As ``httpx.AsyncClient.request`` (``follow_redirects`` is always off).
 
     Returns:
@@ -362,4 +451,4 @@ async def pinned(
     extensions["sni_hostname"] = parts.hostname or ""
     auth = kwargs.pop("auth", httpx.USE_CLIENT_DEFAULT)
     req = http.build_request(method, target, headers=headers, extensions=extensions, **kwargs)
-    return await http.send(req, auth=auth, follow_redirects=False)
+    return await read(http, req, max_bytes=max_bytes, auth=auth, follow_redirects=False)

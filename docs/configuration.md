@@ -128,6 +128,7 @@ database and come from the config YAML, `EVOKAI_BOOTSTRAP_APPS` or the admin API
 | `EVOKAI_WORKFLOW_LEASE_SECONDS` | `60` | How long a stopped worker's step stays leased before another instance resumes it |
 | `EVOKAI_WORKFLOW_SCHEDULE_SECONDS` | `20` | How often schedules are checked |
 | `EVOKAI_WORKFLOW_NOTIFY_ALLOW` | empty | Domains workflow `notify` steps may call; empty turns them off |
+| `EVOKAI_WORKFLOW_SECRET_ENVS` | `[]` | Environment variables workflows may sign and verify webhooks with, by application (`["BOOKSHOP_*@bookshop"]`; without an application, everybody's). Empty: any variable that is not reserved, except one that another application's workflow uses |
 | `EVOKAI_WORKFLOW_HOOK_TOLERANCE` | `300` | Seconds an inbound workflow webhook's timestamp may differ from now |
 | `EVOKAI_CODE_ENABLED` | `false` | Offer `code_run` (Amazon Bedrock AgentCore Code Interpreter) to agents that ask for it, in applications granted `code` ([code](code.md)) |
 | `EVOKAI_CODE_REGION` | `EVOKAI_AWS_REGION` | Where the code sandbox runs; EU regions only |

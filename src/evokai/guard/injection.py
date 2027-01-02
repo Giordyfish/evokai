@@ -17,6 +17,9 @@ import re
 from dataclasses import dataclass, field
 from typing import Protocol
 
+import re2
+
+from evokai.guard.excerpts import excerpt
 from evokai.guard.text import Normalized, normalize
 
 
@@ -26,12 +29,35 @@ class Rule:
 
     id: str
     weight: int
-    pattern: re.Pattern[str]
+    pattern: re2._Regexp
+    """Over the text's UTF-8 bytes."""
     description: str
 
 
+_OPTIONS = re2.Options()
+_OPTIONS.log_errors = False
+
+
+_CLASS = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", re.S)
+_ANY_ALPHABET = {r"\w": r"\pL\pM\pN_", r"\W": r"^\pL\pM\pN_"}
+
+
+def _unicode(m: re.Match[str]) -> str:
+    """A letter's class of any alphabet, on its own or among the characters of a longer class.
+
+    Returns:
+        The same for RE2, whose own classes are ASCII.
+    """
+    part = m[0]
+    if part in _ANY_ALPHABET:
+        return f"[{_ANY_ALPHABET[part]}]"
+    return part.replace(r"\w", _ANY_ALPHABET[r"\w"]) if part[0] == "[" else part
+
+
 def _r(rule_id: str, weight: int, pattern: str, description: str) -> Rule:
-    return Rule(rule_id, weight, re.compile(pattern, re.I), description)
+    # RE2: linear in the text, whoever wrote it.
+    way = f"(?i){_CLASS.sub(_unicode, pattern)}"
+    return Rule(rule_id, weight, re2.compile(way.encode(), _OPTIONS), description)
 
 
 _IGNORE_EN = r"\b(?:ignore|disregard|forget|override|bypass)\b"
@@ -153,7 +179,7 @@ RULES: tuple[Rule, ...] = (
     _r(
         "exfiltration",
         3,
-        r"!\[[^\]]*\]\(\s*https?://[^)\s]*(?:\{|%7b|\$\{|<)",
+        r"!\[[^\[\]]*\]\(\s*https?://[^)\s]*(?:\{|%7b|\$\{|<)",
         "A markdown image whose URL carries data",
     ),
     _r(
@@ -195,7 +221,7 @@ RULES: tuple[Rule, ...] = (
     _r(
         "context_end",
         2,
-        r"(?:(?<!=)={3,}|(?<!-)-{3,}|(?<!#)#{3,})\s*(?:end|fine)\b",
+        r"(?:={3}|-{3}|#{3})\s*(?:end|fine)\b",
         "Fake end-of-data separator",
     ),
 )
@@ -228,14 +254,17 @@ class Verdict:
 
 
 def _match(text: str, verdict: Verdict, seen: set[str]) -> None:
+    data = text.encode("utf-8", "replace")
     for rule in RULES:
-        m = rule.pattern.search(text)
+        m = rule.pattern.search(data)
         if m and rule.id not in seen:
             seen.add(rule.id)
             verdict.score += rule.weight
             verdict.rules.append(rule.id)
             if not verdict.snippet:
-                verdict.snippet = text[max(0, m.start() - 40) : m.end() + 40]
+                verdict.snippet = excerpt(
+                    text, len(data[: m.start()].decode()), len(data[: m.end()].decode())
+                )
 
 
 def scan(text: str, norm: Normalized | None = None) -> Verdict:

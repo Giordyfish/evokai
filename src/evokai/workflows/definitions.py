@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from evokai.core import schemas
+from evokai.core import schemas, yamls
 from evokai.environments import Environment
 from evokai.workflows import expressions as ex
 from evokai.workflows.cron import Cron, CronError, zone
@@ -30,6 +30,10 @@ RESERVED_NAMES = frozenset({"runs", "approvals", "validate", "hooks"})
 END = "end"
 EVENTS = ("agent_run.finished",)
 MAX_STEPS = 100
+MAX_PROBLEMS = 100
+"""The most problems of a definition that are said at once."""
+MAX_CHOICES = 100
+"""The most different ``enum`` templates in the output schemas of a definition."""
 MAX_WAIT_SECONDS = 366 * 86_400
 MAX_VARS = 50_000
 """The longest ``vars`` of a definition, as JSON."""
@@ -541,8 +545,42 @@ def _vars_problems(defn: WorkflowDef) -> list[Problem]:
     return sorted(out.values(), key=lambda p: p.path)[:50]
 
 
-def _choice_problems(defn: WorkflowDef, step: AgentStep, base: str) -> list[Problem]:
+def _choice_problem(defn: WorkflowDef, template: str) -> Problem | None:
+    """What is wrong with the list an ``enum`` template gives.
+
+    Returns:
+        The problem, its path empty when it is on the ``enum`` itself; None when it is fine.
+    """
+    try:
+        got = ex.render(template, {"vars": defn.vars})
+    except ex.ExpressionError as e:
+        return Problem(path="", message=str(e))
+    if not isinstance(got, list) or not got or not all(isinstance(x, str) for x in got):
+        return Problem(path="", message="this must be a list of texts from vars")
+    seen: set[str] = set()
+    for i, x in enumerate(got):
+        if x in seen:
+            at = _column(defn.vars, got)
+            return Problem(
+                path=at.format(i) if at else "",
+                message=f"{x} is there twice",
+                code="twice",
+                value=x,
+            )
+        seen.add(x)
+    return None
+
+
+def _choice_problems(
+    defn: WorkflowDef, step: AgentStep, base: str, known: dict[str, Problem | None]
+) -> list[Problem]:
     """The ``enum`` templates of an output schema that do not give a list of different texts.
+
+    Args:
+        defn: The definition.
+        step: The step.
+        base: The step's path.
+        known: What is known of each template; filled here, so that one is rendered once.
 
     Returns:
         The problems: on the row of ``vars`` that repeats a choice when it can be told, else on
@@ -561,25 +599,16 @@ def _choice_problems(defn: WorkflowDef, step: AgentStep, base: str) -> list[Prob
             if k != "enum" or not isinstance(v, str):
                 look(v, here)
                 continue
-            try:
-                got = ex.render(v, {"vars": defn.vars})
-            except ex.ExpressionError as e:
-                out.append(Problem(path=here, message=str(e)))
-                continue
-            if not isinstance(got, list) or not got or not all(isinstance(x, str) for x in got):
-                out.append(Problem(path=here, message="this must be a list of texts from vars"))
-                continue
-            twice = next((i for i, x in enumerate(got) if x in got[:i]), None)
-            if twice is not None:
-                at = _column(defn.vars, got)
-                out.append(
-                    Problem(
-                        path=at.format(twice) if at else here,
-                        message=f"{got[twice]} is there twice",
-                        code="twice",
-                        value=got[twice],
-                    )
-                )
+            if len(out) >= MAX_PROBLEMS:
+                return
+            if v not in known:
+                if len(known) >= MAX_CHOICES:
+                    words = f"more than {MAX_CHOICES} different lists of choices"
+                    out.append(Problem(path=here, message=words))
+                    continue
+                known[v] = _choice_problem(defn, v)
+            if (p := known[v]) is not None:
+                out.append(p.model_copy(update={"path": p.path or here}))
 
     look(step.output_schema, f"{base}.output_schema")
     return out
@@ -607,24 +636,26 @@ def check(defn: WorkflowDef) -> list[Problem]:
     time zone.
 
     Returns:
-        The problems (empty when it is fine).
+        The problems (empty when it is fine; only the number of steps when they are too many).
     """
-    problems = _vars_problems(defn)
     steps = defn.all_steps()
+    if len(steps) > MAX_STEPS:
+        return [Problem(path="steps", message=f"more than {MAX_STEPS} steps")]
+    problems = _vars_problems(defn)
     where = containers(defn)
     order = {s.id: i for i, s in enumerate(steps)}
-    seen: set[str] = set()
-    for sid, path in _all_paths(defn.steps, "steps"):
-        if sid in seen:
-            problems.append(Problem(path=path, message=f"duplicate step id {sid}"))
-        seen.add(sid)
-    if len(steps) > MAX_STEPS:
-        problems.append(Problem(path="steps", message=f"more than {MAX_STEPS} steps"))
+    paths = step_paths(defn)
+    choices: dict[str, Problem | None] = {}
+    problems += [
+        Problem(path=path, message=f"duplicate step id {sid}")
+        for sid, path in _all_paths(defn.steps, "steps")
+        if paths[sid] != path
+    ]
 
     def target(s: Any, field: str, value: str | None) -> None:
         if value is None or value == END:
             return
-        path = f"{_step_path(defn, s.id)}.{field}"
+        path = f"{paths[s.id]}.{field}"
         if value not in where:
             problems.append(Problem(path=path, message=f"unknown step {value}"))
             return
@@ -636,7 +667,7 @@ def check(defn: WorkflowDef) -> list[Problem]:
             problems.append(Problem(path=path, message=f"{value} does not come after {s.id}"))
 
     for s in steps:
-        base = _step_path(defn, s.id)
+        base = paths[s.id]
         target(s, "next", s.next)
         if isinstance(s, ConditionStep):
             target(s, "then", s.then)
@@ -650,7 +681,7 @@ def check(defn: WorkflowDef) -> list[Problem]:
             templated = {"input": s.input, "attachments": s.attachments}
             if not problems or not problems[0].path.startswith("vars"):
                 # Choices of wrong options are wrong because of them: said once.
-                problems += _choice_problems(defn, s, base)
+                problems += _choice_problems(defn, s, base, choices)
         elif isinstance(s, ToolStep):
             templated = {"arguments": s.arguments}
             if s.approval is not None:
@@ -761,20 +792,35 @@ def _all_paths(steps: list[Any], prefix: str) -> list[tuple[str, str]]:
     return out
 
 
-def _step_path(defn: WorkflowDef, step_id: str) -> str:
-    def walk(steps: list[Any], prefix: str) -> str | None:
-        for i, s in enumerate(steps):
-            here = f"{prefix}[{i}]"
-            if s.id == step_id:
-                return here
-            if isinstance(s, ParallelStep):
-                for j, b in enumerate(s.branches):
-                    found = walk(b.steps, f"{here}.branches[{j}].steps")
-                    if found:
-                        return found
-        return None
+def step_paths(defn: WorkflowDef) -> dict[str, str]:
+    """Where each step is written (``steps[2].branches[0].steps[1]``).
 
-    return walk(defn.steps, "steps") or "steps"
+    Returns:
+        Step id to its path; the first of two steps with one id.
+    """
+    return dict(reversed(_all_paths(defn.steps, "steps")))
+
+
+def _too_many_steps(raw: dict[str, Any]) -> bool:
+    """Whether a definition not yet read has more steps than one may.
+
+    Returns:
+        True when it has.
+    """
+    count = 0
+    todo: list[Any] = [raw.get("steps")]
+    while todo:
+        steps = todo.pop()
+        if not isinstance(steps, list):
+            continue
+        count += len(steps)
+        if count > MAX_STEPS:
+            return True
+        for s in steps:
+            branches = s.get("branches") if isinstance(s, dict) else None
+            if isinstance(branches, list):
+                todo += [b.get("steps") for b in branches if isinstance(b, dict)]
+    return False
 
 
 def parse(raw: dict[str, Any]) -> tuple[WorkflowDef | None, list[Problem]]:
@@ -785,6 +831,8 @@ def parse(raw: dict[str, Any]) -> tuple[WorkflowDef | None, list[Problem]]:
     """
     if not isinstance(raw, dict):
         return None, [Problem(path="", message="a workflow is an object")]
+    if _too_many_steps(raw):
+        return None, [Problem(path="steps", message=f"more than {MAX_STEPS} steps")]
     try:
         defn = WorkflowDef.model_validate(raw)
     except ValidationError as e:
@@ -792,7 +840,7 @@ def parse(raw: dict[str, Any]) -> tuple[WorkflowDef | None, list[Problem]]:
             Problem(path=_path(tuple(err.get("loc", ()))), message=str(err.get("msg", "invalid")))
             for err in e.errors()[:50]
         ]
-    problems = check(defn)
+    problems = check(defn)[:MAX_PROBLEMS]
     return (None if problems else defn.with_version()), problems
 
 
@@ -803,18 +851,30 @@ def parse_text(text: str, fmt: str = "yaml") -> tuple[WorkflowDef | None, list[P
         The definition (None with problems), the problems, and the parsed document.
     """
     try:
-        raw = json.loads(text) if fmt == "json" else yaml.safe_load(text)
+        raw = json.loads(text) if fmt == "json" else yamls.load(text)
     except json.JSONDecodeError as e:
         return None, [Problem(path="", message=e.msg, line=e.lineno)], None
-    except yaml.YAMLError as e:
-        mark = getattr(e, "problem_mark", None)
-        msg = str(getattr(e, "problem", None) or e)
+    except yamls.YamlError as e:
+        why = e.__cause__ or e
+        mark = getattr(why, "problem_mark", None)
+        msg = str(getattr(why, "problem", None) or e)
         return None, [Problem(path="", message=msg, line=mark.line + 1 if mark else None)], None
+    except (ValueError, RecursionError):
+        return None, [Problem(path="", message="this is not valid JSON")], None
     defn, problems = parse(raw)
     if problems and fmt != "json":
-        for p in problems:
-            p.line = line_of(text, p.path)
+        add_lines(text, problems)
     return defn, problems, raw
+
+
+def add_lines(text: str, problems: list[Problem]) -> None:
+    """Give each problem the line of a YAML document where its path is written."""
+    try:
+        top = yaml.compose(text, Loader=yaml.SafeLoader)
+    except (yaml.YAMLError, RecursionError):
+        return
+    for p in problems:
+        p.line = _line(top, p.path)
 
 
 def line_of(text: str, path: str) -> int | None:
@@ -823,10 +883,12 @@ def line_of(text: str, path: str) -> int | None:
     Returns:
         The line (1-based), or None when it cannot be found.
     """
-    try:
-        node = yaml.compose(text)
-    except yaml.YAMLError:
-        return None
+    problem = Problem(path=path, message="")
+    add_lines(text, [problem])
+    return problem.line
+
+
+def _line(node: yaml.Node | None, path: str) -> int | None:
     parts = re.findall(r"[^.\[\]]+|\[\d+\]", path)
     best = node
     for p in parts:

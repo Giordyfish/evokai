@@ -19,9 +19,9 @@ import asyncio
 import contextlib
 import dataclasses
 import fnmatch
+import hashlib
 import json
 import logging
-import re
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
@@ -51,7 +51,7 @@ from pydantic_ai.usage import UsageLimits
 
 from evokai import attachments as files_
 from evokai import environments
-from evokai.agents.definitions import AgentDef
+from evokai.agents.definitions import MAX_PATH, AgentDef
 from evokai.agents.modules import resolve_modules
 from evokai.agents.prompts import (
     Instructions,
@@ -109,6 +109,7 @@ from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
 from evokai.engine.workspace import NoLocalWorkspace
 from evokai.grants import Grants, NotGranted, grants_of
 from evokai.guard import Guard, TurnGuard, attached, identifiers
+from evokai.guard import tools as tool_policy
 from evokai.guard.ask import REASON_WRITES
 from evokai.i18n import (
     SpeechRules,
@@ -212,6 +213,16 @@ FINAL_NOTE = (
     "they asked for is missing, say briefly what is missing; do not promise to look it up."
 )
 """The note of a turn's last model call once its tool-call cap is reached (sent, never stored)."""
+MAX_QUESTION = 8_000
+"""Longest message a person writes (``ChatBody.text``), also when it is run again."""
+ANSWER_PREFIX = 'Answer to your question "'
+"""How a message that answers the agent's own question starts in the prompt."""
+MAX_CHECKED = 60_000
+"""How much of one text is read by the input checks (a document's text fits)."""
+MAX_REMEMBERED = 4_096
+"""How many checked texts of client-sent histories a process remembers."""
+REMOVED_TEXT = "[Removed by the security policy]"
+"""Stands for a message of a client-sent history the input checks refuse."""
 ANSWERED_WAIT = 10.0
 # A full sandbox pool: a conversation that used the sandbox this recently keeps its sessions
 # (at least; twice the call timeout when longer), and at most this many are tried to free one.
@@ -234,6 +245,9 @@ class TurnInput:
     pressed: bool = False
     """The text comes from something pressed (a component, a suggestion), not from the person's own
     words: it is never read as a spoken yes or no."""
+    overheard: bool = False
+    """Heard while the agent was speaking: a yes may be the agent's own voice, so it is a message
+    like any other and never the approval of a change, which is asked again. A no counts."""
     history: list[HistoryMessage] | None = None
     """External storage: the conversation so far, sent by the application."""
     end_of_speech_at: float | None = None
@@ -409,6 +423,8 @@ class TurnEngine:
             catalog,
             settings,
         )
+        self._checked: dict[bytes, tuple[float, str | None]] = {}
+        """What the checks left of the texts of client-sent histories, by hash, until when."""
         self.models = self.guard.rules = ContentRules(catalog, self.guard)
         """The models as an application may use them: behind its rules (``content_rules``)."""
         self.now = now or utcnow
@@ -579,46 +595,50 @@ class TurnEngine:
             guard=guard,
         )
         await self.guard.admit(guard, turns_so_far=turns_so_far)
-        first_text = (inp.text or "").strip()[:80]
-        if guard.policy.enforced("pii.history"):
-            first_text = guard.for_storage([], first_text)[1]
-        if session is None:
-            title = (first_text if keeps_content else "") or DEFAULT_TITLE
-            session, thread = await self.store.sessions.create(
-                who,
-                agent.name,
-                agent.version,
-                title,
-                c.tags,
-                session_id=c.conversation_id,
-                storage_mode=storage,
-            )
-            thread_id = thread.id
-            channel = await self.hub.get(session.id, persist=keeps_content, turn_id=turn_id)
-            handle = await self.turns.begin(turn_id, session.id, c.subject)
-            await self.store.turns.start(who, session.id, inp.mode, turn_id)
-        else:
-            if thread_id is None:
-                thread_id = (await self.store.sessions.thread(session.id)).id
-            sid = session.id
-            retitle = keeps_content and session.title == DEFAULT_TITLE and bool(first_text)
-            # The turn's row, the title and the channel's last event number (first use in this
-            # process) together.
-            channel, handle, *_ = await together(
-                self.hub.get(
-                    sid, persist=keeps_content, last_seq=session.last_seq or 0, turn_id=turn_id
-                ),
-                self.turns.begin(turn_id, sid, c.subject),
-                self.store.turns.start(who, sid, inp.mode, turn_id),
-                *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
-            )
-        if handle.took_over:
-            await channel.catch_up()  # the superseded turn's last events, stored elsewhere
-        inp.resumable = inp.resumable and keeps_content and self.settings.resumable_seconds > 0
-        if inp.resumable and self.bus is not None and self.bus.active:
-            channel.log = TurnLog(self.shared, self.keyring, turn_id)
-        threads = self._threads(storage, who, session.id, thread_id, inp)
-        await self.guard.started(guard)
+        try:
+            first_text = (inp.text or "").strip()[:80]
+            if guard.policy.enforced("pii.history"):
+                first_text = guard.for_storage([], first_text)[1]
+            if session is None:
+                title = (first_text if keeps_content else "") or DEFAULT_TITLE
+                session, thread = await self.store.sessions.create(
+                    who,
+                    agent.name,
+                    agent.version,
+                    title,
+                    c.tags,
+                    session_id=c.conversation_id,
+                    storage_mode=storage,
+                )
+                thread_id = thread.id
+                channel = await self.hub.get(session.id, persist=keeps_content, turn_id=turn_id)
+                handle = await self.turns.begin(turn_id, session.id, c.subject)
+                await self.store.turns.start(who, session.id, inp.mode, turn_id)
+            else:
+                if thread_id is None:
+                    thread_id = (await self.store.sessions.thread(session.id)).id
+                sid = session.id
+                retitle = keeps_content and session.title == DEFAULT_TITLE and bool(first_text)
+                # The turn's row, the title and the channel's last event number (first use in this
+                # process) together.
+                channel, handle, *_ = await together(
+                    self.hub.get(
+                        sid, persist=keeps_content, last_seq=session.last_seq or 0, turn_id=turn_id
+                    ),
+                    self.turns.begin(turn_id, sid, c.subject),
+                    self.store.turns.start(who, sid, inp.mode, turn_id),
+                    *([self.store.sessions.set_title(sid, first_text)] if retitle else []),
+                )
+            if handle.took_over:
+                await channel.catch_up()  # the superseded turn's last events, stored elsewhere
+            inp.resumable = inp.resumable and keeps_content and self.settings.resumable_seconds > 0
+            if inp.resumable and self.bus is not None and self.bus.active:
+                channel.log = TurnLog(self.shared, self.keyring, turn_id)
+            threads = self._threads(storage, who, session.id, thread_id, inp)
+            await self.guard.started(guard)
+        except BaseException:
+            await self.guard.not_started(guard)
+            raise
         markup = markup_of(defaults_of(app).get("markup"), agent.markup, session)
         guard.neutralise = markup.neutralise if markup is not None else None
         return TurnRun(
@@ -772,6 +792,8 @@ class TurnEngine:
             The blocks.
         """
         blocks = list(inp.kept_files)
+        if run.storage == "external":
+            blocks = [await self._checked_block(guard, "user", b) for b in blocks]
         for p in run.files:
             meta = p.meta()
             if p.text is not None:
@@ -779,7 +801,11 @@ class TurnEngine:
                 # A PDF goes as its text when the scan removed something, or when it holds
                 # personal data the policy protects towards the model (the file cannot be masked).
                 await guard.learn([(cleaned, None, ())])
-                protects = guard.policy.enforced("pii.model") and guard.has_pii(cleaned)
+                protects = guard.policy.enforced("pii.model") and (
+                    guard.has_pii(cleaned)
+                    # What was not read was not looked for either.
+                    or (p.native and (p.truncated or await self._unread(p)))
+                )
                 if not p.native or cleaned != p.text or protects:
                     p.native = False
                     blocks.append({"file": meta, "text": cleaned})
@@ -790,6 +816,102 @@ class TurnEngine:
                 attachments=[{**b["file"], "native": "text" not in b} for b in blocks]
             )
         return blocks
+
+    @staticmethod
+    async def _unread(p: files_.Prepared) -> bool:
+        return p.kind == "pdf" and await asyncio.to_thread(files_.pdf_says_more, p.data)
+
+    async def _check_history(self, run: TurnRun, guard: TurnGuard) -> None:
+        """The checks of a message, on a history the client sent (external storage).
+
+        Nothing says it is what Evokai returned: the person's messages pass the input checks,
+        tool results, attachments and answers are scanned as untrusted content, and the question
+        a card asked is checked too. What is refused is replaced, so the conversation goes on.
+        """
+        threads = run.threads
+        if not isinstance(threads, ExternalThreads):
+            return
+        # Older messages are never read (``_recent_messages``).
+        threads.history = threads.history[-self.settings.history_messages * 2 :]
+        few = asyncio.Semaphore(8)
+
+        async def check(msg: ThreadMessage) -> None:
+            async with few:
+                await self._check_message(guard, msg)
+
+        await all_of(*(check(x) for x in threads.history))
+
+    async def _check_message(self, guard: TurnGuard, msg: ThreadMessage) -> None:
+        msg.content = [await self._checked_block(guard, msg.role, b) for b in msg.content]
+        if msg.text:
+            msg.text = await self._checked_text(guard, msg.role, msg.text)
+        events: list[Any] = []
+        for e in msg.events or []:
+            if isinstance(e, dict) and e.get("type") == "ask":
+                question = e.get("question")
+                if not isinstance(question, str):
+                    continue
+                question = question[: visuals.ASK_QUESTION_MAX]
+                checked = await self._checked_text(guard, "user", question)
+                if checked == REMOVED_TEXT:
+                    continue
+                options = e.get("options")
+                options = options if isinstance(options, list) else []
+                e = {
+                    **e,
+                    "question": checked,
+                    "options": [str(o)[: visuals.ASK_OPTION_MAX] for o in options[:20]],
+                }
+            events.append(e)
+        msg.events = events
+
+    async def _checked_block(
+        self, guard: TurnGuard, role: str, block: dict[str, Any]
+    ) -> dict[str, Any]:
+        result = block.get("toolResult")
+        if isinstance(result, dict) and result.get("text"):
+            name = str(result.get("name") or "")[:80]
+            text = await self._checked_text(guard, f"tool:{name}", str(result["text"]))
+            return {**block, "toolResult": {**result, "text": text}}
+        if not block.get("text"):
+            return block
+        # A summary and a file's text are not the person's words.
+        kind = "data" if "file" in block or block.get("summary") else role
+        return {**block, "text": await self._checked_text(guard, kind, str(block["text"]))}
+
+    async def _checked_text(self, guard: TurnGuard, kind: str, text: str) -> str:
+        """One text of a history sent by the client, checked once an hour per process.
+
+        Returns:
+            The text, cleaned, or ``REMOVED_TEXT``.
+        """
+        text = text[:MAX_CHECKED]
+        key = hashlib.sha256(
+            "\0".join((repr(guard.policy), kind, text)).encode("utf-8", "replace")
+        ).digest()
+        now = time.monotonic()
+        hit = self._checked.get(key)
+        if hit is not None and hit[0] > now:
+            return text if hit[1] is None else hit[1]
+        out: str = text
+        if kind != "user":
+            tool = kind.removeprefix("tool:") if kind.startswith("tool:") else None
+            out = await guard.untrusted(text, kind, tool=tool)
+        else:
+            # The person's answer as the prompt writes it: the question and the answer each.
+            asked, sep, answer = text.partition('": ')
+            parts = [text]
+            if sep and asked.startswith(ANSWER_PREFIX):
+                parts = [asked.removeprefix(ANSWER_PREFIX), answer]
+            clean = [await guard.check_input(p) for p in parts if p]
+            if any(d.blocked for d in clean):
+                out = REMOVED_TEXT
+            elif len(parts) == 1:
+                out = clean[0].text
+        while len(self._checked) >= MAX_REMEMBERED:
+            self._checked.pop(next(iter(self._checked)))
+        self._checked[key] = (now + 3600, None if out == text else out)
+        return out
 
     async def _keep_files(self, run: TurnRun, inp: TurnInput, message_id: str | None) -> None:
         """Keep the new attachments with their message (Evokai storage only)."""
@@ -847,6 +969,9 @@ class TurnEngine:
         if rewrite.regenerable_index(messages, files_kept=files_kept) != index:
             return None, None
         text = rewrite.question_text(messages[index])
+        if not files_kept and len(text) > MAX_QUESTION:
+            # Sent by the client as history: no longer than it could have been sent as a message.
+            return None, None
         return (index, text) if text else (None, None)
 
     async def _idle(self, session_id: str, wait: float = 2.0) -> bool:
@@ -1374,6 +1499,7 @@ class TurnEngine:
 
         # 1. The user's message: a confirmation, or text (which supersedes a confirmation left
         # open).
+        await self._check_history(run, guard)
         if run.created:
             pending, recent = None, []
         else:
@@ -1453,7 +1579,8 @@ class TurnEngine:
                 return
             resume = {"state": state, "approve": approve, "waitedMs": max(0, waited)}
         else:
-            text = (inp.text or "").strip()
+            # Only its start reaches the model (below): no more of it is read.
+            text = (inp.text or "").strip()[:MAX_CHECKED]
             if not text:
                 emit({
                     "type": "error",
@@ -1506,7 +1633,7 @@ class TurnEngine:
             question = open_question(shown)
             content += await self._file_blocks(run, inp, guard)
             user_prompt = clip(
-                f'Answer to your question "{question}": {text}' if question else text, 8_000
+                f'{ANSWER_PREFIX}{question}": {text}' if question else text, MAX_QUESTION
             )
             # The prompt is the checked message (wrapped as the answer to the agent's own question,
             # its markup made inert): the input guardrail does not check this exact text twice.
@@ -1560,6 +1687,7 @@ class TurnEngine:
             op_tags={"turnId": run.turn_id},
             prompt_cache=agent.prompt_cache,
             locale=locale_of(run.app, run.session),
+            can_confirm=run.grants.client("confirm"),
             expired=self.expired_callback(run.app.id, run.who.subject),
         )
         if resume is not None:
@@ -1578,7 +1706,7 @@ class TurnEngine:
             rs.extra["argsOf"] = frozenset(t.name for t in tools if t.kind in CARD_KINDS)
         kbs = kbs if KNOWLEDGE_TOOL in names else []
         code_on = CODE_TOOL in names
-        page = await self._guarded_page(guard, inp.page)
+        page = await self._guarded_page(guard, inp.page, settings.page_text_chars)
         notes = guard.system_notes()
         if kbs:
             notes = f"{notes}\n\n{CITE_NOTE}" if notes else CITE_NOTE
@@ -1628,7 +1756,7 @@ class TurnEngine:
             memories=[],
             memory_text=memory_text,
             skills=on_demand,
-            page_text_chars=settings.page_text_chars,
+            page_text_chars=len(page.text or "") if page else 0,
             voice=inp.mode == "voice",
             instructions=instructions,
             timezone=str(defaults_of(run.app).get("timezone") or "UTC"),
@@ -1970,6 +2098,8 @@ class TurnEngine:
                     if cap is None:
                         continue
                 else:
+                    if entry.id == "ssh_workspace":
+                        await caps.check_destination(use.config)
                     cap = caps.build(
                         entry.id,
                         use.config,
@@ -2075,8 +2205,17 @@ class TurnEngine:
             # Nobody can confirm inside a delegation: a tool an ask rule may make wait for the
             # person (the caller's rules or the child's own) is not read-only for the child.
             own = guard.ask.with_agent(target)
+            # The child's own tool policy holds too, whoever calls it: a tool it denies is not
+            # offered, and one it confirms waits for a person nobody can ask here.
+            policy = self.guard.policy(scope.app, target)
+            limits = policy.settings.tools if policy.enforced("tools.policy") else None
 
             def asks(name: str) -> bool:
+                if limits is not None and (
+                    not tool_policy.offered(name, limits)
+                    or tool_policy.needs_confirmation(name, limits)
+                ):
+                    return True
                 return guard.askable(name) or own.askable(name)
 
             read_only = [
@@ -2094,6 +2233,7 @@ class TurnEngine:
             if self.knowledge is not None and k and k.bases and scope.grants.knowledge():
                 rows = {b.name: b for b in await self.store.knowledge.bases(scope.app.id)}
                 kbs = [rows[n] for n in k.bases if n in rows and guard.offered(KNOWLEDGE_TOOL)]
+                kbs = [] if asks(KNOWLEDGE_TOOL) else kbs
             child = RunState(
                 guard=guard,
                 trace=parent.trace,
@@ -2107,6 +2247,7 @@ class TurnEngine:
                 operation=parent.operation,
                 max_tokens=output_cap(scope.app, self.settings.max_output_tokens, target),
                 op_tags={**parent.op_tags, "subagent": target.name},
+                also=policy,
             )
             result = RunResult(run_id=parent.run_id, output=None, text="", model=candidates[0])
 
@@ -2893,7 +3034,7 @@ class TurnEngine:
                 ):
                     # The person has no connection to this provider: a card to connect.
                     rs.show({"type": "connect", **r.connect})
-                text_out = await guard.tool_result(name, r.text)
+                text_out = await guard.tool_result(name, r.text, settings.tool_result_chars)
                 if span is not None:
                     span.set(outcome="ok" if r.ok else "error", resultChars=len(text_out))
                 if r.ok:
@@ -2957,7 +3098,7 @@ class TurnEngine:
                             "(a duration in ms with unit ms).",
                         )
                 asked = args.get("path")
-                if name == "ui_navigate" and isinstance(asked, str):
+                if name == "ui_navigate" and isinstance(asked, str) and len(asked) <= MAX_PATH:
                     # The page the person is on: the one the message came from, then the last one
                     # this turn opened. Opening it again changes nothing on screen, and its line in
                     # the conversation would look like a move that never happened. The page
@@ -2971,7 +3112,7 @@ class TurnEngine:
                     if (
                         there is not None
                         and page_key(asked, any_order=True) == page_key(here, any_order=True)
-                        and re.match(agent.client_tools.navigate.path_pattern, there)
+                        and agent.client_tools.navigate.allows(there)
                     ):
                         if span is not None:
                             span.set(outcome="ok", type="client", samePage=True)
@@ -3117,7 +3258,7 @@ class TurnEngine:
                         "\n\nFiles:\n" + "\n".join(given) + "\nThe person sees a download card "
                         "for each file given: do not paste their content or a link."
                     )
-                text_out = await guard.tool_result(name, text)
+                text_out = await guard.tool_result(name, text, settings.tool_result_chars)
                 if span is not None:
                     span.set(**result.attrs, filesGiven=sum(1 for g in given if "given to" in g))
                 return ToolResult(ok=result.ok, text=clip(text_out, settings.tool_result_chars))
@@ -3354,7 +3495,7 @@ class TurnEngine:
             else:
                 text = f"Error from the client application: {clip(str(error), 2_000)}"
             # The result comes from the browser: data the person controls, never instructions.
-            text = clip(await guard.tool_result(name, text), limit)
+            text = clip(await guard.tool_result(name, text, limit), limit)
             rs.ok[cid] = ok
             run.parts.settle(cid, ok)
             span = trace.event(
@@ -3423,7 +3564,8 @@ class TurnEngine:
             The input, as a confirmation or with the option's text when the reply matched.
         """
         text = inp.text or ""
-        if pending is not None and (approve := spoken_decision(text, rules)) is not None:
+        approve = spoken_decision(text, rules) if pending is not None else None
+        if pending is not None and approve is not None and not (approve and inp.overheard):
             return replace(inp, text=None, confirm={"actionId": pending.id, "approve": approve})
         ask = open_ask(shown)
         options = [str(o) for o in (ask or {}).get("options") or []]
@@ -4059,12 +4201,13 @@ class TurnEngine:
         await self.store.sessions.set_agent(run.session.id, target.name, target.version)
         run.session.agent_name, run.session.agent_version = target.name, target.version
         title = target.title or target.name
+        why = visuals.checked(run.guard, {"reason": clip(str(args.get("reason") or ""), 200)})
         show({
             "type": "handoff",
             "from": run.agent.name,
             "to": target.name,
             "title": title,
-            "reason": clip(str(args.get("reason") or ""), 200),
+            "reason": why["reason"] if why else "",
         })
         run.timings["handoff"] = target.name
         if run.trace is not None:
@@ -4172,23 +4315,33 @@ class TurnEngine:
         return toolbox
 
     @staticmethod
-    async def _guarded_page(guard: TurnGuard, page: PageContext | None) -> PageContext | None:
-        """The page the user is on: text scanned, protected and marked as data; path protected.
+    async def _guarded_page(
+        guard: TurnGuard, page: PageContext | None, chars: int
+    ) -> PageContext | None:
+        """The page the user is on: address, title and text scanned, protected, marked as data.
+
+        Anybody can write a link or a record whose address or title speaks to the agent.
 
         Returns:
-            The page context for the prompt.
+            The page context for the prompt (the title beside the address, inside its marks).
         """
         if page is None:
             return page
-        update: dict[str, str] = {}
+
+        async def safe(text: str) -> str:
+            return await guard.protect(await guard.untrusted(text, "page"))
+
+        update: dict[str, str | None] = {}
         if page.path:
             # The query carries what the user typed in a search box (a name, a tax code):
-            # decoded, then protected like the page text, and kept short.
-            update["path"] = await guard.protect(unquote_plus(page.path)[:300])
+            # decoded, then protected like the page text, and kept short, on one line.
+            where = await safe(_one_line(unquote_plus(page.path))[:300])
+            title = await safe(_one_line(page.title or ""))
+            update["path"] = guard.mark(f"{where} ({title})" if title else where, "page")
+            update["title"] = None
         if page.text:
-            update["text"] = guard.mark(
-                await guard.protect(await guard.untrusted(page.text, "page")), "page"
-            )
+            # Cut before it is marked: the mark that closes it always follows.
+            update["text"] = guard.mark((await safe(page.text[:chars]))[:chars], "page")
         return page.model_copy(update=update)
 
     async def _add(
@@ -4371,9 +4524,7 @@ class TurnEngine:
             # A hash route ("#/apps/x") is the same page as its path.
             if isinstance(path, str):
                 path = path.strip().removeprefix("#")
-            if not isinstance(path, str) or not re.match(
-                agent.client_tools.navigate.path_pattern, path
-            ):
+            if not isinstance(path, str) or not agent.client_tools.navigate.allows(path):
                 return ToolResult(
                     False,
                     "Path not allowed: give a path that starts with / and matches "
@@ -4391,6 +4542,8 @@ class TurnEngine:
                         "stacked at least 2 positive entries, kpi at least one item)."
                     ),
                 )
+            if (chart := visuals.checked(guard, chart)) is None:
+                return ToolResult(False, visuals.NOT_SHOWN)
             show({"type": "chart", "chart": chart})
             return ToolResult(True, visuals.chart_summary(chart))
         if name == "ui_diagram":
@@ -4403,6 +4556,8 @@ class TurnEngine:
                         "child, compare at least one row."
                     ),
                 )
+            if (diagram := visuals.checked(guard, diagram)) is None:
+                return ToolResult(False, visuals.NOT_SHOWN)
             show({"type": "diagram", "diagram": diagram})
             return ToolResult(True, "Diagram shown.")
         if name == "ui_ask":
@@ -4411,6 +4566,8 @@ class TurnEngine:
                 return ToolResult(
                     False, "Invalid question: it needs a question and 2-5 short, different answers."
                 )
+            if (ask := visuals.checked(guard, ask)) is None:
+                return ToolResult(False, visuals.NOT_SHOWN)
             show({"type": "ask", "askId": f"ask_{call_id}", **ask})
             say(speakable(ask["question"], rules))
             return ToolResult(
@@ -4549,6 +4706,15 @@ def _new_messages(history: list[Any]) -> list[dict[str, Any]]:
     return [
         {"role": x.role, "content": [files_.traced(b) for b in x.content]} for x in reversed(tail)
     ]
+
+
+def _one_line(text: str) -> str:
+    """A text on one line, without control characters.
+
+    Returns:
+        The text.
+    """
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())
 
 
 def _attached_blocks(content: Any) -> list[dict[str, Any]]:

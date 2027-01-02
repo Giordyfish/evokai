@@ -30,6 +30,7 @@ from urllib.parse import quote
 from xml.etree import ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] (a DTD refuses the file first)
 
 from evokai.attachments import AttachmentError, clean_name, sniff
+from evokai.core import inflate
 
 MEDIA_TYPES = {
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -123,6 +124,9 @@ MAX_PDF_OBJECTS = 200_000
 MAX_PDF_PAGES = 300
 """Pages a PDF for the person may have."""
 
+_LARGE = "too large once unpacked"
+_METHODS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
+"""How Office compresses a part. The others are opened whole whatever size is asked."""
 _ACTIVE = "it holds content that acts on its own (macros, objects, external links or actions)"
 _LINK_SCHEMES = ("http://", "https://", "mailto:")
 _ROOT = {"xlsx": "xl", "docx": "word", "pptx": "ppt"}
@@ -243,7 +247,7 @@ def inspect(name: str, data: bytes, policy: FilePolicy) -> Checked:
         return Checked(None, "too large")
     if want in _PACKAGE_PART:
         try:
-            checked = _office(want, data, [MAX_UNPACKED])
+            checked = _office(want, data, inflate.Budget(MAX_UNPACKED))
         except _Refused as e:
             return Checked(None, str(e))
         if checked.data is not None and len(checked.data) > policy.max_bytes:
@@ -294,7 +298,7 @@ def _allowed_part(root: str, low: str, want: str) -> bool:
     return base.endswith(".xml")
 
 
-def _office(want: str, data: bytes, budget: list[int]) -> Checked:
+def _office(want: str, data: bytes, budget: inflate.Budget) -> Checked:
     try:
         z = zipfile.ZipFile(io.BytesIO(data))
         infos = z.infolist()
@@ -315,11 +319,12 @@ def _office(want: str, data: bytes, budget: list[int]) -> Checked:
             continue
         if not _allowed_part(root, low, want):
             raise _Refused(_ACTIVE)
-        budget[0] -= info.file_size
-        if budget[0] < 0:
-            raise _Refused("too large once unpacked")
+        if info.compress_type not in _METHODS:
+            raise _Refused(f"its content is not a valid {want}")
+        if info.file_size > budget.left:
+            raise _Refused(_LARGE)
         if low.endswith(".xlsx"):
-            inner = _office("xlsx", _read_part(z, info), budget)
+            inner = _office("xlsx", _read_part(z, info, budget), budget)
             texts.append(inner.text)
             inert.append(inner.inert)
             if inner.data is not None:
@@ -327,12 +332,12 @@ def _office(want: str, data: bytes, budget: list[int]) -> Checked:
         elif low.endswith((".xml", ".rels")):
             if info.file_size > MAX_PART:
                 raise _Refused("a part is too large to check")
-            text = _xml_part(low, _read_part(z, info))
+            text = _xml_part(low, _read_part(z, info, budget, MAX_PART))
             (inert if low.startswith(_PROPERTY_PARTS) else texts).append(text)
         else:
             # Pictures and printer settings: a picture must be one; any readable text in either
             # is read by the output checks too.
-            raw = _read_part(z, info)
+            raw = _read_part(z, info, budget)
             if low.endswith(_MEDIA) and not raw.startswith(_IMAGE_SIGNATURES):
                 raise _Refused(f"its content is not a valid {want}")
             if raw.startswith(_PNG_SIGNATURE):
@@ -358,6 +363,7 @@ def _repacked(z: zipfile.ZipFile, infos: list[zipfile.ZipInfo], changed: dict[st
         The bytes to give.
     """
     out = io.BytesIO()
+    budget = inflate.Budget(MAX_UNPACKED)
     with zipfile.ZipFile(out, "w", compresslevel=9) as new:
         for info in infos:
             data = changed.get(info.filename)
@@ -366,7 +372,7 @@ def _repacked(z: zipfile.ZipFile, infos: list[zipfile.ZipInfo], changed: dict[st
             fresh = zipfile.ZipInfo(info.filename, info.date_time)
             fresh.compress_type = info.compress_type
             fresh.external_attr = info.external_attr
-            new.writestr(fresh, data if data is not None else _read_part(z, info))
+            new.writestr(fresh, data if data is not None else _read_part(z, info, budget))
     return out.getvalue()
 
 
@@ -377,10 +383,16 @@ def _binary_text(raw: bytes) -> str:
     return "\n".join(runs)
 
 
-def _read_part(z: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
+def _read_part(
+    z: zipfile.ZipFile, info: zipfile.ZipInfo, budget: inflate.Budget, most: int | None = None
+) -> bytes:
+    # The size it declares is the word of the program that made it: what comes out is counted.
+    budget.each = budget.left if most is None else most
     try:
-        return z.read(info)  # never more than the size it declares
-    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError, EOFError) as e:
+        return budget.read(z, info)
+    except inflate.TooLarge as e:
+        raise _Refused(_LARGE) from e
+    except (inflate.InflateError, KeyError) as e:
         raise _Refused("its content is damaged") from e
 
 
@@ -561,14 +573,14 @@ def _pdf_checked(data: bytes) -> Checked:
             contents = page.get_contents()
             drawn += len(contents.get_data()) if contents is not None else 0
             if drawn > MAX_UNPACKED:
-                return Checked(None, "too large once unpacked")
+                return Checked(None, _LARGE)
             text = page.extract_text() or ""
             chars += len(text)
             if chars > MAX_TEXT_CHARS:
                 return Checked(None, "too much text to check")
             parts.append(text)
     except LimitReachedError:
-        return Checked(None, "too large once unpacked")
+        return Checked(None, _LARGE)
     except (PdfReadError, ValueError, KeyError, TypeError, RecursionError) as e:
         return Checked(None, f"its content is not a valid pdf ({type(e).__name__})")
     return Checked("pdf", text="\n".join([*parts, *links]))

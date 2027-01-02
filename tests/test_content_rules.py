@@ -302,7 +302,7 @@ async def test_the_judge_of_the_evals(env: Env) -> None:
     app.defaults = {**(app.defaults or {}), "eval_judge_model": "function:judge"}
     app.model_rules = [REFUSE]
     agent = await env.svc.agents.active(app.id, "helper")
-    judge = env.svc.evals.judge(app, agent)
+    judge = env.svc.evals.judge(app, agent.name)
     assert judge is not None
     with pytest.raises(ModelRefused):
         await judge(Grading(rubric="Is it polite?", answer=f"Dear {ADA}", question="Hi"))

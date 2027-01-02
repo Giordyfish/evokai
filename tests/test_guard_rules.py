@@ -171,7 +171,7 @@ def test_links_outside_the_allowed_targets_lose_their_address() -> None:
     assert [x.url for x in bad] == [
         "https://evil.example/a",
         "https://evil.example/p.png",
-        "javascript:alert(1",
+        "javascript:alert(1)",
         "https://evil.example/raw",
         "https://shop.example.evil.com/",
     ]

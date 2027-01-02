@@ -13,6 +13,7 @@ People never see amounts: a run's usage is a share of the application's monthly 
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -420,8 +421,9 @@ async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -
     agents = {r.name: r for r in await svc.store.agents.active_all(app.id)}
     servers = {s.name: s for s in await svc.store.mcp_servers.all(app.id)}
     out = []
+    paths = wd.step_paths(defn)
     for s in defn.all_steps():
-        path = wd._step_path(defn, s.id)
+        path = paths[s.id]
         if isinstance(s, wd.AgentStep):
             a = agents.get(s.agent)
             if a is None and not defn.enabled:
@@ -436,6 +438,9 @@ async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -
                         message=f"agent {s.agent} does not allow server runs (channels)",
                     )
                 )
+        elif isinstance(s, wd.NotifyStep) and s.secret_env:
+            if why := await svc.workflows.secret_problem(app, s.secret_env, saving=True):
+                out.append(wd.Problem(path=f"{path}.secret_env", message=why))
         elif isinstance(s, wd.ToolStep) and s.server not in servers:
             out.append(wd.Problem(path=f"{path}.server", message=f"unknown MCP server {s.server}"))
         elif isinstance(s, wd.ApprovalStep) and s.edit is not None and s.edit.fields:
@@ -443,6 +448,10 @@ async def _references(svc: Services, app: m.Application, defn: wd.WorkflowDef) -
     for i, t in enumerate(defn.triggers):
         if t.kind == "event" and t.agent and t.agent not in agents:
             out.append(wd.Problem(path=f"triggers[{i}].agent", message=f"unknown agent {t.agent}"))
+        if t.kind == "webhook" and t.secret_env:
+            why = await svc.workflows.secret_problem(app, t.secret_env, receives=True, saving=True)
+            if why:
+                out.append(wd.Problem(path=f"triggers[{i}].secret_env", message=why))
         if t.kind == "mail":
             out += _mailbox_problems(servers.get(t.server or ""), t, f"triggers[{i}]")
     return out
@@ -524,17 +533,16 @@ async def validate(body: ValidateBody, svc: Svc, a: Admin) -> dict[str, Any]:
     """
     app = await _app(svc, a)
     if body.text is not None:
-        defn, problems, raw = wd.parse_text(body.text, body.format)
+        defn, problems, raw = await asyncio.to_thread(wd.parse_text, body.text, body.format)
     elif body.definition is not None:
         raw = body.definition
-        defn, problems = wd.parse(raw)
+        defn, problems = await asyncio.to_thread(wd.parse, raw)
     else:
         raise BadRequest("Give a text or a definition.", code="empty")
     if defn is not None:
         problems = await _references(svc, app, defn)
         if problems and body.text is not None and body.format == "yaml":
-            for p in problems:
-                p.line = wd.line_of(body.text, p.path)
+            wd.add_lines(body.text, problems)
     return {
         "ok": not problems,
         "problems": [p.model_dump() for p in problems],
@@ -794,7 +802,7 @@ async def put_workflow(
     name = await svc.store.workflows.name_of(app.id, name) or name
     raw = {**body, "name": name}
     raw.pop("version", None)
-    defn, problems = wd.parse(raw)
+    defn, problems = await asyncio.to_thread(wd.parse, raw)
     if defn is not None:
         problems = await _references(svc, app, defn)
     if defn is None or problems:

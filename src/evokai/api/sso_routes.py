@@ -161,6 +161,7 @@ async def sso_callback(
     flow = json.loads(svc.keyring.decrypt(raw) or "{}") if raw else {}
     door = flow.get("d")  # a gateway's person, on their way to the data door
     page = flow.get("p")  # a visitor of a shared page
+    claims: dict[str, Any] | None = None
     try:
         if error:
             raise sso.SsoError("provider", error[:80])
@@ -198,6 +199,8 @@ async def sso_callback(
         await provisioning.signed_in(svc, user, person)
     except sso.SsoError as e:
         log.warning("sso_refused", extra={"code": e.code, "detail": e.detail})
+        if claims is not None and e.code in {"no_role", "not_allowed"}:
+            await provisioning.roles_gone(svc, claims)
         action = "console.login_failed" if door is None else "data.login_failed"
         if page is not None:
             action = "page.login_failed"

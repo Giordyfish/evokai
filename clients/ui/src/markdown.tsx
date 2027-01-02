@@ -113,6 +113,9 @@ export function blocks(md: string): Block[] {
 /** Whether a link target may be followed: a relative path, http(s) or mailto. */
 export function safeHref(href: string): string | null {
   const h = href.trim()
+  // A browser reads a backslash as a slash and skips control characters: «/\\evil.example» is another site.
+  // eslint-disable-next-line no-control-regex
+  if (/[\\\u0000-\u001f\u007f]/.test(h)) return null
   if (h.startsWith('/') && !h.startsWith('//')) return h
   if (/^https?:\/\//i.test(h) || /^mailto:/i.test(h)) return h
   if (h.startsWith('#')) return h

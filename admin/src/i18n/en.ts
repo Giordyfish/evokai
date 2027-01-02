@@ -4501,6 +4501,7 @@ export const en = {
   'dd.p.application': 'It gives nothing now: the application is off or gone.',
   'dd.p.gone': 'It gives nothing now: the application does not have it any more.',
   'dd.p.owner': 'It gives nothing now: who shared it does not own the application any more.',
+  'dd.p.changed': 'It gives nothing now: the server\'s address, configuration or sign-in changed after it was shared. An owner of its application checks it and shares it again.',
   'dd.p.silent': 'It gives nothing now: the server does not answer, or none of the chosen tools is there.',
   'dd.tools': 'Tools',
   'dd.stop': 'Stop sharing',

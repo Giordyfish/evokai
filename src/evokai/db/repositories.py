@@ -293,6 +293,32 @@ class ApplicationRepository(_Repo):
             )
             return list((await s.execute(q)).scalars().all())
 
+    async def gateway_keys_at(
+        self, email: str, *, gateway_id: str | None = None, live: bool = True
+    ) -> list[m.ApiKey]:
+        """Every gateway key known by an address: its e-mail, or its label when it has none.
+
+        Args:
+            email: The address.
+            gateway_id: Only the keys of this gateway.
+            live: Leave the revoked ones out.
+
+        Returns:
+            The rows, the oldest first.
+        """
+        email = email.strip().lower()
+        k = m.ApiKey
+        labelled = sa.and_(
+            sa.or_(k.email.is_(None), k.email == ""), sa.func.lower(sa.func.trim(k.label)) == email
+        )
+        q = sa.select(k).where(k.kind == "gateway", sa.or_(k.email == email, labelled))
+        if gateway_id is not None:
+            q = q.where(k.application_id == gateway_id)
+        if live:
+            q = q.where(k.revoked_at.is_(None))
+        async with self.db.session() as s:
+            return list((await s.execute(q.order_by(k.created_at, k.id))).scalars().all())
+
     async def key_by_prefix(self, prefix: str) -> m.ApiKey | None:
         """Find a live key by its public prefix.
 
@@ -3309,6 +3335,12 @@ class ConsoleUserRepository(_Repo):
             await s.flush()
             s.expunge(user)
             return user
+
+    async def no_roles(self, user_id: str) -> None:
+        """Take the roles of their last sign-in away from a user."""
+        u = m.ConsoleUser
+        async with self.db.session() as s:
+            await s.execute(sa.update(u).where(u.id == user_id).values(roles={}))
 
     async def get(self, user_id: str) -> m.ConsoleUser | None:
         """A user.

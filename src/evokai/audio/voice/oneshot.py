@@ -16,7 +16,9 @@ import asyncio
 import contextlib
 import io
 import re
+import time
 from collections.abc import AsyncIterator, Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -37,6 +39,20 @@ from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 from pipecat.workers.runner import WorkerRunner
 
 from evokai.audio.voice.providers import close_service
+
+RECORDINGS = {
+    # What browsers and recorders make. FFmpeg also "opens" playlists and session descriptions,
+    # which are instructions to read other files or to listen on the network.
+    "format_whitelist": "wav,mp3,ogg,flac,aac,matroska,webm,mov,mp4,m4a,3gp,3g2,mj2",
+    "protocol_whitelist": "",
+}
+"""FFmpeg's options for a recording somebody uploaded: its containers, and no protocol at all."""
+SAMPLE_RATES = (8_000, 192_000)
+"""The sample rates a recording may have: a made-up one (1 Hz) grows 16,000 times when resampled."""
+DECODE_SECONDS = 30.0
+"""How long the decoding of one recording may take."""
+_DECODERS = ThreadPoolExecutor(4, thread_name_prefix="evokai-audio")
+"""Recordings are decoded here: a slow one never holds the threads the rest of the service uses."""
 
 _MARKERS = {"TTSStoppedFrame", "Reset", "LLMFullResponseEndFrame"}
 """Names some Pipecat services pass as words to reset their own word clock."""
@@ -496,8 +512,18 @@ class OpusEncoder:
         return self._drain()
 
 
+async def decode(data: bytes, sample_rate: int = 16_000, max_seconds: float | None = None) -> bytes:
+    """:func:`decode_audio` in threads of its own.
+
+    Returns:
+        The PCM.
+    """
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(_DECODERS, decode_audio, data, sample_rate, max_seconds)
+
+
 def decode_audio(data: bytes, sample_rate: int = 16_000, max_seconds: float | None = None) -> bytes:
-    """Any audio file PyAV reads (WAV, WebM, Ogg, MP3, M4A), as 16-bit mono PCM.
+    """An audio file (WAV, WebM, Ogg, MP3, M4A, FLAC, AAC), as 16-bit mono PCM.
 
     Decoding stops as soon as the audio is longer than ``max_seconds`` (a small compressed file
     can hold hours of audio).
@@ -508,20 +534,29 @@ def decode_audio(data: bytes, sample_rate: int = 16_000, max_seconds: float | No
     Raises:
         ValueError: Not an audio file PyAV can read, or ``too long``.
     """
-    limit = None if max_seconds is None else int(max_seconds * sample_rate * 2)
     import av
 
+    until = time.monotonic() + DECODE_SECONDS
+    seconds = 0.0
     out = bytearray()
     try:
-        with av.open(io.BytesIO(data), mode="r") as container:
+        with av.open(
+            io.BytesIO(data), mode="r", options=dict(RECORDINGS), timeout=DECODE_SECONDS
+        ) as container:
             if not container.streams.audio:
                 raise ValueError("no audio stream")
             resampler = av.AudioResampler(format="s16", layout="mono", rate=sample_rate)
             for frame in container.decode(audio=0):
+                # Before resampling, which is where a frame grows.
+                if not SAMPLE_RATES[0] <= frame.sample_rate <= SAMPLE_RATES[1]:
+                    raise ValueError("sample rate")
+                seconds += frame.samples / frame.sample_rate
+                if max_seconds is not None and seconds > max_seconds:
+                    raise ValueError("too long")
+                if time.monotonic() > until:
+                    raise ValueError("too slow")
                 for f in resampler.resample(frame):
                     out += bytes(f.planes[0])[: f.samples * 2]
-                if limit is not None and len(out) > limit:
-                    raise ValueError("too long")
             for f in resampler.resample(None):
                 out += bytes(f.planes[0])[: f.samples * 2]
     except av.error.FFmpegError as e:

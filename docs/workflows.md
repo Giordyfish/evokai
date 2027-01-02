@@ -683,6 +683,7 @@ The TypeScript client has them as `server.workflows` (`start`, `runs`, `run`, `c
 | `EVOKAI_WORKFLOW_LEASE_SECONDS` | `60` | How long a stopped worker's step stays leased before another instance resumes it. |
 | `EVOKAI_WORKFLOW_SCHEDULE_SECONDS` | `20` | How often schedules are checked. |
 | `EVOKAI_WORKFLOW_NOTIFY_ALLOW` | empty | Domains notify steps may call (a domain allows its subdomains); empty turns notify off. |
+| `EVOKAI_WORKFLOW_SECRET_ENVS` | `[]` | The variables `secret_env` may name, by application (`["BOOKSHOP_*@bookshop"]`; without an application, everybody's). Empty: any that is not reserved, except one that another application's workflow uses: list it to share it. |
 | `EVOKAI_WORKFLOW_HOOK_TOLERANCE` | `300` | Seconds an inbound webhook's timestamp may differ from now. |
 
 ## Limits

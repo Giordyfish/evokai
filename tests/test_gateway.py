@@ -396,10 +396,10 @@ async def test_only_the_new_text_is_checked(gate: Gate) -> None:
     body = message("go on")
     body["system"] = [{"type": "text", "text": f"system {SECRET}"}]
     body["messages"] = [
-        {"role": "user", "content": f"old {SECRET}"},
+        {"role": "user", "content": "an old question"},
         {
             "role": "assistant",
-            "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {}}],
+            "content": [{"type": "tool_use", "id": "t", "name": "Read", "input": {"k": SECRET}}],
         },
         {
             "role": "user",
@@ -407,6 +407,12 @@ async def test_only_the_new_text_is_checked(gate: Gate) -> None:
         },
     ]
     assert (await gate.send(body)).status_code == 200
+    # Of the history, what the person or a tool said is checked once: only the client says that it
+    # was when it was new.
+    body["messages"][0]["content"] = f"old {SECRET}"
+    r = await gate.send(body)
+    assert r.status_code == 451 and "earlier message" in r.text
+    body["messages"][0]["content"] = "an old question"
     result: dict[str, Any] = body["messages"][2]["content"][0]
     result["content"] = [{"type": "text", "text": f"key={SECRET}"}]
     assert (await gate.send(body)).status_code == 451

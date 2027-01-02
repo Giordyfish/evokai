@@ -246,7 +246,7 @@ _ENCODED = re.compile(
     r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31})(?:;|\Z)|(?:%[0-9a-fA-F]{2})+"
     r"|[\u00ad\u200b-\u200d\u2060\ufeff]"
 )
-_MARKED = re.compile(r"[^\W\d_][\u0300-\u036f]+")
+_MARKED = re.compile(r"[^\W\d_][\u0300-\u036f]{1,30}")
 
 
 def _decode(unit: str) -> str:

@@ -26,6 +26,7 @@ from evokai.db import models as m
 from evokai.mailbox import imap as imap_pieces
 from evokai.mailbox.message import authenticated, parse, people
 from tests.conftest import Env
+from tests.some import some
 from tests.test_channels import (
     ADMIN,
     EMAIL,
@@ -235,7 +236,7 @@ def test_a_mail_server_s_certificate_is_checked(monkeypatch: pytest.MonkeyPatch)
         seen.append(ssl_context)
         return SimpleNamespace(login=lambda *_a: None)
 
-    monkeypatch.setattr(imap_pieces.imaplib, "IMAP4_SSL", opened)
+    monkeypatch.setattr(imap_pieces, "_Tls", opened)
     imap_pieces.open_imap("imap.acme.example", 993, tls=True, timeout=5)
     assert seen[0].check_hostname and seen[0].verify_mode is ssl.CERT_REQUIRED
 
@@ -364,7 +365,7 @@ async def test_a_message_that_fails_does_not_take_the_others_of_its_poll(
     handle, places = env.svc.channels.email, []
 
     async def email(app: Any, channel: Any, cfg: Any, raw: bytes) -> str:
-        places.append((await env.svc.store.channels.by_id(rec.id)).state["lastUid"])
+        places.append(some(await env.svc.store.channels.by_id(rec.id)).state["lastUid"])
         if b"<bad@c>" in raw:
             raise LookupError("unknown encoding: x-none")
         return await handle(app, channel, cfg, raw)

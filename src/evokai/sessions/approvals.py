@@ -809,26 +809,30 @@ def note(rows: list[m.WorkflowApproval], now: datetime | None = None) -> str:
 
 
 def exact(history: list[ModelMessage], calls: list[dict[str, Any]]) -> list[ModelMessage]:
-    """A rebuilt history whose waiting calls carry the arguments that were confirmed.
+    """A rebuilt history whose waiting calls are the tool and the arguments that were confirmed.
 
-    The stored conversation may hold them masked (``pii.history``): what runs is what was shown
-    and confirmed, never the masked copy.
+    The stored conversation may hold them masked (``pii.history``), and a history the client sent
+    may name another tool: what runs is what was shown and confirmed.
 
     Args:
         history: The messages, ending on the answer whose calls waited.
-        calls: The calls (``toolUseId`` and ``input``).
+        calls: The calls (``toolUseId``, ``name`` and ``input``).
 
     Returns:
         The history.
     """
-    inputs = {c["toolUseId"]: c["input"] for c in calls}
+    inputs = {c["toolUseId"]: c for c in calls}
     out: list[ModelMessage] = []
     for msg in history:
         if isinstance(msg, ModelResponse) and any(
             isinstance(p, ToolCallPart) and p.tool_call_id in inputs for p in msg.parts
         ):
             parts = [
-                replace(p, args=inputs[p.tool_call_id])
+                replace(
+                    p,
+                    args=inputs[p.tool_call_id]["input"],
+                    tool_name=inputs[p.tool_call_id].get("name") or p.tool_name,
+                )
                 if isinstance(p, ToolCallPart) and p.tool_call_id in inputs
                 else p
                 for p in msg.parts

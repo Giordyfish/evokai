@@ -555,7 +555,7 @@ async def test_prompt_guard_scores_every_window_with_overlap(
     # Past the deadline no window starts: what was scored is kept, the rest is a timeout.
     assert backend.scores(text, deadline=time.monotonic() - 1) == ([], 10)
     monkeypatch.setattr(pg, "MAX_WINDOWS", 3)
-    assert backend.scores(text)[1] == 3
+    assert len(backend.scores(text)[0]) == 3 and backend.scores(text)[1] == 10
     clf.close()
 
 

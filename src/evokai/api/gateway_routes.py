@@ -256,6 +256,10 @@ async def desktop_enter(body: Entrance, request: Request) -> dict[str, str]:
     return {"key": key}
 
 
+QUESTIONS_PER_DAY = 5_000
+"""Actions a person's computers ask the company's supervisor about in a day."""
+
+
 class Question(BaseModel):
     """An action a person's computer asks the supervisor about, its data already hidden."""
 
@@ -279,6 +283,10 @@ async def desktop_judge(body: Question, request: Request, who: Member) -> dict[s
     minute = int(time.time() // 60)
     if await svc.shared.incr(f"gw:judge:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
         raise AppError("Too many questions. Wait a minute.", code="rate_limited", status=429)
+    day = int(time.time() // 86_400)
+    asked = await svc.shared.incr(f"gw:judge-day:{person.key_id}:{day}", 172_800)
+    if asked > QUESTIONS_PER_DAY or await svc.gateway.over_cap(gw, person):
+        raise AppError("No more questions today.", code="rate_limited", status=429)
     chosen = supervisor.settings_of(rules.policy(svc.guard, gw, person, body.tool))
     if chosen is None:
         raise AppError("No supervisor is on.", code="no_supervisor", status=409)
@@ -305,7 +313,7 @@ class Shown(BaseModel):
     """A message, for the marks a tool shows in it."""
 
     model_config = ConfigDict(extra="forbid")
-    text: str = Field(max_length=200_000)
+    text: str = Field(max_length=60_000)
     shown: bool = False
 
 
@@ -315,8 +323,15 @@ async def marks(body: Shown, request: Request, who: Member) -> dict[str, Any]:
 
     Returns:
         ``GatewayService.marks``.
+
+    Raises:
+        AppError: More messages in a minute than a person writes.
     """
-    return await request.app.state.services.gateway.marks(*who, body.text, shown=body.shown)
+    svc = request.app.state.services
+    minute = int(time.time() // 60)
+    if await svc.shared.incr(f"gw:marks:{who[1].key_id}:{minute}", 120) > desktops.PER_MINUTE:
+        raise AppError("Too many messages. Wait a minute.", code="rate_limited", status=429)
+    return await svc.gateway.marks(*who, body.text, shown=body.shown)
 
 
 @router.post("/desktop/activity")
@@ -336,6 +351,10 @@ async def desktop_activity(
     minute = int(time.time() // 60)
     if await svc.shared.incr(f"gw:desktop:{person.key_id}:{minute}", 120) > desktops.PER_MINUTE:
         raise AppError("Too many deliveries. Wait a minute.", code="rate_limited", status=429)
+    day, sent = int(time.time() // 86_400), len(body.rows) + len(body.events)
+    kept = await svc.shared.incr(f"gw:desktop-day:{person.key_id}:{day}", 172_800, by=sent)
+    if kept > desktops.PER_DAY:
+        raise AppError("Too many records today.", code="rate_limited", status=429)
     computers = svc.store.desktops
     # A computer may send twice at the same moment: the second finds what the first wrote.
     await once_more_on_conflict(lambda: computers.seen(person, body.state))

@@ -14,9 +14,11 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+import regex
+
 INVISIBLE = re.compile(
     r"[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180e\u200b-\u200f\u202a-\u202e"
-    r"\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e007f]"
+    r"\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000e0000-\U000e0fff]"
 )
 """Zero-width spaces and joiners, bidirectional controls, variation selectors, tag characters."""
 
@@ -37,7 +39,12 @@ _CONFUSABLE = re.compile(f"[{re.escape(_LOOKALIKES)}]")
 _WORD = re.compile(r"\S+")
 _SPACES = re.compile(r"\s+")
 _BASE64 = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{40,}={0,2}(?![A-Za-z0-9+/=_-])")
-_PRINTABLE = re.compile(r"^[\x20-\x7e\t\r\n\u00a0-\u024f]+$")
+_READABLE = 0.9
+"""Share of characters a person can read above which decoded bytes are a text."""
+MAX_DECODED = 400_000
+"""The most characters of base64 decoded in a text; what is past it counts as hidden."""
+_STACKED = regex.compile(r"(\p{M}{20})\p{M}+")
+"""Marks piled on one letter beyond any script's use: their order is slow to work out."""
 
 
 @dataclass
@@ -77,7 +84,10 @@ def decode_blob(blob: str) -> str | None:
         text = data.decode("utf-8")
     except (binascii.Error, ValueError, UnicodeDecodeError):
         return None
-    return text if len(text) >= 12 and _PRINTABLE.match(text) else None
+    if len(text) < 12:
+        return None
+    seen = sum(c.isprintable() or c.isspace() for c in text)
+    return text if seen >= _READABLE * len(text) else None
 
 
 def normalize(text: str, *, decode: bool = True) -> Normalized:
@@ -90,18 +100,26 @@ def normalize(text: str, *, decode: bool = True) -> Normalized:
     Returns:
         The normalised text and what was hidden in it.
     """
-    nfkc = unicodedata.normalize("NFKC", text)
+    nfkc = unicodedata.normalize("NFKC", text if text.isascii() else _STACKED.sub(r"\1", text))
     stripped, invisible = INVISIBLE.subn("", nfkc)
     folded, mixed = _fold_homoglyphs(stripped)
     out = Normalized(
         text=_SPACES.sub(" ", folded).strip().lower(), invisible=invisible, mixed_scripts=mixed
     )
     if decode:
-        for blob in _BASE64.findall(stripped)[:20]:
+        left = MAX_DECODED
+        for m in _BASE64.finditer(stripped):
+            blob = m[0]
             out.blobs += 1
+            left -= len(blob)
+            if left < 0:
+                out.invisible += 1  # not read: what may hide there is a signal of its own
+                break
             hidden = decode_blob(blob)
             if hidden:
-                out.decoded.append(_SPACES.sub(" ", hidden).strip().lower())
+                inside = normalize(hidden, decode=False)
+                out.invisible += inside.invisible
+                out.decoded.append(inside.text)
     return out
 
 

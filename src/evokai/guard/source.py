@@ -181,7 +181,9 @@ def is_code(text: str, start: int, *, unfinished: bool = False) -> bool:
     if asked == ":":
         return _ANNOTATION.fullmatch(run) is not None
     bare = _BARE.fullmatch(run) if asked == "=" else None
-    return bare is not None and _argument(before, bare[2], text[start + len(run) :][:_AROUND])
+    return bare is not None and _argument(
+        before, bare[2], text[start + len(run) : start + len(run) + _AROUND]
+    )
 
 
 def _argument(before: str, after: str, rest: str) -> bool:

@@ -357,6 +357,8 @@ async def last_day(db: Any, gateway_names: dict[str, str], now: datetime | None 
     r = m.GatewayRequest
     e = m.SecurityEvent
     i = m.ProxyIdentity
+    # A computer's own word (``desktops.take``) is not what this proxy saw.
+    ours = sa.func.coalesce(e.details["desktop"].as_boolean(), sa.false()).is_(sa.false())
     async with db.session() as s:
         proxied = sa.and_(r.surface.is_not(None), r.provider != DATA, r.created_at >= since)
         requests = (await s.execute(sa.select(sa.func.count()).where(proxied))).scalar() or 0
@@ -388,7 +390,9 @@ async def last_day(db: Any, gateway_names: dict[str, str], now: datetime | None 
         ).scalar() or 0
         refused = (
             await s.execute(
-                sa.select(sa.func.count()).where(e.control == UNIDENTIFIED, e.created_at >= since)
+                sa.select(sa.func.count()).where(
+                    e.control == UNIDENTIFIED, e.created_at >= since, ours
+                )
             )
         ).scalar() or 0
         alerts = (
@@ -406,6 +410,7 @@ async def last_day(db: Any, gateway_names: dict[str, str], now: datetime | None 
                             ),
                         ),
                         e.created_at >= week,
+                        ours,
                     )
                     .order_by(e.created_at.desc())
                     .limit(20)

@@ -61,6 +61,17 @@ def exporters(kind: str) -> tuple[Any, Any, Any] | None:
     return OTLPSpanExporter(), OTLPMetricExporter(), None
 
 
+_SECRET_PARAMS = ("key", "api_key", "access_token", "token", "client_secret", "code")
+"""Query parameters that hold a secret: Gemini's own clients send the person's key as ``key``."""
+
+
+def _hide_secret_params() -> None:
+    """Keep them out of the addresses both instrumentations record."""
+    from opentelemetry.util import http
+
+    http.PARAMS_TO_REDACT.extend(p for p in _SECRET_PARAMS if p not in http.PARAMS_TO_REDACT)
+
+
 def setup_telemetry(app: Any, *, enabled: bool, service_name: str, exporter: str = "otlp") -> bool:
     """Enable OpenTelemetry when asked and installed.
 
@@ -106,6 +117,7 @@ def setup_telemetry(app: Any, *, enabled: bool, service_name: str, exporter: str
             resource=resource, metric_readers=[PeriodicExportingMetricReader(metric_exporter)]
         )
     )
+    _hide_secret_params()
     if app is not None:
         FastAPIInstrumentor.instrument_app(app)
     HTTPXClientInstrumentor().instrument()
