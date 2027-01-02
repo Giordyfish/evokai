@@ -879,6 +879,7 @@ class GatewayService:
         surface: str | None = None,
         movable: bool = False,
         blind: bool = False,
+        hides: bool = True,
         turn: str = "",
         talk: str = "",
         asked: frozenset[str] = frozenset(),
@@ -907,6 +908,8 @@ class GatewayService:
                 address, with no sign-in that belongs to its provider.
             blind: The caller met something in it that nobody can read (a format it does not
                 know, a picture).
+            hides: False for a request whose answer is read but that cannot be masked: a finding
+                refuses it.
             turn: What tells the person's message from the others (``checks.turn_of``), when
                 something was taken out before it.
             talk: The conversation (``typed.conversation``), where the request repeats it.
@@ -930,7 +933,7 @@ class GatewayService:
             out.events.append(
                 checks.gateway_event(
                     gw.id,
-                    person.label,
+                    person.shown,
                     control,
                     rule,
                     {**details, "provider": provider, "model": model[:120]},
@@ -1025,7 +1028,7 @@ class GatewayService:
             and (policy.settings.gateway is None or policy.settings.gateway.locks != "off")
             and (tool in typed.CHATS or (tool == "codex" and typed._has_tools(body)))
         )
-        if kind:
+        if kind and hides:
             out.mask = checks.mask_plan(
                 policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
             )
@@ -1035,7 +1038,7 @@ class GatewayService:
         # Nor does it read a request masked only for the person's own words.
         reads = policy.enforced("pii.model") and (masking_all or out.mask is None)
         out.level = level if reads else None
-        events, record = checks.event_rows(gw.id, person.label, provider, model)
+        events, record = checks.event_rows(gw.id, person.shown, provider, model)
 
         async def over() -> bool:
             """Whether a limit of the person's stops the request (``out`` then says so).
@@ -1145,7 +1148,7 @@ class GatewayService:
         may = force.allowed(settings, policy.floors)
         unread = checks.unread_content(view)
         unread_names = checks.unread_names(view) if unread else ()
-        can_hide = kind in masking.FORMATS and bool(body)
+        can_hide = hides and kind in masking.FORMATS and bool(body)
         first = self.typed.own(person.key_id, tool, body, wrote)
         new = first or (wrote if self.typed.cannot_tell(person.key_id, tool, body) else [])
         if new and self.typed.begins(person.key_id, out.place):
@@ -1795,7 +1798,7 @@ class GatewayService:
 
         def note(control: str, rule: str, action: str, details: dict[str, Any]) -> None:
             # The answer may be read in another thread (the proxy of Evokai Desktop).
-            rows, add = checks.event_rows(gw.id, person.label, provider, model)
+            rows, add = checks.event_rows(gw.id, person.shown, provider, model)
             add(control, rule, action, {**details, **({"surface": surface} if surface else {})})
             loop.call_soon_threadsafe(lambda: self._later(self.svc.guard.store_events(rows)))
 
@@ -1851,7 +1854,7 @@ class GatewayService:
         said, usage = await supervisor.asked(self.svc.catalog.get(model), prompt, text)
         self._later(
             self.svc.store.usage.record(
-                Who(gw.id, person.label),
+                Who(gw.id, person.shown),
                 ["evokai:supervisor"],
                 agent_name="supervisor",
                 kind="llm",
@@ -1926,7 +1929,7 @@ class GatewayService:
             return []
         out = []
         for e in found.events:
-            key = f"gw:event:{person.key_id}:{e['control']}:{e['action']}:{found.fingerprint}"
+            key = f"gw:event:{person.counted}:{e['control']}:{e['action']}:{found.fingerprint}"
             if await self.svc.shared.set_once(key, "1", EVENT_ONCE_SECONDS):
                 out.append(e)
         return out
@@ -1944,11 +1947,11 @@ class GatewayService:
             return None
         now = self.svc.guard.clock()  # the guard's windows: one clock for every rate (tests pin it)
         minute = int(now // 60)
-        n = await self.svc.shared.incr(f"gw:rate:{person.key_id}:{minute}", 120)
+        n = await self.svc.shared.incr(f"gw:rate:{person.counted}:{minute}", 120)
         if n <= rate:
             return None
         enforce = policy.enforced("abuse.rate")
-        first = await self.svc.shared.set_once(f"gw:rate-noted:{person.key_id}:{minute}", "1", 90)
+        first = await self.svc.shared.set_once(f"gw:rate-noted:{person.counted}:{minute}", "1", 90)
         if enforce or first:
             record(
                 "abuse.rate",
@@ -2030,8 +2033,8 @@ class GatewayService:
         try:
             await self.svc.store.gateway.add(
                 application_id=gw.id,
-                key_id=person.key_id,
-                person=person.label[:120],
+                key_id=person.counted,
+                person=person.shown[:120],
                 provider=provider,
                 model=model[:120],
                 outcome=outcome,

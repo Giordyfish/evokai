@@ -47,6 +47,8 @@ class Request:
     query: str = ""
     client: str = ""
     """The PC's address."""
+    sent: bytes = b""
+    """The body as it came, when it could not be opened (``body`` is then empty)."""
     _json: Any = field(default=None, repr=False)
     _parsed: bool = field(default=False, repr=False)
 
@@ -115,6 +117,8 @@ class Inspection:
     """The request's bytes once ``data`` changed (a generic format, ``{"texts": [...]}``)."""
     unread: dict[str, int] = field(default_factory=dict)
     """Pictures and files the reader met and could not read, by kind."""
+    models: tuple[str, ...] = ()
+    """Every model a request that is a batch names: each must be allowed."""
     blind: bool = False
     """Nothing of it was read: it goes on because the policy lets it."""
 
@@ -195,6 +199,18 @@ class Adapter:
     hides: ClassVar[str] = ""
     """The format a proxy that keeps the values between requests can mask as well (Evokai
     Desktop, ``evokai.gateway.chat_formats``)."""
+
+    def watches(self, req: Request) -> str:  # ruff: ignore[unused-method-parameter] (most surfaces have one format)
+        """The format whose actions and answers can be read where nothing is masked.
+
+        Returns:
+            The format (``masking.FORMATS``), or an empty text.
+        """
+        return self.masks
+
+    streams: ClassVar[bool] = False
+    """Its apps send gRPC or Connect streams: their messages are read as they pass. Any other
+    request that says it is one is read whole, as the rest."""
     by_address: ClassVar[bool] = False
     """The app names nobody: with ``EVOKAI_PROXY_ADDRESS_IDENTITY=on``, the identity seen last from
     the same PC."""
@@ -392,6 +408,21 @@ class FrameAdapter:
         """
         return Frame(drop=True)
 
+    def proves(self, upgrade: Request, content: bytes) -> bool:  # ruff: ignore[unused-method-parameter] (most surfaces cannot say)
+        """Whether a message from the server could come only to the login the WebSocket names.
+
+        An open WebSocket proves nothing by itself: some servers look at the login later, or take
+        another one.
+
+        Args:
+            upgrade: The request that opened the WebSocket.
+            content: The server's message.
+
+        Returns:
+            True when it is an answer to that login: its account is then bound to it.
+        """
+        return False
+
     def alive(self, content: bytes) -> bool:  # ruff: ignore[unused-method-parameter] (most surfaces send none)
         """Whether a message only keeps the connection open: it is never read nor held.
 
@@ -423,7 +454,14 @@ def registry() -> tuple[list[Adapter], list[FrameAdapter]]:
     Returns:
         (HTTP adapters, WebSocket adapters).
     """
-    from evokai.gateway.proxy.adapters import anthropic, anything, claude, copilot, openai
+    from evokai.gateway.proxy.adapters import (
+        anthropic,
+        anything,
+        claude,
+        copilot,
+        models,
+        openai,
+    )
 
     return (
         [
@@ -439,6 +477,7 @@ def registry() -> tuple[list[Adapter], list[FrameAdapter]]:
             copilot.Completions(),
             anything.Gemini(),
             anything.Anything(),
+            models.Model(),
             claude.Mask(),
         ],
         [claude.Bridge(), openai.CodexSocket(), openai.ChatGPTSocket(), anything.AnySocket()],

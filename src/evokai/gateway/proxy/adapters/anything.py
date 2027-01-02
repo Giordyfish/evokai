@@ -168,6 +168,7 @@ class Anything(Adapter):
     name: ClassVar[str] = "anything"
     hides: ClassVar[str] = wire.ANY
     by_address: ClassVar[bool] = True
+    streams: ClassVar[bool] = True
 
     def hides_as(self, req: Request) -> str:
         """The generic format, unless the body is signed.
@@ -265,6 +266,7 @@ class Gemini(Anything):
     """Gemini's page since December 2026: the answer comes on another request."""
 
     name: ClassVar[str] = "gemini.session"
+    streams: ClassVar[bool] = False
     hides: ClassVar[str] = chat_formats.ELSEWHERE
 
     def hides_as(self, req: Request) -> str:
@@ -489,6 +491,16 @@ class AnySocket(FrameAdapter):
         """
         found = _microsoft(upgrade)
         return found[1] if found else _OTHERS.claims(upgrade)
+
+    def proves(self, upgrade: Request, content: bytes) -> bool:
+        """Microsoft 365 Copilot answers a question.
+
+        Returns:
+            True for a piece of an answer on the host that serves signed-in people only.
+        """
+        return upgrade.host == "substrate.office.com" and any(
+            m.get("type") in (1, 2) for m in _messages(content)
+        )
 
     def alive(self, content: bytes) -> bool:
         """Microsoft's ping.

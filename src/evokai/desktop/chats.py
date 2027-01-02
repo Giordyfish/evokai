@@ -73,6 +73,7 @@ from evokai.gateway.proxy.adapters import (
     Verdict,
     anything,
     claude,
+    models,
     openai,
 )
 from evokai.gateway.proxy.catalogue import Host
@@ -334,6 +335,8 @@ class OnePerson(ProxyService):
     def __init__(self, svc: Any, person: GatewayPerson, kept: Kept | None = None) -> None:
         """Wire the proxy to the person's gateway (called on the service's loop)."""
         super().__init__(svc)
+        # A program's own calls to a provider's API: only their known secrets and data are hidden.
+        self.adapters = [a for a in self.adapters if not isinstance(a, models.Model)]
         self.longest = 16 * 1024**3
         self.home = asyncio.get_running_loop()
         self.person = person
@@ -402,17 +405,29 @@ class OnePerson(ProxyService):
         return None
 
     @staticmethod
-    def confirms(host: str) -> bool:
+    def confirms(host: str, path: str) -> bool:
         """No login is bound.
 
         Returns:
             False.
         """
-        del host
+        del host, path
         return False
 
     async def session_accepted(self, req: Request) -> None:
         """No session is bound."""
+
+    async def proved(self, upgrade: Request, adapter: FrameAdapter) -> None:
+        """Nor a WebSocket's login."""
+
+    async def allowance(self, head: Request, adapter: Adapter) -> tuple[int, bool]:
+        """Whoever uses this computer is known.
+
+        Returns:
+            The longest body that is read, and True.
+        """
+        del head, adapter
+        return self.max_body, True
 
     async def _binding(self, *args: Any, **kwargs: Any) -> None:
         del args, kwargs
@@ -438,6 +453,8 @@ class OnePerson(ProxyService):
             return copilot_files.FILES  # only what ``leaves`` did not let go
         if host.lower().endswith("." + uploads.STORAGE):
             return STORAGE if method in ("PUT", "POST", "PATCH") else None
+        if catalogue.canonical_host(host) in catalogue.IDENTITY_ONLY:
+            return None
         found = super().adapter(method, host, path)
         writes = found is not None and (
             (found.mask and not conversation(host, path))
@@ -647,6 +664,12 @@ class OnePerson(ProxyService):
             What to do with it.
         """
         return await self._at_home(super().frame(upgrade, adapter, content))
+
+    def cut(self, head: Request, who: Who, left: int) -> None:
+        """Record a stream that ended in the middle of a message."""
+        record = functools.partial(super().cut, head, who, left)
+        with contextlib.suppress(RuntimeError):  # the service is stopping
+            self.home.call_soon_threadsafe(record)
 
     def done(self, *args: Any, **kwargs: Any) -> None:
         """Record a request whose answer ended."""

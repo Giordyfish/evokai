@@ -27,7 +27,7 @@ from evokai.desktop import chats, service, system
 from evokai.desktop.command import restore
 from evokai.desktop.kept import FILE
 from evokai.desktop.tools import ClaudeCode
-from evokai.gateway import chat_formats, marks, masking
+from evokai.gateway import chat_formats, checks, marks, masking
 from evokai.gateway.proxy.adapters import Frame, Inspection, Request
 from evokai.gateway.proxy.engine import WS_ASKED, EvokaiAddon
 from evokai.gateway.proxy.service import ProxyService
@@ -894,7 +894,8 @@ async def test_every_part_with_a_name_is_taken_out_of_a_refused_request(desk: De
     parts = ["Hello", f"Write to {MAIL}", "My name is Henry Marsh, born on 12/03/1980"]
     found = Inspection(text="\n".join(parts), parts=parts, surface="codex")
     person = GatewayPerson(gw.id, await desktop._key_id(), "me")
-    assert await ProxyService(svc)._offending(gw, found, "openai", person) == {1, 2}
+    block = checks.Block("pii.model", 400, "invalid_request", "")
+    assert await ProxyService(svc)._offending(gw, found, "openai", person, block) == {1, 2}
 
 
 async def test_nothing_goes_on_before_it_is_known_what_is_read(  # ruff: ignore[unused-async] (it needs a loop)

@@ -241,6 +241,20 @@ class CodexSocket(FrameAdapter):
         """
         return _claims(upgrade)
 
+    def proves(self, upgrade: Request, content: bytes) -> bool:  # ruff: ignore[unused-method-parameter]
+        """An answer began: only a valid login gets one.
+
+        Returns:
+            True for ``response.created``.
+        """
+        if b'"response.created"' not in content:
+            return False
+        try:
+            data = json.loads(content)
+        except ValueError:
+            return False
+        return isinstance(data, dict) and data.get("type") == "response.created"
+
     def inspect(self, content: bytes) -> Inspection | None:
         """A ``response.create`` message's new items (any other message passes unchecked).
 

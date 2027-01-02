@@ -166,6 +166,14 @@ class Chat(Adapter):
         kinds = {"responses": "responses", "messages": "anthropic"}
         return kinds.get(CHAT_PATHS[req.path], chat_formats.COMPLETIONS)
 
+    def watches(self, req: Request) -> str:
+        """Its answers are read for the actions in them, also where nothing can be hidden.
+
+        Returns:
+            The format.
+        """
+        return self.hides_as(req)
+
     def matches(self, method: str, host: str, path: str) -> bool:
         """Whether this adapter handles a request.
 
