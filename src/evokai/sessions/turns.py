@@ -120,7 +120,13 @@ from evokai.i18n import (
 )
 from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of
-from evokai.knowledge.tool import CITE_NOTE, format_results, record_found, retrieval_span
+from evokai.knowledge.tool import (
+    CITE_NOTE,
+    format_results,
+    passage_text,
+    record_found,
+    retrieval_span,
+)
 from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
 from evokai.knowledge.tool import tool_def as knowledge_tool
 from evokai.llm.catalog import ModelCatalog, bare, normalize
@@ -3990,7 +3996,11 @@ class TurnEngine:
             if n is None:
                 n = run.citations[f.chunk.id] = len(run.citations) + 1
                 show(self.knowledge.citation(f, n))
-            items.append((n, f, await guard.untrusted(f.chunk.text, f.source, tool=KNOWLEDGE_TOOL)))
+            items.append((
+                n,
+                f,
+                await guard.untrusted(passage_text(f), f.source, tool=KNOWLEDGE_TOOL),
+            ))
         run.searches.append(search_of(query, items))
         emit({"type": "tool", "name": KNOWLEDGE_TOOL, "status": "done", **_call(call_id)})
         return ToolResult(True, format_results(query, items))

@@ -11,13 +11,12 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import cast
 from xml.etree import ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] (the zip's own XML; no entities are resolved)
 
-from evokai.knowledge.extract import Unreadable
+from evokai.core.inflate import Budget
+from evokai.knowledge.extract import Unreadable, elements, local
 
 MAX_UNPACKED = 100_000_000
 """Bytes a workbook may hold once unpacked: XML packs very well, a real one is often ten times
@@ -28,6 +27,10 @@ MAX_COLUMNS = 200
 """Columns read of a row."""
 MAX_SHEETS = 50
 """Sheets read of a workbook."""
+MAX_CELL = 40_000
+"""Characters read of a cell (Excel holds 32,767)."""
+MAX_FORMAT = 300
+"""Characters of a number format (Excel holds 255): a longer one is taken for a plain number."""
 
 _REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 _STRICT_REL = "{http://purl.oclc.org/ooxml/officeDocument/relationships}id"
@@ -45,35 +48,7 @@ class Sheet:
     hidden: bool = False
 
 
-def _local(tag: str) -> str:
-    return tag.rsplit("}", 1)[-1]
-
-
-def _stream(z: zipfile.ZipFile, part: str) -> Iterator[tuple[str, ET.Element]]:
-    """The start and the end of each element of a part.
-
-    Yields:
-        ``("start" | "end", element)``.
-
-    Raises:
-        Unreadable: XML that is broken, or that declares a document type.
-    """
-    parser = ET.XMLPullParser(("start", "end"))  # expat resolves no external entities
-    try:
-        with z.open(part) as f:
-            first = True
-            while chunk := f.read(1 << 16):
-                if first and b"<!DOCTYPE" in chunk[:4096]:
-                    raise Unreadable("the file is damaged")
-                first = False
-                parser.feed(chunk)
-                yield from cast("Iterator[tuple[str, ET.Element]]", parser.read_events())
-            parser.close()  # a part cut short is a damaged file
-    except (KeyError, ET.ParseError, zipfile.BadZipFile, OSError) as e:
-        raise Unreadable("the file is damaged") from e
-
-
-def _texts(z: zipfile.ZipFile, names: set[str]) -> list[str]:
+def _texts(z: zipfile.ZipFile, names: set[str], budget: Budget) -> list[str]:
     """The texts the cells share, in order (without their phonetic readings).
 
     Returns:
@@ -88,10 +63,9 @@ def _texts(z: zipfile.ZipFile, names: set[str]) -> list[str]:
     if z.getinfo(part).file_size > MAX_SHARED:
         raise Unreadable("the file is too large once unpacked")
     out: list[str] = []
-    for event, el in _stream(z, part):
-        if event == "end" and _local(el.tag) == "si":
-            out.append(_rich(el))
-            el.clear()
+    for event, el in elements(z, part, budget, frozenset({"si"})):
+        if event == "end" and local(el.tag) == "si":
+            out.append(_rich(el)[:MAX_CELL])
     return out
 
 
@@ -103,11 +77,11 @@ def _rich(el: ET.Element) -> str:
     """
     parts: list[str] = []
     for child in el:
-        kind = _local(child.tag)
+        kind = local(child.tag)
         if kind == "t":
             parts.append(child.text or "")
         elif kind == "r":
-            parts += [t.text or "" for t in child if _local(t.tag) == "t"]
+            parts += [t.text or "" for t in child if local(t.tag) == "t"]
     return "".join(parts)
 
 
@@ -131,6 +105,8 @@ def kind_of(code: str) -> str:
     Returns:
         ``number``, ``percent``, ``date``, ``time``, ``datetime`` or ``elapsed``.
     """
+    if len(code) > MAX_FORMAT:
+        return "number"
     bare = _QUOTED.sub("", code.split(";")[0]).lower()
     if re.search(r"\[(h+|m+|s+)\]", bare):
         return "elapsed"
@@ -145,7 +121,7 @@ def kind_of(code: str) -> str:
     return "percent" if "%" in bare else "number"
 
 
-def _formats(z: zipfile.ZipFile, names: set[str]) -> list[str]:
+def _formats(z: zipfile.ZipFile, names: set[str], budget: Budget) -> list[str]:
     """What each cell style shows (``kind_of``), by its index.
 
     Returns:
@@ -157,8 +133,8 @@ def _formats(z: zipfile.ZipFile, names: set[str]) -> list[str]:
     custom: dict[int, str] = {}
     out: list[str] = []
     inside = False
-    for event, el in _stream(z, part):
-        name = _local(el.tag)
+    for event, el in elements(z, part, budget):
+        name = local(el.tag)
         if name == "cellXfs":
             inside = event == "start"
         elif event == "start" and name == "numFmt":
@@ -224,11 +200,14 @@ def shown(raw: str, kind: str, *, mac: bool = False) -> str:
 def _column(ref: str | None, after: int) -> int:
     """The column of a cell reference (``C7`` is 2), or the one after the last cell.
 
+    The widest sheet ends at ``XFD``: of a longer name only so much is read as says it is past
+    every column.
+
     Returns:
         The index.
     """
     n = 0
-    for c in ref or "":
+    for c in (ref or "")[:4]:
         if not "A" <= c <= "Z":
             break
         n = n * 26 + ord(c) - 64
@@ -239,7 +218,7 @@ def _cell(el: ET.Element, shared: list[str], formats: list[str], mac: bool) -> s
     kind = el.get("t") or "n"
     value = formula = None
     for child in el:
-        name = _local(child.tag)
+        name = local(child.tag)
         if name == "v":
             value = child.text or ""
         elif name == "f":
@@ -263,20 +242,22 @@ def _cell(el: ET.Element, shared: list[str], formats: list[str], mac: bool) -> s
 
 
 def _read(
-    z: zipfile.ZipFile, part: str, sheet: Sheet, budget: int, ctx: tuple[list[str], list[str], bool]
+    z: zipfile.ZipFile,
+    part: str,
+    sheet: Sheet,
+    budget: int,
+    ctx: tuple[list[str], list[str], bool],
+    room: Budget,
 ) -> None:
     """Read a sheet's rows until ``budget`` characters; the others are only counted."""
     shared, formats, mac = ctx
     row: list[str] = []
     filled = False
     used = 0
-    parent: ET.Element | None = None
-    for event, el in _stream(z, part):
-        name = _local(el.tag)
+    for event, el in elements(z, part, room, frozenset({"c"})):
+        name = local(el.tag)
         if event == "start":
-            if name == "sheetData":
-                parent = el
-            elif name == "row":
+            if name == "row":
                 row, filled = [], False
             continue
         if name == "c":
@@ -286,19 +267,16 @@ def _read(
                 if text.strip():
                     row += [""] * (col - len(row))
                     del row[col:]
-                    row.append(" ".join(text.split()))
+                    row.append(" ".join(text[:MAX_CELL].split()))
                     filled = True
             elif not filled:
-                filled = any(_local(x.tag) in {"v", "is", "f"} for x in el)
-            el.clear()
+                filled = any(local(x.tag) in {"v", "is", "f"} for x in el)
         elif name == "row":
             if filled:
                 sheet.total += 1
                 if used < budget:
                     sheet.rows.append(row)
                     used += sum(len(c) + 3 for c in row)
-            if parent is not None:
-                parent.clear()
 
 
 def read(data: bytes, *, budget: int = 1_000_000) -> list[Sheet]:
@@ -322,26 +300,29 @@ def read(data: bytes, *, budget: int = 1_000_000) -> list[Sheet]:
         if sum(i.file_size for i in z.infolist()) > MAX_UNPACKED:
             raise Unreadable("the file is too large once unpacked")
         names = set(z.namelist())
+        room = Budget(MAX_UNPACKED)  # the sizes above are what the file says of itself
         targets = {}
-        for event, el in _stream(z, "xl/_rels/workbook.xml.rels"):
-            if event == "start" and _local(el.tag) == "Relationship":
+        for event, el in elements(z, "xl/_rels/workbook.xml.rels", room):
+            if event == "start" and local(el.tag) == "Relationship":
                 path = el.get("Target") or ""
                 targets[el.get("Id")] = path.lstrip("/") if path.startswith("/") else f"xl/{path}"
         mac = False
         found: list[tuple[Sheet, str]] = []
-        for event, el in _stream(z, "xl/workbook.xml"):
+        for event, el in elements(z, "xl/workbook.xml", room):
             if event != "start":
                 continue
-            if _local(el.tag) == "workbookPr":
+            if local(el.tag) == "workbookPr":
                 mac = el.get("date1904") in {"1", "true"}
-            elif _local(el.tag) == "sheet":
+            elif local(el.tag) == "sheet":
                 part = targets.get(el.get(_REL) or el.get(_STRICT_REL))
                 if part in names and "/worksheets/" in str(part):
                     hidden = el.get("state") in {"hidden", "veryHidden"}
                     found.append((Sheet(el.get("name") or "", hidden=hidden), str(part)))
-        ctx = (_texts(z, names), _formats(z, names), mac)
+        if len({part for _, part in found}) < len(found):
+            raise Unreadable("the file is damaged")  # two sheets never share a part
+        ctx = (_texts(z, names, room), _formats(z, names, room), mac)
         for sheet, part in found[:MAX_SHEETS]:
-            _read(z, part, sheet, budget, ctx)
+            _read(z, part, sheet, budget, ctx, room)
     return [s for s, _ in found[:MAX_SHEETS]]
 
 

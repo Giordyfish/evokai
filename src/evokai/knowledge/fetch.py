@@ -21,6 +21,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
+from evokai.core import outbound
 from evokai.core.errors import BadRequest
 
 MAX_REDIRECTS = 3
@@ -67,16 +68,9 @@ def public(ip: str) -> bool:
     """Whether an address is a public one.
 
     Returns:
-        False for loopback, private, link-local, shared, multicast, reserved and unspecified
-        addresses (and IPv4 addresses mapped into IPv6 are judged as IPv4).
+        As ``evokai.core.outbound.is_public``.
     """
-    try:
-        addr = ipaddress.ip_address(ip.split("%", 1)[0])
-    except ValueError:
-        return False
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        addr = addr.ipv4_mapped
-    return addr.is_global and not addr.is_multicast
+    return outbound.is_public(ip)
 
 
 def domain_allowed(host: str, allow: list[str]) -> bool:
