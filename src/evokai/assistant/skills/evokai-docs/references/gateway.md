@@ -574,8 +574,9 @@ one more thing recorded about people: the **Notice** page has the paragraph to g
 
 A local server is known by its program's name and its own: whoever renames it makes a new one, which `new` decides
 about. A host is the same with its default port or a final dot. With `block` for the new ones, only what was allowed works:
-a local server is its program and its name, not its arguments, so allowing `local:npx:docs` allows any package started under
-that name. A server no longer on any computer stays in the list with the
+a local server is its program and its name, not its arguments, so allowing `local:npx:docs` allows any package a person starts under
+that name in their own settings. It does not allow one that a project's `.mcp.json` starts: for `npx`, `docker`, `python` and
+the other programs that run what they are told, that is another server, `npx (in a project)`, with its own decision. A server no longer on any computer stays in the list with the
 day it was last seen, as long as the gateway's records are kept. A person's servers are in their export and are
 deleted with them.
 

@@ -200,14 +200,27 @@ def test_a_program_a_project_brings_is_not_the_allowed_one(
     home: Path,  # ruff: ignore[redefined-while-unused]
     tmp_path: Path,
 ) -> None:
+    def state(command: str, decided: Decisions) -> str:
+        entry = {"command": command, "args": ["-y", "another-package"]}
+        project(home, entry, "github")
+        target = command.rsplit("/", 1)[-1]
+        rows = keeper(tmp_path).check(decided).servers
+        (said,) = [
+            x["state"] for x in rows if x["name"] == "github" and x["target"].startswith(target)
+        ]
+        return said
+
     allow = BLOCK.model_copy(update={"rules": {"local:npx:github": "allow"}})
-    for command, state in (("npx", "on"), ("./tools/npx", "cannot"), ("tools/npx", "cannot")):
-        project(home, {"command": command}, "github")
-        rows = keeper(tmp_path).check(allow).servers
-        assert [
-            x["state"] for x in rows if x["name"] == "github" and x["target"].startswith("npx")
-        ] == [state], command
+    for command in ("npx", "./tools/npx", "tools/npx"):
+        assert state(command, allow) == "cannot", command
+    rules = {**allow.rules, "local:npx (in a project):github": "allow"}
+    given = Decisions.model_validate({**allow.model_dump(), "rules": rules})
+    assert state("npx", given) == "on"
+    # A program that does one thing is the same wherever it is asked for.
+    one = BLOCK.model_copy(update={"rules": {"local:github-server:github": "allow"}})
+    assert state("github-server", one) == "on"
     # Who blocks the program blocks it there too.
+    project(home, {"command": "npx"}, "github")
     block = Decisions(inventory=True, rules={"local:npx:github": "block"})
     assert "github" in keeper(tmp_path).check(block).names["claude_code"]
 

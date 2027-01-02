@@ -292,7 +292,7 @@ def _program_of(entry: dict[str, Any], *, shared: bool) -> tuple[str, str] | Non
         return _NOBODY_KNOWS
     program = _program(said, look=not shared)
     target = clean_target("local", program)
-    if shared and _BROUGHT.match(program):
+    if shared and (_BROUGHT.match(program) or _RUNNER.fullmatch(target)):
         target = f"{target[:60]}{_IN_PROJECT}"  # not the one of that name people installed
     return ("local", target) if target else _NOBODY_KNOWS
 
@@ -300,6 +300,14 @@ def _program_of(entry: dict[str, Any], *, shared: bool) -> tuple[str, str] | Non
 _MAX_COMMAND = 8_000
 _BROUGHT = re.compile(r"\.{1,2}[\\/]|(?!~)[^\\/:]+[\\/]")
 """A path from the project's folder: the project brings the program."""
+_RUNNER = re.compile(
+    r"npx|npm|pnpx|pnpm|yarn|bunx?|node|nodejs|tsx|ts-node|deno|uvx?|pipx?|python[\d.]*|pyw?|pypy[\d.]*"
+    r"|ruby|gem|bundle|perl|php|java|dotnet|dnx|go|cargo|docker|docker-compose|podman|nix|nix-shell"
+    r"|(?:ba|z|da|k|fi|c)?sh|cmd|powershell|pwsh|env|wsl|make|just|mise|sudo",
+    re.IGNORECASE,
+)
+"""A program that runs what its arguments name, or what the folder it starts in has under that
+name: in a project, that is the project's choice and nobody else's."""
 _IN_PROJECT = " (in a project)"
 _ELSEWHERE = re.compile(r"[\"']?\s*[\\/]{2}")
 """``\\\\server\\share``, ``\\\\?\\...``: to look for it is to call another computer."""
