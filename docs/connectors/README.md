@@ -81,6 +81,10 @@ A connector's configuration names environment variables; the operator decides wh
   configuration saved through the admin API (the console, `PUT /v1/admin/mcp-servers/{name}`) may name only listed
   variables, and with an empty list none. Once the list is set, a connector reads nothing else at run time either,
   whichever way its configuration was saved.
+- **Say whose each variable is** when the deployment has several applications: `crm:CRM_API_KEY` is only for the
+  application `crm` (checked when a connector is saved), and `crm:CRM_API_KEY@api.crm.example` also goes only to that
+  host (the OpenAPI and IMAP connectors, whose host is in their configuration; checked at every call). A plain name can
+  be used by every operator of every application, and sent to any host their connector names.
 - **Reserved variables are never given**, whatever the list says: Evokai's own settings and keys (`EVOKAI_*`), cloud
   credentials (`AWS_*`, `AZURE_*`, `ARM_*`, `MSI_*`, `IDENTITY_*`, `ECS_*`, `GOOGLE_APPLICATION_CREDENTIALS`), model
   and speech providers' keys (`OPENAI_*`, `ANTHROPIC_*`, `GEMINI_*`, `MISTRAL_*`, `HF_*`, `ELEVENLABS_*`, ...),

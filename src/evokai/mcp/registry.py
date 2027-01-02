@@ -25,6 +25,7 @@ import httpx
 
 from evokai import environments
 from evokai.agents.definitions import AgentDef
+from evokai.assistant.delegation import is_delegation
 from evokai.core.errors import AppError, ConfigError
 from evokai.core.security import Keyring
 from evokai.core.util import TtlCache, new_id, utcnow
@@ -211,7 +212,7 @@ class McpRegistry:
         self.keyring = keyring
         self.shared = shared
         self._servers: TtlCache[str, list[m.McpServerRecord]] = TtlCache(200, 30)
-        self._clients: TtlCache[tuple[str, str], McpClient] = TtlCache(1_000, 300)
+        self._clients: TtlCache[tuple[str, str, str], McpClient] = TtlCache(1_000, 300)
         self._tools: TtlCache[tuple[str, ...], list[McpTool]] = TtlCache(1_000, TOOLS_TTL)
         self.announce: Callable[[str], None] | None = None
         """Tells the other instances that an application's servers changed."""
@@ -313,13 +314,17 @@ class McpRegistry:
         if server.auth == "forward_user":
             if not credential:
                 raise ConfigError(f"MCP server {server.name}: no end-user credential in session")
+            if is_delegation(credential) and server.url != self.own_url:
+                # A console user's delegation is for Evokai's own admin server. The address is
+                # looked at here, when it is used: it may have changed since the session began.
+                raise ConfigError(f"MCP server {server.name}: this credential is for another one")
             headers["Authorization"] = f"Bearer {credential}"
         elif server.auth == "secret":
             secret = self.keyring.decrypt(server.secret_encrypted or "")
             if not secret:
                 raise ConfigError(f"MCP server {server.name}: secret missing or unreadable")
             headers["Authorization"] = f"Bearer {secret}"
-        key = (server.id, _h(headers.get("Authorization", "")))
+        key = (server.id, _h(headers.get("Authorization", "")), server.url)
         client = self._clients.get(key)
         if client is None:
             client = McpClient(

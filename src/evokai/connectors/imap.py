@@ -13,12 +13,15 @@ as their category, answered with a draft appended to ``drafts_folder``, and forw
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import email
 import email.policy
 import email.utils
 import hashlib
 import imaplib
 import re
+import socket
+import threading
 import time
 import unicodedata
 from collections.abc import Callable
@@ -138,11 +141,65 @@ Factory = Callable[["ImapConfig"], Any]
 """Opens a connection (tests pass a fake with the same methods as imaplib.IMAP4)."""
 
 
+SESSION_SECONDS = 180
+"""The longest a connection stays open. ``timeout_seconds`` starts again at every byte received, so
+alone it never ends a server that sends one now and then."""
+
+
+class _Limited:
+    """What makes an ``imaplib`` connection end at a given time, its greeting included."""
+
+    _timer: threading.Timer | None = None
+
+    def _limit(self, sock: socket.socket) -> socket.socket:
+        # A copy: wrapping the socket in TLS takes the first one's place.
+        held = sock.dup()
+
+        def end() -> None:
+            with contextlib.suppress(OSError):
+                held.shutdown(socket.SHUT_RDWR)
+
+        self._timer = threading.Timer(SESSION_SECONDS, end)
+        self._timer.daemon = True
+        self._timer.start()
+        self._held = held
+        return sock
+
+    def _free(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._held.close()
+            self._timer = None
+
+
+class _Plain(_Limited, imaplib.IMAP4):
+    def _create_socket(self, timeout: float | None) -> socket.socket:
+        return self._limit(super()._create_socket(timeout))  # ty: ignore[missing-attribute]
+
+    def shutdown(self) -> None:
+        self._free()
+        super().shutdown()
+
+
+class _Tls(_Limited, imaplib.IMAP4_SSL):
+    def _create_socket(self, timeout: float | None) -> socket.socket:
+        sock = self._limit(imaplib.IMAP4._create_socket(self, timeout))  # ty: ignore[missing-attribute]
+        try:
+            return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
+        except BaseException:
+            self._free()
+            raise
+
+    def shutdown(self) -> None:
+        self._free()
+        super().shutdown()
+
+
 def _connect(cfg: ImapConfig) -> Any:
-    cls = imaplib.IMAP4_SSL if cfg.ssl else imaplib.IMAP4
+    cls = _Tls if cfg.ssl else _Plain
     conn = cls(cfg.host, cfg.port, timeout=cfg.timeout_seconds)
-    user = cfg.username or secret(cfg.username_env, "IMAP connector")
-    conn.login(user, secret(cfg.password_env, "IMAP connector"))
+    user = cfg.username or secret(cfg.username_env, "IMAP connector", host=cfg.host)
+    conn.login(user, secret(cfg.password_env, "IMAP connector", host=cfg.host))
     return conn
 
 

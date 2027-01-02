@@ -496,6 +496,7 @@ class KnowledgeService:
         if doc.source_kind == "connector":
             server, _, ref = doc.source.partition(":")
             conn = await self.connector(doc.application_id, server)
+            conn.max_file_bytes = self.max_bytes
             try:
                 name, mime, data = await conn.download(ref)
             finally:

@@ -26,8 +26,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import Any, ClassVar
 
+import httpx
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from evokai.core import outbound
 from evokai.core.errors import BadRequest, ConfigError
 from evokai.mcp.client import McpTool, ToolResult
 
@@ -38,6 +40,41 @@ SECRET_KEY = re.compile(
 )
 """A configuration key that names a secret: only its ``_env`` form is accepted."""
 MAX_RESULT_CHARS = 12_000
+MAX_FILE_BYTES = 50_000_000
+"""The longest answer of a system, a file it gives included."""
+
+
+async def fetch(
+    http: httpx.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    max_bytes: int = MAX_FILE_BYTES,
+    **kwargs: Any,
+) -> httpx.Response:
+    """A request whose answer is read up to a size (``evokai.core.outbound.read``).
+
+    Args:
+        http: The client.
+        method: The method.
+        url: The address, of a system the connector itself knows.
+        max_bytes: The longest answer.
+        **kwargs: As ``httpx.AsyncClient.request``.
+
+    Returns:
+        The response.
+
+    Raises:
+        BadRequest: It is longer (``too_large``).
+    """
+    follow = bool(kwargs.pop("follow_redirects", False))
+    request = http.build_request(method, url, **kwargs)
+    try:
+        return await outbound.read(http, request, max_bytes=max_bytes, follow_redirects=follow)
+    except outbound.AnswerTooLong as e:
+        raise BadRequest(
+            f"The file is larger than {max_bytes // 1_000_000} MB.", code="too_large"
+        ) from e
 
 
 def plaintext_secrets(config: Any, path: str = "") -> list[str]:
@@ -137,11 +174,45 @@ def reserved_env(name: str) -> bool:
     return any(upper.startswith(p) for p in RESERVED_ENV_PREFIXES)
 
 
-def _listed(name: str, allow: list[str]) -> bool:
-    return any(fnmatch.fnmatchcase(name, pattern.strip()) for pattern in allow if pattern.strip())
+ANYWHERE = "*"
+"""The host of a check made before it is known where a secret goes."""
 
 
-def env_refusal(name: str, allow: list[str], *, listed_only: bool) -> str | None:
+def env_listed(
+    name: str, allow: list[str], *, application: str | None = None, host: str | None = ANYWHERE
+) -> bool:
+    """Whether a list of environment variables has one.
+
+    Args:
+        name: The variable.
+        allow: Entries ``[application:]NAME[@host]``, where the name may be a pattern.
+        application: The slug of the application that names it; None when it is not known here.
+        host: Where its value goes; None when that is nowhere a list can name.
+
+    Returns:
+        True when an entry allows it.
+    """
+    for entry in allow:
+        rest, _, where = entry.strip().partition("@")
+        owner, colon, pattern = rest.rpartition(":")
+        if not pattern or not fnmatch.fnmatchcase(name, pattern):
+            continue
+        if colon and application is not None and owner != application:
+            continue
+        if where and host != ANYWHERE and (host or "").lower() != where.lower():
+            continue
+        return True
+    return False
+
+
+def env_refusal(
+    name: str,
+    allow: list[str],
+    *,
+    listed_only: bool,
+    application: str | None = None,
+    host: str | None = ANYWHERE,
+) -> str | None:
     """Why a connector may not read an environment variable, if it may not.
 
     Args:
@@ -149,6 +220,8 @@ def env_refusal(name: str, allow: list[str], *, listed_only: bool) -> str | None
         allow: ``EVOKAI_CONNECTOR_SECRET_ENVS`` (names, or patterns such as ``CRM_*``).
         listed_only: Refuse a name the list does not have even when the list is empty (a
             configuration saved through the admin API).
+        application: The application's slug, when it is known.
+        host: Where its value goes, when it is known.
 
     Returns:
         The reason, or None when it may.
@@ -157,8 +230,9 @@ def env_refusal(name: str, allow: list[str], *, listed_only: bool) -> str | None
         return f"{name!r} is not an environment variable name"
     if reserved_env(name):
         return f"{name} is reserved to the deployment and never given to a connector"
-    if (allow or listed_only) and not _listed(name, allow):
-        return f"{name} is not in EVOKAI_CONNECTOR_SECRET_ENVS"
+    if (allow or listed_only) and not env_listed(name, allow, application=application, host=host):
+        where = " for this application or address" if env_listed(name, allow) else ""
+        return f"{name} is not in EVOKAI_CONNECTOR_SECRET_ENVS{where}"
     return None
 
 
@@ -181,14 +255,24 @@ def env_names(config: Any) -> list[str]:
     return found
 
 
-def check_env_names(config: Any, allow: list[str], *, listed_only: bool) -> None:
+def check_env_names(
+    config: Any, allow: list[str], *, listed_only: bool, application: str | None = None
+) -> None:
     """Refuse a configuration that names an environment variable a connector may not read.
+
+    Args:
+        config: The configuration.
+        allow: ``EVOKAI_CONNECTOR_SECRET_ENVS``.
+        listed_only: As for ``env_refusal``.
+        application: The slug of the application it is saved for.
 
     Raises:
         BadRequest: With every refused name and why (``connector_env``).
     """
     problems = [
-        r for n in env_names(config) if (r := env_refusal(n, allow, listed_only=listed_only))
+        r
+        for n in env_names(config)
+        if (r := env_refusal(n, allow, listed_only=listed_only, application=application))
     ]
     if problems:
         raise BadRequest(
@@ -198,11 +282,16 @@ def check_env_names(config: Any, allow: list[str], *, listed_only: bool) -> None
         )
 
 
-def secret(name: str | None, what: str) -> str:
+def secret(name: str | None, what: str, *, host: str | None = None) -> str:
     """A secret from the environment variable a configuration names.
 
     The variable must not be reserved to the deployment (``RESERVED_ENV_PREFIXES``) and, when the
     operator set ``EVOKAI_CONNECTOR_SECRET_ENVS``, must be on it.
+
+    Args:
+        name: The variable.
+        what: Names the connector in a refusal.
+        host: The host the value is sent to, when the configuration chooses it.
 
     Returns:
         The value.
@@ -211,7 +300,7 @@ def secret(name: str | None, what: str) -> str:
         ConfigError: No variable named, one a connector may not read, or it is empty.
     """
     allow = allowed_envs()
-    if name and (why := env_refusal(name, allow, listed_only=False)):
+    if name and (why := env_refusal(name, allow, listed_only=False, host=host)):
         raise ConfigError(f"{what}: {why}")
     value = os.environ.get(name or "", "") if name else ""
     if not value:
@@ -287,6 +376,8 @@ class Connector(ABC):
     kind: ClassVar[str]
     title: ClassVar[str]
     Config: ClassVar[type[ConnectorConfig]]
+    max_file_bytes: int = MAX_FILE_BYTES
+    """The longest file it downloads (a knowledge base sets its own limit)."""
 
     def __init__(self, name: str, config: ConnectorConfig) -> None:
         """Bind the connector to its configuration.
