@@ -56,6 +56,11 @@ NOT_LEARNED = frozenset({"attribute"})
 EXTRA_TYPES = tuple(EXTRA_LABELS)
 NONE = "none"
 """In ``pii.model.fields``: the field is left as written."""
+LIKELY = "credential?"
+"""A field whose name is often a credential's (``token``, ``client_secret``) and as often a count or
+a setting of a program: its value decides."""
+CODE = "credential code?"
+"""The same for a few digits (``pin``, ``cvv``)."""
 PRODUCT = ("Evokai", "Evokai Desktop")
 """The product's own names, never hidden, however they are joined (``evokai-desktop``)."""
 
@@ -576,7 +581,7 @@ class Fields:
                 return kind
         kind = DEFAULT_FIELDS.get(key)
         if kind is None and "credential" in self._types and credentials.is_credential(key):
-            kind = "credential"
+            return CODE if _DIGITS.search(key) else LIKELY
         return kind if kind in self._types else None
 
     def _named(self, name: str, tool: str | None) -> bool:
@@ -818,6 +823,14 @@ def _value(view: View, start: int, end: int, kind: str, *, cell: bool = False) -
         view = view.decoded(_TWICE, lambda q: q[0]) if cell else unescaped(view)
         start, end = 0, len(view.text)
     text = view.text
+    if kind in (LIKELY, CODE):
+        quoted = raw[:1] in ('"', "'")
+        if not (
+            looks_made(text[start:end])
+            or (kind == CODE and quoted and _PIN.fullmatch(text, start, end))
+        ):
+            return []
+        kind = "credential"
     while start < end and (text[start].isspace() or text[start] in "*_`"):
         start += 1
     while end > start and (text[end - 1].isspace() or text[end - 1] in "*_`"):
@@ -827,6 +840,26 @@ def _value(view: View, start: int, end: int, kind: str, *, cell: bool = False) -
     if kind == "birth_date" and not any(c.isdigit() for c in text[start:end]):
         return []  # the name of a type or of a column
     return [view.span(start, end, kind)]
+
+
+_DIGITS = re.compile(r"(?:^|_)(?:pin|otp|totp|cvv|cvc)(?:_|$)")
+_PIN = re.compile(r"\d{3,8}")
+_MADE = re.compile(r"[A-Za-z0-9+/=_~-]{12,4096}")
+_RUNS = re.compile(r"[A-Za-z0-9]{8,}")
+_TURNS = re.compile(r"(?<=\d)(?=[A-Za-z])|(?<=[A-Za-z])(?=\d)")
+
+
+def looks_made(value: str) -> bool:
+    """Whether a value looks drawn at random, as a key is, and not written by somebody.
+
+    Returns:
+        True for ``k3Jf9sLq0ZpXw2``, False for ``4096``, ``conversationId``, ``settings.key`` and
+        ``my-token-v2``.
+    """
+    value = value.strip(" \t*`")
+    return _MADE.fullmatch(value) is not None and any(
+        len(_TURNS.findall(run)) >= 3 for run in _RUNS.findall(value)
+    )
 
 
 _NUMBER = re.compile(r"\s*(?:0x[0-9A-Fa-f]+|\d+)\s*")

@@ -325,8 +325,9 @@ class _Lines:
             while i < len(words) and _ASSIGN.match(words[i]):
                 name, _, value = words[i].partition("=")
                 values.append(value)
+                said = out.set.setdefault(name.rstrip("+"), [])
                 if not words[i].moving:
-                    out.set.setdefault(name.rstrip("+"), []).append(value)
+                    said.append(value)
                 i += 1
             if i in seen or i >= len(words):
                 continue
@@ -705,6 +706,25 @@ def _host(address: str) -> str:
     return host if host and not re.search(r"[${}]", host) else f"?{address[:80]}"
 
 
+_PORT_SAID = re.compile(
+    r"([a-z][a-z0-9+.-]{0,30}://[^/?#@\s$`{}]+:)\$(?:\{(\w*port\w*)\}|(\w*port\w*))(?=[/?#]|$)",
+    re.I,
+)
+
+
+def _with_its_port(address: str, known: dict[str, list[str]]) -> str:
+    """An address whose port is a variable (``http://localhost:$PORT/health``).
+
+    Returns:
+        It with a port, when the line does not give the variable something that is no number.
+    """
+    m = _PORT_SAID.match(address)
+    said = known.get(m[2] or m[3], ["1"]) if m else []
+    if m is None or not said or any(not v.isdecimal() for v in said):
+        return address
+    return f"{m[1]}1{address[m.end() :]}"
+
+
 def _reached(c: Command, whole: bool, known: dict[str, list[str]]) -> Iterator[str]:
     """The hosts a command names.
 
@@ -722,7 +742,7 @@ def _reached(c: Command, whole: bool, known: dict[str, list[str]]) -> Iterator[s
         texts.append(c.stdin)
     for t in texts:
         if "://" in t:
-            yield from (_host(u) for u in _ADDRESS.findall(t))
+            yield from (_host(_with_its_port(u, known)) for u in _ADDRESS.findall(t))
             if _ADDRESS.match(t) and "\\" in t.partition("?")[0]:
                 yield f"?{t[:80]}"
         if "@" in t:

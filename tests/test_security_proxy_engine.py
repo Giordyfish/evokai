@@ -126,7 +126,9 @@ async def test_another_spelling_of_a_path_is_the_same_path(
 ) -> None:
     async with stack(tmp_path) as s:
         said = await _ask(s, API, _post(path))
-        assert (answer in said or b" 400 " in said.split(b"\r\n")[0]) and not _sent(s)
+        plainly = "//" in path  # a base address that ends in «/» is no trick
+        assert answer in said or (not plainly and b" 400 " in said.split(b"\r\n")[0])
+        assert not _sent(s)
 
 
 def test_a_path_is_written_in_one_way() -> None:

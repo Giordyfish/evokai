@@ -259,9 +259,9 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
     def leave() -> None:
         """Have somebody ready to answer on this port the moment this service does no more."""
         if not leaving.is_set():
-            leaving.set()
             try:
                 if said := _straight(home, sock if sock and sock.fileno() >= 0 else None):
+                    leaving.set()  # not before: one that stood in until now may still be there
                     away.append(said)
             except Exception:
                 logging.getLogger("evokai.desktop").exception("sessions_left_without_a_way")
@@ -347,12 +347,12 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
             straight.end(home)
             sock = profile.bind(port)
         server.run(sockets=[sock])
-        if server.started:
-            leave()
+        leave()
         return 0 if server.started else 1
     except Exception as e:
         logging.getLogger("evokai.desktop").exception("not_started")
         window.say("failed", reason=f"{type(e).__name__}: {e}"[:300])
+        leave()
         if not window.there:
             raise
         return 1

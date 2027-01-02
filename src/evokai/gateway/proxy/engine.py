@@ -481,6 +481,11 @@ class EvokaiAddon:
         path = catalogue.canonical_path(raw)
         plain = path == raw
         adapter = self.proxy.adapter(r.method, host, path) if path is not None else None
+        if path is not None and not plain and path == catalogue.one_slash(raw):
+            if self.proxy.adapter(r.method, host, raw) is not adapter:
+                # A base address that ends in «/»: what is checked is what is sent.
+                r.path = path + r.path[len(raw) :]
+                raw, plain = path, True
         if path is None or (not plain and self.proxy.adapter(r.method, host, raw) is not adapter):
             # A server may read it as one path or as the other: what is checked would not be it.
             log.info("proxy_path_refused", extra={"host": host})

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from evokai.gateway import levels, scan
-from evokai.guard import context, pii, secrets, source, text, tokens, written
+from evokai.guard import context, extras, pii, secrets, source, text, tokens, written
 from evokai.guard.extras import Extras, Learned, by_rules, free_text
 from evokai.guard.written import Span, View
 
@@ -98,6 +98,7 @@ def _both(text: str) -> tuple[set[str], set[str]]:
         ('{"password": "hunter2hunter2"}', 'password": "hunter2hunter2'),
         ("{'api_key': 'qwertyuiop123'}", "api_key': 'qwertyuiop123"),
         ("DB_PASSWORD=hunter2hunter2", "PASSWORD=hunter2hunter2"),
+        ('{"password": "Hunter2!x marks"}', "Hunter2!x"),
         ("password_prod: hunter2hunter2", "password_prod: hunter2hunter2"),
         (f'{{"SecretAccessKey": "{KEY}"}}', f'SecretAccessKey": "{KEY}'),
         ("redis://:hunter2@db.example.com", "redis://:hunter2@"),
@@ -123,6 +124,21 @@ def test_a_pgp_key_is_a_key() -> None:
         'const body = { "password": form.password, "token": state.token };',
         '{"password": {"type": "string"}, "secret": "str"}',
         "password_field: first_name",
+        "  id-token: write",
+        "GH_TOKEN: ${{ github.token }}",
+        "tokens: int = 0",
+        "secrets: inherit",
+        "api_key: ${EVOKAI_API_KEY:-}",
+        '{"usage": {"input_tokens": 1234, "cache_read_tokens": 99}}',
+        "Remaining tokens: 180000",
+        "max_tokens: 4096, pin: 7",
+        "secrets: conversationId",
+        "token: my-token-v2-name",
+        "| Token | Use |\n|---|---|\n| colour-primary | the brand |\n| spacing-4 | gaps |",
+        '{"api_key": api_key, "password": password}',
+        "{'password': request.form['password'], 'next': url}",
+        'payload = {"client_secret": password, "secret": get_secret(name)}',
+        "  'password': 'Password',\n  'secret': 'Passwords and keys are hidden',",
         "0.123,0.4532,0.99182736455463728",
         "created_at,1767312000000,1767312000123",
     ],
@@ -245,3 +261,40 @@ def test_an_unknown_tool_gets_every_strict_rule() -> None:
     assert said.max_chars == 20
     assert said.hosts == ["a.example"]
     assert "abuse.rate" not in (said.controls or {})
+
+
+@pytest.mark.parametrize(
+    ("text", "value"),
+    [
+        ('{"client_secret": "k3Jf9sLq0ZpXw2"}', "k3Jf9sLq0ZpXw2"),
+        ('{"access_token": "b7c1e09a4d2f5b6c"}', "b7c1e09a4d2f5b6c"),
+        ("session_token: 9fK2mQ7xT4vB1nL8", "9fK2mQ7xT4vB1nL8"),
+        ('{"cvv": "123", "otp": "482913"}', "482913"),
+        ("| user | token |\n|---|---|\n| a | 9fK2mQ7xT4vB1nL8 |", "9fK2mQ7xT4vB1nL8"),
+    ],
+)
+def test_a_key_under_a_credential_s_name_is_found(text: str, value: str) -> None:
+    found = extras.Fields(None, frozenset({"credential"})).find(text)
+    assert value in [s.value for s, _ in found]
+
+
+def test_the_addresses_of_a_long_text_take_no_time() -> None:
+    text = "def read_the_value(self, name): return self.values[name]\n" * 100_000
+    start = time.perf_counter()
+    assert scan.find_pii(f"{text}olivia@example.com", {"email"}) == {"email": 1}
+    assert time.perf_counter() - start < 0.4
+
+
+@pytest.mark.parametrize(
+    ("text", "n"),
+    [
+        ("a@example.com b@example.org", 2),
+        ("x" * 65 + "@example.com", 0),
+        ("人" * 70 + "@example.com", 1),
+        ("a@example.com@example.org", 1),
+        ("@" * 5_000, 0),
+        ("è.neri+1@example.com", 1),
+    ],
+)
+def test_addresses_are_counted_from_their_sign(text: str, n: int) -> None:
+    assert scan.find_pii(text, {"email"}).get("email", 0) == n

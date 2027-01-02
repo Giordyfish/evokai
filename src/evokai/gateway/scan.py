@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from functools import cache
 
 import re2
+import regex
 
 from evokai.guard import pii, source
 from evokai.guard import secrets as guard_secrets
@@ -327,12 +328,45 @@ class _Starts:
         return len(self.data) + 1 if j < 0 else j + 1
 
 
+_DOMAIN = _compile(r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
+_MAILBOX = regex.compile(r"[\pL\pN\pM_.+-]{1,65}\Z")
+LOCAL = 64
+"""Characters before the ``@`` of an address."""
+
+
+def _addresses(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
+    """The e-mail addresses, each looked for from its ``@``: a text has few, and many letters.
+
+    Yields:
+        (start, end) byte offsets.
+    """
+    pos, at = 0, data.find(b"@")
+    while at >= 0:
+        near = max(pos, at - 4 * (LOCAL + 1))
+        said = _MAILBOX.search(data[near:at].decode("utf-8", "ignore"))
+        m = _DOMAIN.match(data, at) if said else None
+        if said and m:
+            name = said[0]
+            if len(name) > LOCAL:
+                # Right after a letter of another script one may begin; inside an ASCII name, no.
+                name = name[1:]
+                while name and ord(said[0][-len(name) - 1]) in d.not_before:
+                    name = name[1:]
+            start, pos = at - len(name.encode()), m.end()
+            if name and (d.valid is None or d.valid(data[start:pos])):
+                yield start, pos
+        at = data.find(b"@", max(pos, at + 1))
+
+
 def _matches(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
     """Every match of a detector, with its boundaries and checksum checked, in a linear scan.
 
     Yields:
         (start, end) byte offsets.
     """
+    if d.type == "email":
+        yield from _addresses(d, data)
+        return
     pos, n = 0, len(data)
     starts = _Starts(data, d.not_before)
     while pos <= n:

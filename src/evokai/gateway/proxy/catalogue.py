@@ -54,6 +54,15 @@ def canonical_host(host: str) -> str:
     return host.lower().removesuffix(".")
 
 
+def one_slash(path: str) -> str:
+    """A path with each row of slashes written as one.
+
+    Returns:
+        It.
+    """
+    return _SLASHES.sub("/", path)
+
+
 def canonical_path(path: str) -> str | None:
     """The one way a path is written, as the server that gets it may read it.
 
