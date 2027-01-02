@@ -209,9 +209,14 @@ def _around(data: bytes, start: int, end: int) -> tuple[str, str]:
 
 
 def _not_of_somebody(data: bytes, start: int, end: int) -> bool:
-    value = data[start:end].decode("latin-1")
-    if sum(c.isdigit() for c in value) != 11:
-        return not pii.card_number(value)
+    raw = data[start:end]
+    # A long row of numbers is read again at each of its spaces: count first, check after.
+    digits = len(raw) - raw.count(b" ") - raw.count(b"-") - 2 * (raw[0] in b"Ii")
+    if digits != pii.VAT_DIGITS:
+        if digits < pii.CARD_DIGITS or raw[:1].decode("latin-1") in pii.NO_CARD:
+            return True
+        return not pii.card_number(raw.decode("latin-1"))
+    value = raw.decode("latin-1")
     before, after = _around(data, start, end)
     return not pii.vat_number(before, value, after)
 
@@ -347,8 +352,8 @@ def _matches(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
             (
                 e
                 for e in _ends(d, data, start, end)
-                if _ends_ok(d, data, start, end, e)
-                and not (d.parts and d.refused and d.refused(data, start, e))
+                if not (d.parts and d.refused and d.refused(data, start, e))
+                and _ends_ok(d, data, start, end, e)
             ),
             None,
         )

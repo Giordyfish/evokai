@@ -715,7 +715,7 @@ def _telling(kind: str, name: str) -> bool:
     )
 
 
-_MEMBER = re.compile(r"\s*[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+\s*[\])};,]*\s*")
+_MEMBER = re.compile(r"\s*[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$][\w$]*)+\s*+[\])};,]*+\s*+")
 _SENTENCE = 6
 """Words from which what follows «Password:» is a sentence about it."""
 _SMALL = re.compile(
