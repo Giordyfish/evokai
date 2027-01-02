@@ -203,6 +203,7 @@ export const en = {
   'login.sso.not_configured': 'Single sign-on is not configured.',
   'login.sso.refused': 'The sign-in was refused.',
   'login.expiredLink': 'This sign-in link has expired. Sign in with the key.',
+  'login.otherPerson': 'You are signed in as somebody else in this browser. Reload the page to go on as them, or sign out there and open the link again.',
   'login.badKey': 'That key was not accepted. Use an admin key of the application, or the operator key.',
   'login.mageAlt': 'Evokai, a small mage in a violet hat',
   'login.withSso': 'Sign in with your account, or with an admin key',

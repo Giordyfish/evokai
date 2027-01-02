@@ -74,16 +74,15 @@ READ_ONLY_POSTS: frozenset[str] = frozenset({
     "/v1/admin/knowledge/{name}/search",
     "/v1/admin/workflows/validate",
     "/v1/admin/workflows/approvals/{approval_id}/preview",
-    "/v1/admin/agents/{agent}/try",
     "/v1/console/assistant/session",
     "/v1/console/assistant/privacy",
     "/v1/admin/policy/tests/run",
     "/v1/admin/settings/preview",
     "/v1/admin/rule-sets/{set_id}/preview",
 })
-"""POST routes that change nothing of the application (they parse what they are sent, open the
-console assistant's own session, which acts with the caller's role, or try an agent in a
-conversation that keeps nothing, where changes stop at their confirmation)."""
+"""POST routes that change nothing of the application (they parse what they are sent, or open the
+console assistant's own session, which acts with the caller's role). Trying an agent is not one: it
+spends the application's money, with its servers' secrets."""
 
 
 def at_least(role: str | None, needed: str) -> bool:

@@ -262,7 +262,7 @@ async def console(env: Env, roles: dict[str, str], sub: str) -> str:
 
     from evokai.identity.console import ConsoleLogin, issue
 
-    user = await env.svc.store.console_users.signed_in(
+    user = await env.person(
         "https://idp.example",
         sub,
         f"{sub}@example.com",

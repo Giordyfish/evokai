@@ -58,7 +58,7 @@ async def _console(request: Request) -> AppPrincipal | None:
     value = request.cookies.get(console.COOKIE)
     if not value:
         return None
-    if request.headers.get(console.HEADER) != "1":
+    if not request.headers.get(console.HEADER):
         raise Forbidden("Invalid console request.", code="console_header")
     svc = services(request)
     login = await console_login(request)
@@ -158,15 +158,18 @@ async def console_login(request: Request) -> console.ConsoleLogin:
     value = request.cookies.get(console.COOKIE)
     if not value:
         raise Unauthorized()
-    if request.headers.get(console.HEADER) != "1":
+    if not request.headers.get(console.HEADER):
         raise Forbidden("Invalid console request.", code="console_header")
     svc = services(request)
     login = console.read(svc.keyring, value)
+    header = request.headers.get(console.HEADER)
+    if not console.from_its_page(login, header, desktop=svc.settings.desktop):
+        raise Unauthorized("Sign in again on this page.", code="console")
     if not await login_alive(svc, login):
         reason = {
             "adm": "The key of this login was revoked.",
-            "sso": "This console user was disabled.",
-        }.get(login.kind, "The operator key of this login changed.")
+            "sso": "This console user was disabled, or signed out.",
+        }.get(login.kind, "This login ended, or its operator key changed.")
         raise Unauthorized(reason, code="console")
     return login
 
@@ -175,11 +178,14 @@ async def login_alive(svc: Services, login: console.ConsoleLogin) -> bool:
     """Whether the credential behind a console login still stands.
 
     An admin key login ends with the key's revocation, a single sign-on login when the user is
-    disabled, and an operator key login when the operator key is changed or removed.
+    disabled, and an operator key login when the operator key is changed or removed. Signing out
+    ends the login of that cookie.
 
     Returns:
         True while it stands.
     """
+    if login.token_id and await svc.shared.get(console.ended_key(login.token_id)) is not None:
+        return False
     if login.kind == "adm":
         return not login.key_id or await svc.auth.key_alive(
             login.key_id, login.application_id or ""
@@ -254,6 +260,7 @@ async def _unlocked(request: Request, who: AppPrincipal) -> None:
         Conflict: A system application and a change of another kind of resource (409
             ``system_app``, locked or not: ``evokai.assistant.reset``), or a locked system
             application and a change (409 ``locked``).
+        Forbidden: A change by somebody who does not own it (``role``).
     """
     svc = services(request)
     method, path = request.method.upper(), route_of(request, svc.settings.base_path)
@@ -266,6 +273,10 @@ async def _unlocked(request: Request, who: AppPrincipal) -> None:
         raise Conflict(
             "A system application holds only the assistant's own resources.", code="system_app"
         )
+    own = path.startswith("/v1/admin/conversations/")  # each route looks whose it is
+    if who.role is not None and who.role != "owner" and not own:
+        # It acts with the rights of whoever opens it: nobody writes it for somebody above them.
+        raise Forbidden("Only an owner changes the assistant.", code="role")
     if app.locked and (method, path) not in LOCK_EXEMPT:
         raise Conflict(
             "This system application is locked: an owner unlocks it in the console first.",

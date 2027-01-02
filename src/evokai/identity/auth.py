@@ -6,6 +6,7 @@ import hashlib
 import time
 from collections.abc import Callable
 from datetime import UTC
+from typing import Any
 
 from evokai.core.errors import Forbidden, Unauthorized
 from evokai.core.security import (
@@ -21,6 +22,7 @@ from evokai.core.util import TtlCache
 from evokai.db.models import Application
 from evokai.db.repositories import APPLICATION, GATEWAY, Store
 from evokai.environments import enter
+from evokai.identity import console, sso
 from evokai.identity.models import AppPrincipal, GatewayPerson, SessionPrincipal
 from evokai.privacy import revoked_at, subject_key
 from evokai.shared_pages import policy as shared_pages
@@ -47,6 +49,7 @@ class Authenticator:
         shared: SharedState | None = None,
         *,
         revocation_ttl: int = 1_200,
+        settings: Any = None,
     ) -> None:
         """Create the authenticator.
 
@@ -56,11 +59,13 @@ class Authenticator:
             shared: State shared by the instances (this process's memory by default).
             revocation_ttl: How long a sign-out is kept in the shared state (the longest token
                 life plus a margin).
+            settings: The service's: the operator key and the sign-in provider of now.
         """
         self.store = store
         self.keyring = keyring
         self.shared: SharedState = shared or MemoryState()
         self.revocation_ttl = revocation_ttl
+        self.settings = settings
         self._keys: TtlCache[str, AppPrincipal] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._alive: TtlCache[str, bool] = TtlCache(max_items=1_000, ttl_seconds=30)
         self._gateway_keys: TtlCache[str, GatewayPerson] = TtlCache(max_items=2_000, ttl_seconds=30)
@@ -198,7 +203,8 @@ class Authenticator:
     async def user_active(self, user_id: str) -> bool:
         """Whether a single sign-on console user may be in the console (cached briefly).
 
-        Not one an owner disabled, nor one the company's directory deactivated.
+        Not one an owner disabled, nor one the company's directory deactivated, nor one whom a
+        provider other than the one configured now vouched for.
 
         Returns:
             True for an active user.
@@ -208,10 +214,39 @@ class Authenticator:
         if hit is None:
             user = await self.store.console_users.get(user_id) if user_id else None
             hit = bool(
-                user and not user.disabled and await self.store.directory.allows(user.directory_id)
+                user
+                and not user.disabled
+                and await self.store.directory.allows(user.directory_id)
+                and await self._vouched_now(user.issuer)
             )
             self._alive.set(f"user:{user_id}", hit)
         return hit
+
+    async def _vouched_now(self, issuer: str) -> bool:
+        if self.settings is None:
+            return True
+        cfg, _ = await sso.configured(self.store, self.settings, self.keyring)
+        return cfg is not None and cfg.issuer == issuer
+
+    async def console_alive(self, reference: str) -> bool:
+        """Whether the console login a session was opened from still stands.
+
+        Args:
+            reference: How the session names it (``console.reference``).
+
+        Returns:
+            False once its user is out, or its key was revoked or changed.
+        """
+        kind, _, rest = reference.partition(":")
+        if not rest:
+            return await self.user_active(reference)
+        key, _, application_id = rest.partition(":")
+        if kind == "op":
+            return console.operator_current(
+                self.keyring, getattr(self.settings, "operator_key", None), key
+            )
+        # A login of before the keys were written in it names none.
+        return not key or await self.key_alive(key, application_id)
 
     async def _page_open(self, claims: SessionClaims) -> bool:
         """Whether the shared page a session came from still lets it in (cached briefly).
@@ -289,11 +324,12 @@ class Authenticator:
             True when the key exists, is not revoked and belongs to the application.
         """
         await self._sync()
-        hit = self._alive.get(key_id)
+        seen = f"{key_id}:{application_id}"
+        hit = self._alive.get(seen)
         if hit is None:
             row = await self.store.applications.key(key_id)
             hit = bool(row and row.revoked_at is None and row.application_id == application_id)
-            self._alive.set(key_id, hit)
+            self._alive.set(seen, hit)
         return hit
 
     async def session(self, token: str) -> SessionPrincipal:
@@ -326,7 +362,7 @@ class Authenticator:
         app = await self.store.applications.get(claims.application_id)
         if not app or app.status != "active" or app.kind != APPLICATION:
             raise Unauthorized("Application not active.", code="application")
-        if claims.console_user and not await self.user_active(claims.console_user):
+        if claims.console_user and not await self.console_alive(claims.console_user):
             raise Unauthorized("Session revoked.", code="token")
         if await self.revoked(claims.application_id, claims.subject, claims.issued_at):
             raise Unauthorized("Session revoked.", code="token")

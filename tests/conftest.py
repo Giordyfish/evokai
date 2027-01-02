@@ -37,6 +37,7 @@ from evokai.core import outbound
 from evokai.core.config import Settings
 from evokai.core.security import generate_key
 from evokai.core.shared import RedisState
+from evokai.identity import sso
 from evokai.llm.catalog import ModelCatalog
 from evokai.main import create_app
 from evokai.services import Services, build_services
@@ -306,6 +307,17 @@ class Env:
     server_key: str
     admin_key: str
     app_id: str
+
+    async def person(self, issuer: str, *who: Any, **more: Any) -> Any:
+        """A console user signed in through a provider: the one configured, unless there is another.
+
+        Returns:
+            The user (``console_users.signed_in``).
+        """
+        if (await sso.configured(self.svc.store, self.svc.settings, self.svc.keyring))[0] is None:
+            provider = {"issuer": issuer, "client_id": "console"}
+            await self.svc.store.console_settings.put(sso.SETTING, provider, "test")
+        return await self.svc.store.console_users.signed_in(issuer, *who, **more)
 
     async def token(self, subject: str = "u1", **body: Any) -> dict[str, Any]:
         payload = {"subject": subject, "agent": "helper", "forwardCredential": "user-token", **body}

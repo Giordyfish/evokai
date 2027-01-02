@@ -66,9 +66,7 @@ async def test_injected_description_yields_at_most_a_confirmation(trial_env: Env
         ["Done."],
     )
     roles = {"test": "owner"}
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", "cy", "cy@example.com", "Cy", roles
-    )
+    user = await env.person("https://idp.example", "cy", "cy@example.com", "Cy", roles)
     login = ConsoleLogin(
         "sso", None, int(time.time()) + 3600, user_id=user.id, email=user.email, roles=roles
     )

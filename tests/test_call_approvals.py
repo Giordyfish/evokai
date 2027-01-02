@@ -62,7 +62,7 @@ async def _rules(env: Env, *rules: dict[str, Any]) -> None:
 
 async def _user(env: Env, name: str, role: str = "operator", email: str | None = None) -> Any:
     address = email or f"{name}@acme.example"
-    return await env.svc.store.console_users.signed_in(
+    return await env.person(
         "https://idp.example",
         f"sub-{name}",
         address,

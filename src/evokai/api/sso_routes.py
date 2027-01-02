@@ -7,6 +7,7 @@ console role of that application may read.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import secrets
@@ -23,7 +24,7 @@ from evokai import audit, audit_chain
 from evokai.api.console_routes import deployment_actor
 from evokai.api.deps import admin_app, operator, services
 from evokai.core import changes
-from evokai.core.errors import BadRequest, NotFound
+from evokai.core.errors import AppError, BadRequest, NotFound
 from evokai.db import models as m
 from evokai.identity import console, made_keys, provisioning, sso
 from evokai.identity.models import AppPrincipal
@@ -38,6 +39,9 @@ log = logging.getLogger("evokai.sso")
 
 FLOW_COOKIE = "evokai_console_sso"
 FLOW_TTL = 600
+MAX_FAILURES = 10
+"""Refused sign-ins of one address that are written in the audit log, in ``FAILURE_WINDOW``."""
+FAILURE_WINDOW = 300
 
 
 def _base(svc: Services) -> str:
@@ -140,6 +144,24 @@ async def begin(
     return response
 
 
+def _flow(svc: Services, cookie: str | None) -> dict[str, Any]:
+    """What this service wrote when the sign-in began.
+
+    Returns:
+        It, or an empty object without one that is its own.
+    """
+    try:
+        flow = json.loads(svc.keyring.decrypt(cookie) or "{}") if cookie else {}
+    except ValueError:
+        return {}
+    return flow if isinstance(flow, dict) else {}
+
+
+def _failures(request: Request) -> str:
+    host = request.client.host if request.client else "?"
+    return f"sso:failures:{hashlib.sha256(host.encode()).hexdigest()[:40]}"
+
+
 @router.get("/v1/console/sso/callback", include_in_schema=False)
 async def sso_callback(
     request: Request,
@@ -157,8 +179,7 @@ async def sso_callback(
     Raises:
         SsoError: Caught here: a refused sign-in never leaves this function.
     """
-    raw = request.cookies.get(FLOW_COOKIE)
-    flow = json.loads(svc.keyring.decrypt(raw) or "{}") if raw else {}
+    flow = _flow(svc, request.cookies.get(FLOW_COOKIE))
     door = flow.get("d")  # a gateway's person, on their way to the data door
     page = flow.get("p")  # a visitor of a shared page
     claims: dict[str, Any] | None = None
@@ -204,7 +225,10 @@ async def sso_callback(
         action = "console.login_failed" if door is None else "data.login_failed"
         if page is not None:
             action = "page.login_failed"
-        await audit.record(request, None, action, target=f"sso:{e.code}")
+        # Anybody can call this address: without a sign-in begun here, or past a few failures from
+        # one address, nothing is written.
+        if flow and await svc.shared.incr(_failures(request), FAILURE_WINDOW) <= MAX_FAILURES:
+            await audit.record(request, None, action, target=f"sso:{e.code}")
         response = (
             visitors.back(svc, str(page), e.code)
             if page is not None
@@ -222,6 +246,7 @@ async def sso_callback(
         email=who.email,
         name=who.name,
         roles=who.roles,
+        verified=provisioning.verified_email(claims) is not None,
     )
     await svc.auth.forget_user(user.id)
     await audit.record(
@@ -268,9 +293,19 @@ async def put_sso_config(body: SsoConfigBody, request: Request, svc: Svc) -> dic
 
     Returns:
         The new configuration, as ``GET`` shows it.
+
+    Raises:
+        BadRequest: Another issuer or client without its secret, where one is stored: a secret is
+            sent only to the provider it was given for.
     """
     before, _ = await sso.configured(svc.store, svc.settings, svc.keyring)
-    secret = body.client_secret or (before.client_secret if before else None)
+    secret = body.client_secret
+    if not secret and before is not None and before.client_secret:
+        if (before.issuer, before.client_id) != (body.issuer, body.client_id):
+            raise BadRequest(
+                "Another provider or client: give its client secret again.", code="client_secret"
+            )
+        secret = before.client_secret
     value = body.model_dump(mode="json", exclude={"client_secret"})
     if secret:
         value["client_secret_encrypted"] = svc.keyring.encrypt(secret)
@@ -278,6 +313,7 @@ async def put_sso_config(body: SsoConfigBody, request: Request, svc: Svc) -> dic
     await svc.store.console_settings.put(sso.SETTING, value, actor.actor)
     sso.forget_metadata()
     changes.announce(svc, "sso")
+    await svc.auth.forget_cached_keys()  # the logins another provider gave end now
     await audit.record(
         request,
         actor,
@@ -300,6 +336,7 @@ async def delete_sso_config(request: Request, svc: Svc) -> dict[str, Any]:
     await svc.store.console_settings.delete(sso.SETTING)
     sso.forget_metadata()
     changes.announce(svc, "sso")
+    await svc.auth.forget_cached_keys()  # the logins another provider gave end now
     await audit.record(
         request,
         deployment_actor(request, svc),
@@ -350,7 +387,10 @@ async def patch_user(user_id: str, body: UserPatch, request: Request, svc: Svc) 
     before = await svc.store.console_users.get(user_id)
     if before is None or not await svc.store.console_users.set_disabled(user_id, body.disabled):
         raise NotFound()
-    await svc.auth.forget_user(user_id)
+    if body.disabled:
+        await provisioning.end_console(svc, user_id)
+    else:
+        await svc.auth.forget_user(user_id)
     made = await made_keys.of(svc.store, [user_id]) if body.disabled else {}
     await audit.record(
         request,
@@ -419,11 +459,33 @@ async def app_audit(
     }
 
 
+CHECKING_SECONDS = 600
+"""How long a check of an audit log counts as going, should it never end."""
+
+
 async def _checked(svc: Services, application_id: str | None, expect: str | None) -> dict[str, Any]:
+    """Check a chain, one check at a time: it reads the whole log.
+
+    Returns:
+        The report.
+
+    Raises:
+        BadRequest: ``expect`` is not a head.
+        AppError: The same log is being checked (429 ``checking``).
+    """
+    going = f"audit:verify:{application_id or audit_chain.DEPLOYMENT}"
+    if not await svc.shared.set_once(going, "1", CHECKING_SECONDS):
+        raise AppError(
+            "This log is being checked already. Try again when that check has ended.",
+            code="checking",
+            status=429,
+        )
     try:
         report = await svc.store.audit.verify(application_id, expect)
     except ValueError as e:
         raise BadRequest(str(e), code="audit_head") from e
+    finally:
+        await svc.shared.take(going)
     return report.view()
 
 

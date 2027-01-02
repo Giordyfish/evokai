@@ -36,6 +36,7 @@ from evokai.gateway import ending
 from evokai.identity import directory, made_keys, sso
 from evokai.identity.directory_store import user_of
 from evokai.privacy import Who, revoke_sessions
+from evokai.shared_pages import policy as pages
 
 log = logging.getLogger("evokai.directory")
 
@@ -334,9 +335,24 @@ async def follow(svc: Any, row: m.DirectoryUser) -> dict[str, Any]:
         for user in users:
             await end_console(svc, user.id)
     out |= _noted((await made_keys.of(store, sorted(mine))).values())
+    await _off_pages(svc, row)
     out["keysRevoked"] = sum([await ending.revoke(svc, k) for k in keys])
     await svc.auth.forget_cached_keys()  # also what each instance knew of their e-mail
     return out
+
+
+async def _off_pages(svc: Any, row: m.DirectoryUser) -> None:
+    """End a person's visits to the pages shared with who signs in.
+
+    A deleted person's addresses are gone: their visits end with their cookie, within hours.
+    """
+    emails = sorted(user_of(row).addresses()) if row.deleted_at is None else []
+    for page in await svc.store.shared_pages.with_sign_in() if emails else ():
+        for email in emails:
+            visitor = pages.subject(page.id, email)
+            who = Who(page.application_id, visitor)
+            await revoke_sessions(svc.store, who, svc.keyring.hash_key)
+            await svc.auth.forget_revocation(page.application_id, visitor)
 
 
 def _noted(made: Iterable[made_keys.Made]) -> dict[str, Any]:
@@ -381,7 +397,17 @@ async def end_console(svc: Any, user_id: str) -> None:
     """End a console user's logins, and the conversations and turns that run with them."""
     await svc.auth.forget_user(user_id)
     tried = json.loads(await svc.shared.get(_opened_at(user_id)) or "[]")
-    subject = delegation.login_subject("sso", user_id, None)
+    await end_login(svc, delegation.login_subject("sso", user_id, None), tried)
+
+
+async def end_login(svc: Any, subject: str, tried: list[str] | None = None) -> None:
+    """End what a console login began in the assistant: its sessions and the running turns.
+
+    Args:
+        svc: Services.
+        subject: The login's (``delegation.login_subject``).
+        tried: Other conversations it opened, to stop too.
+    """
     s = m.Session
     async with svc.store.db.session() as db:
         q = sa.select(s.id, s.application_id).where(s.subject == subject)
@@ -389,7 +415,7 @@ async def end_console(svc: Any, user_id: str) -> None:
     for app_id in {r.application_id for r in rows}:
         await revoke_sessions(svc.store, Who(app_id, subject), svc.keyring.hash_key)
         await svc.auth.forget_revocation(app_id, subject)
-    await svc.turns.stop([*(r.id for r in rows), *tried], "revoked")
+    await svc.turns.stop([*(r.id for r in rows), *(tried or [])], "revoked")
 
 
 async def settle(svc: Any) -> None:

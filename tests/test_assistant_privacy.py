@@ -27,9 +27,7 @@ async def _system(env: Env) -> str:
 
 
 async def _user(env: Env, sub: str, roles: dict[str, str]) -> str:
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", sub, f"{sub}@example.com", sub, roles
-    )
+    user = await env.person("https://idp.example", sub, f"{sub}@example.com", sub, roles)
     return user.id
 
 
@@ -347,9 +345,7 @@ async def test_author_cannot_delete_within_ttl(env: Env) -> None:
     ids = await _two_people(env)
     mine = f"console:{ids['alice']}"
     alice = {SLUG: "operator"}
-    await env.svc.store.console_users.signed_in(
-        "https://idp.example", "alice", "alice@example.com", "alice", alice
-    )
+    await env.person("https://idp.example", "alice", "alice@example.com", "alice", alice)
     _sign_in(env, ids["alice"], "alice", alice)
     h = _on(ids["app"])
     r = await env.client.delete(

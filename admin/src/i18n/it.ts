@@ -201,6 +201,7 @@ export const it: Messages = {
   'login.sso.not_configured': 'Il single sign-on non è configurato.',
   'login.sso.refused': "L'accesso è stato rifiutato.",
   'login.expiredLink': 'Questo link di accesso è scaduto. Accedi con la chiave.',
+  'login.otherPerson': 'In questo browser è già aperto l’accesso di un’altra persona. Ricarica la pagina per continuare così, oppure esci da lì e riapri il link.',
   'login.badKey': "Chiave non accettata. Usa un'admin key dell'applicazione o la chiave operatore.",
   'login.mageAlt': 'Evokai, un piccolo mago con il cappello viola',
   'login.withSso': "Accedi con il tuo account o con un'admin key",
