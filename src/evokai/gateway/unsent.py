@@ -320,7 +320,7 @@ class Unsent:
             after=self._name(key_id, "", last[-1].after) if last[-1].after else "",
             before=self._name(key_id, talk, last[start - 1].ends) if start else "",
             files=tuple(files),
-            decided=frozenset(decided - {x.text for x in last}),
+            decided=frozenset(decided - {"", *(x.text for x in last)}),
         )
 
     async def ended(self, key_id: str, turn: Turn, *, went: bool) -> None:

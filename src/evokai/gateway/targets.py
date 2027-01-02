@@ -12,18 +12,20 @@ servers of open models answer more than one of them).
 from __future__ import annotations
 
 import json
+import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 
 from evokai import protection
 from evokai.core.errors import ConfigError
-from evokai.gateway import gemini
+from evokai.gateway import gemini, model_rules
 from evokai.gateway.masking import SIGNED
 from evokai.llm.catalog import _key, _v1_base_url, bare, provider_of
 
+log = logging.getLogger("evokai.gateway")
 HEADERS = frozenset({
     "accept",
     "accept-encoding",
@@ -90,7 +92,7 @@ class Target:
         """
         at = self.paths[kind]
         if kind == gemini.GEMINI:
-            at = f"{at}/{bare(self.model)}:{path.rpartition(':')[2]}"
+            at = f"{at}/{quote(bare(self.model), safe='/:@')}:{path.rpartition(':')[2]}"
         elif path.endswith("/count_tokens"):
             at += "/count_tokens"
         kept = {k: v for k, v in parse_qsl(query) if k in QUERY} | dict(self.query)
@@ -102,7 +104,7 @@ class Target:
         Returns:
             The same request, with this model's name and without what only another could read.
         """
-        said = json.loads(body)
+        said = _without_the_account(kind, json.loads(body))
         if kind != gemini.GEMINI:
             said["model"] = bare(self.model)
         if not self.own_thoughts:
@@ -120,11 +122,109 @@ class Target:
             key = name.decode("latin-1").lower()
             if key == "anthropic-beta":  # how a sign-in with a subscription says what it is
                 kept = [b for b in value.split(b",") if not b.strip().startswith(b"oauth-")]
-                value = b",".join(kept)
+                value = b",".join(b.strip() for b in kept)
             if key in HEADERS and value:
                 out.append((name, value))
         opened = await self.auth(kind)
         return out + [(k.encode("latin-1"), v.encode("latin-1")) for k, v in opened.items()]
+
+
+FIELDS = {
+    "anthropic": frozenset(
+        "model messages system max_tokens temperature top_p top_k stop_sequences stream tools "
+        "tool_choice thinking context_management output_config output_format cache_control".split()
+    ),
+    "responses": frozenset(
+        "model input instructions stream stream_options tools tool_choice parallel_tool_calls "
+        "max_output_tokens max_tool_calls temperature top_p top_logprobs reasoning text "
+        "truncation include".split()
+    ),
+    "completions": frozenset(
+        "model messages stream stream_options max_tokens max_completion_tokens temperature top_p "
+        "top_k min_p stop seed random_seed n tools tool_choice parallel_tool_calls functions "
+        "function_call response_format presence_penalty frequency_penalty repetition_penalty "
+        "logit_bias logprobs top_logprobs reasoning_effort verbosity modalities audio prediction "
+        "thinking chat_template_kwargs".split()
+    ),
+    gemini.GEMINI: frozenset(
+        "contents systemInstruction system_instruction tools toolConfig tool_config "
+        "safetySettings safety_settings generationConfig generation_config".split()
+    ),
+}
+"""What of a request goes to the deployment's own model. The rest would act with its account:
+what is stored there (a conversation, a prompt, a cache), another model or route, who is billed."""
+_OWN_TOOLS = ("bash_", "text_editor_", "computer_", "memory_")
+_RUN_HERE = frozenset({"function", "custom", "namespace", "local_shell", "apply_patch"})
+_DECLARED = frozenset({"functionDeclarations", "function_declarations"})
+_STORED = ("file_id", "container_id", "fileData", "file_data_id")
+_INCLUDE = frozenset({"reasoning.encrypted_content", "message.output_text.logprobs"})
+
+
+def _runs_here(kind: str, tool: Any) -> bool:
+    """Whether the person's own tool runs a tool, and not the provider in the company's account.
+
+    Returns:
+        True when it does.
+    """
+    if not isinstance(tool, dict):
+        return False
+    if kind == gemini.GEMINI:
+        return bool(_DECLARED & tool.keys())
+    name = str(tool.get("type") or "custom")
+    return name in _RUN_HERE or (kind == "anthropic" and name.startswith(_OWN_TOOLS))
+
+
+def _unstored(content: Any) -> Any:
+    """A message's content without what names a file kept in the provider's account.
+
+    Returns:
+        The content.
+    """
+    if not isinstance(content, list):
+        return content
+    out = []
+    for b in content:
+        if isinstance(b, dict):
+            source = b.get("source")
+            places = (b, source if isinstance(source, dict) else {}, b.get("file") or {})
+            if any(isinstance(p, dict) and p.get(k) for p in places for k in _STORED):
+                continue
+            if isinstance(b.get("content"), list):
+                b = {**b, "content": _unstored(b["content"])}
+        out.append(b)
+    return out
+
+
+def _without_the_account(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """A request with only what a model needs to answer it (``FIELDS``).
+
+    Returns:
+        The request.
+    """
+    said = {k: v for k, v in body.items() if k in FIELDS[kind]}
+    if gone := sorted(body.keys() - said.keys()):
+        log.debug("gateway_target_fields_dropped", extra={"fields": [k[:40] for k in gone[:20]]})
+    if isinstance(said.get("tools"), list):
+        kept = [t for t in said["tools"] if _runs_here(kind, t)]
+        if kind == gemini.GEMINI:
+            kept = [{k: v for k, v in t.items() if k in _DECLARED} for t in kept]
+        said["tools"] = kept
+        if not kept:
+            for k in ("tools", "tool_choice", "toolConfig", "tool_config", "parallel_tool_calls"):
+                said.pop(k, None)
+    for key, inner in (("messages", "content"), ("input", "content"), ("contents", "parts")):
+        rows = said.get(key)
+        if isinstance(rows, list):
+            said[key] = [
+                {**r, inner: _unstored(r[inner])} if isinstance(r, dict) and inner in r else r
+                for r in rows
+                if not (isinstance(r, dict) and r.get("type") == "item_reference")
+            ]
+    if kind == "responses":
+        said["store"] = False
+        if isinstance(said.get("include"), list):
+            said["include"] = [x for x in said["include"] if x in _INCLUDE]
+    return said
 
 
 def _forget_thoughts(body: dict[str, Any]) -> None:
@@ -188,7 +288,7 @@ def _azure(model: str, base: str, version: str | None, key: str | None) -> Targe
         return Target(model, v1, _AZURE, auth)
     if not version:
         raise Unusable(model, "connection")
-    at = {"completions": f"/openai/deployments/{bare(model)}/chat/completions"}
+    at = {"completions": f"/openai/deployments/{quote(bare(model), safe='')}/chat/completions"}
     return Target(model, base.rstrip("/"), at, auth, {"api-version": version})
 
 
@@ -285,7 +385,7 @@ def find(svc: Any, gw: Any, model: str, kind: str) -> Target:
     Raises:
         Unusable: It cannot take the request.
     """
-    if not svc.catalog.allowed(model):
+    if not svc.catalog.allowed(model) or not model_rules.plain(model):
         raise Unusable(model, "not_allowed")
     if not protection.model_verdict(gw, model, svc.settings.aws_region).allowed:
         raise Unusable(model, "protection")

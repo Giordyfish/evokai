@@ -26,6 +26,7 @@ from evokai.db import models as m
 from evokai.mailbox import imap as imap_pieces
 from evokai.mailbox.message import authenticated, parse, people
 from tests.conftest import Env
+from tests.some import some
 from tests.test_channels import (
     ADMIN,
     EMAIL,
@@ -364,7 +365,7 @@ async def test_a_message_that_fails_does_not_take_the_others_of_its_poll(
     handle, places = env.svc.channels.email, []
 
     async def email(app: Any, channel: Any, cfg: Any, raw: bytes) -> str:
-        places.append((await env.svc.store.channels.by_id(rec.id)).state["lastUid"])
+        places.append(some(await env.svc.store.channels.by_id(rec.id)).state["lastUid"])
         if b"<bad@c>" in raw:
             raise LookupError("unknown encoding: x-none")
         return await handle(app, channel, cfg, raw)

@@ -240,7 +240,7 @@ def test_an_unknown_tool_gets_every_strict_rule() -> None:
             }
         },
     )
-    said = rules._strictest(gw.gateway, guard.policy(gw))
+    said = rules._strictest(gw.gateway, guard.policy(gw), ("codex", "claude_code"))
     assert sorted(said.topics or []) == ["alpha", "beta", "own"]
     assert said.max_chars == 20
     assert said.hosts == ["a.example"]

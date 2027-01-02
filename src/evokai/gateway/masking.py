@@ -578,6 +578,13 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     stripped = False
     if isinstance(body.get("instructions"), str):
         found.add(body, "instructions")
+    stored = body.get("prompt")  # a prompt kept at the provider: its variables are text
+    for holder in (
+        stored.get("variables") if isinstance(stored, dict) else None,
+        body.get("metadata"),
+    ):
+        if isinstance(holder, dict):
+            found.walk(holder)
     items = body.get("input")
     if isinstance(items, str):
         found.add(body, "input")
@@ -661,7 +668,7 @@ async def mask(
         The new bytes (when changed) and the placeholders' values.
     """
     if level is None:
-        return mask_request(kind, body, plan)
+        return await asyncio.to_thread(mask_request, kind, body, plan)
     found, stripped = FORMATS[kind].texts(body)
     return await _masked(found, body, plan, level, detector, stripped=stripped)
 

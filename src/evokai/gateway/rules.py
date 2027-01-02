@@ -11,6 +11,7 @@ policy's minimums and what it or the gateway locks hold whatever a rule says
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Annotated, Any, Literal, get_args
@@ -251,7 +252,13 @@ def cap(settings: dict[str, Any], person: Any, field: str) -> int:
 
 
 def policy(
-    guard: Any, gw: Any, person: Any = None, tool: str = "", *, sure: bool = True
+    guard: Any,
+    gw: Any,
+    person: Any = None,
+    tool: str = "",
+    *,
+    sure: bool = True,
+    named: bool = False,
 ) -> Effective:
     """The policy of a request: the system's, the gateway's, the tool's, then the person's.
 
@@ -264,12 +271,17 @@ def policy(
         tool: The tool they use, when known.
         sure: False when the tool only says which one it is, or does not say: then it gets the
             strictest rules of any tool, whatever it says, and never less than the gateway's.
+        named: The request itself names the tool: its rules count where they ask for more than
+            the gateway's, and take nothing away.
 
     Returns:
         The policy.
     """
     settings = getattr(gw, "gateway", None) or {}
-    said = of_tool(settings, tool) if sure else _strictest(settings, guard.policy(gw))
+    if sure and not named:
+        said = of_tool(settings, tool)
+    else:
+        said = _strictest(settings, guard.policy(gw), (tool,) if sure else TOOLS)
     over: dict[str, Any] = {}
     for part in (
         said.security(),
@@ -300,15 +312,15 @@ def _common(lists: list[list[str]]) -> list[str] | None:
     return [h for h in lists[0] if all(h in x for x in lists[1:])] or [_NOWHERE]
 
 
-def _strictest(settings: dict[str, Any], p: Effective) -> Rules:
-    """What holds most among the rules of every tool, where it holds more than the gateway's.
+def _strictest(settings: dict[str, Any], p: Effective, tools: Iterable[str]) -> Rules:
+    """What holds most among the rules of some tools, where it holds more than the gateway's.
 
     Returns:
         The rules.
     """
     base = shown(p)
     order = get_args(Hide)
-    every = [of_tool(settings, tool) for tool in TOOLS]
+    every = [of_tool(settings, tool) for tool in tools]
     level = max((r.level for r in every if r.level is not None), key=order.index, default=None)
     more = level is not None and order.index(level) > order.index(base["level"])
     s = p.settings
