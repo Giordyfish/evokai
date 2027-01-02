@@ -38,6 +38,16 @@ class SharedPageRepository:
             q = sa.select(p).where(p.application_id == application_id)
             return list((await s.execute(q.order_by(p.created_at.desc()))).scalars().all())
 
+    async def with_sign_in(self) -> list[m.SharedPage]:
+        """Every live page that asks its visitors to sign in.
+
+        Returns:
+            Pages.
+        """
+        async with self.db.session() as s:
+            q = sa.select(m.SharedPage).where(m.SharedPage.sign_in.is_(True), _live())
+            return list((await s.execute(q)).scalars().all())
+
     async def get(self, application_id: str, page_id: str) -> m.SharedPage | None:
         """One page of an application.
 

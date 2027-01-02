@@ -918,28 +918,35 @@ export interface EvokaiConsoleOptions {
   baseUrl: string
   /** Operator logins: the application to act on (sent as `X-Evokai-Application`). */
   application?: string | null
+  /**
+   * A random value of this page, at least 32 characters, kept where only pages of this origin read it. The cookie then
+   * works only with it. Evokai Desktop signs no page in without one: a browser sends a cookie to every port of a host.
+   */
+  pageKey?: string
   fetch?: FetchLike
 }
 
 /**
  * The admin console's client: logs in with an admin or operator key exchanged for an httpOnly cookie (the key is never
- * kept), then calls the server and admin APIs with that cookie. Every request sends `X-Evokai-Console: 1`; an operator
+ * kept), then calls the server and admin APIs with that cookie. Every request sends `X-Evokai-Console`; an operator
  * also sends the chosen application. For pages served by the service itself (same origin).
  */
 export class EvokaiConsole extends EvokaiServer {
   /** The application an operator acts on. */
   application: string | null
+  private readonly pageKey: string
 
   constructor(opts: EvokaiConsoleOptions) {
     super({ baseUrl: opts.baseUrl, serverKey: 'console-cookie', ...(opts.fetch ? { fetch: opts.fetch } : {}) })
     this.application = opts.application ?? null
+    this.pageKey = opts.pageKey ?? '1'
   }
 
   private cookieOpts(opts: RequestOptions = {}): RequestOptions {
     return {
       ...opts,
       credentials: 'same-origin',
-      headers: { 'X-Evokai-Console': '1', ...(this.application ? { 'X-Evokai-Application': this.application } : {}), ...opts.headers },
+      headers: { 'X-Evokai-Console': this.pageKey, ...(this.application ? { 'X-Evokai-Application': this.application } : {}), ...opts.headers },
     }
   }
 

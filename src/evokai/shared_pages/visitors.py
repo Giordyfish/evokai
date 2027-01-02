@@ -19,7 +19,7 @@ from fastapi.responses import RedirectResponse, Response
 from evokai import audit
 from evokai.core.security import hash_secret
 from evokai.db import models as m
-from evokai.identity import sso
+from evokai.identity import provisioning, sso
 from evokai.shared_pages import policy
 
 if TYPE_CHECKING:
@@ -147,13 +147,15 @@ async def returned(
         The way back to the page, with the person's cookie.
 
     Raises:
-        SsoError: The provider does not vouch for the e-mail, it is not allowed, or the page was
-            closed in the meantime.
+        SsoError: The provider does not vouch for the e-mail, it is not allowed, the directory
+            does not let them in, or the page was closed in the meantime.
     """
     email = sso.verified_email(cfg, claims)
     page = await svc.store.shared_pages.by_secret(hash_secret(secret))
     if page is None or not page.sign_in:
         raise sso.SsoError("page_closed")
+    # Who the company's directory let go, or does not know, is no visitor either.
+    await provisioning.admit(svc, claims, console=False)
     until = int(time.time()) + PERSON_SECONDS
     who = Visitor(policy.subject(page.id, email), False, secrets.token_hex(16), until)
     response = back(svc, secret)

@@ -153,8 +153,10 @@ export function download(filename: string, text: string, type = 'text/plain'): v
 
 export function csv(rows: Array<Array<string | number | null | undefined>>): string {
   const cell = (v: string | number | null | undefined) => {
-    const s = v == null ? '' : String(v)
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+    let s = v == null ? '' : String(v)
+    // A text somebody else wrote must not open as a formula in a spreadsheet.
+    if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?\d+([.,]\d+)*$/.test(s)) s = `'${s}`
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
   }
   return rows.map((r) => r.map(cell).join(',')).join('\n') + '\n'
 }

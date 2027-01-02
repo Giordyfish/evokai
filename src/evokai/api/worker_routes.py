@@ -15,6 +15,7 @@ guard's output checks.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
@@ -72,6 +73,46 @@ async def worker_claims(request: Request, svc: Svc) -> dict[str, Any]:
 Claims = Annotated[dict[str, Any], Depends(worker_claims)]
 
 
+def _own_content(messages: list[Any]) -> list[Any]:
+    """A worker's messages with what they carry, and nothing to fetch for it.
+
+    The address of a picture or a document would be read by this process, from a network the
+    worker itself may not reach. What a worker shows a model it sends whole: a ``data:`` address
+    becomes the content it holds, any other address is dropped.
+
+    Returns:
+        The messages.
+    """
+    from pydantic_ai.messages import (
+        BinaryContent,
+        FileUrl,
+        ModelRequest,
+        UserPromptPart,
+        sanitize_messages,
+    )
+
+    def item(x: Any) -> Any:
+        if isinstance(x, FileUrl) and x.url[:5].lower() == "data:":
+            return BinaryContent.from_data_uri(x.url)
+        return x
+
+    def part(p: Any) -> Any:
+        if not isinstance(p, UserPromptPart) or isinstance(p.content, str):
+            return p
+        return replace(p, content=[item(x) for x in p.content])
+
+    whole = [
+        replace(x, parts=[part(p) for p in x.parts]) if isinstance(x, ModelRequest) else x
+        for x in messages
+    ]
+    return sanitize_messages(
+        whole,
+        max_authority="operator",
+        strip_instructions=False,
+        allowed_file_url_schemes=(),
+    )
+
+
 @router.post("/model")
 async def worker_model(body: WorkerModelCall, svc: Svc, claims: Claims) -> dict[str, Any]:
     """Make one model request for a worker, as the token's person, under Evokai's rules.
@@ -90,7 +131,7 @@ async def worker_model(body: WorkerModelCall, svc: Svc, claims: Claims) -> dict[
     from evokai.db.repositories import Who
     from evokai.grants import grants_of
     from evokai.llm.catalog import bare
-    from evokai.llm.policy import enforce_settings
+    from evokai.llm.policy import ALLOWED_SETTINGS, enforce_settings
     from evokai.llm.prices import call_cost_micro_usd, estimate_call_usd
     from evokai.mcp.registry import WORKER_TOKEN_TTL
     from evokai.sessions.limits import cap_state, limit_message
@@ -128,9 +169,12 @@ async def worker_model(body: WorkerModelCall, svc: Svc, claims: Claims) -> dict[
     hit = caps.hit(estimate_call_usd(name))
     if hit:
         raise LimitReached(limit_message(app, hit))
-    messages = ModelMessagesTypeAdapter.validate_python(body.messages)
+    messages = _own_content(ModelMessagesTypeAdapter.validate_python(body.messages))
     params = TypeAdapter(ModelRequestParameters).validate_python(body.parameters)
-    settings = enforce_settings(dict(body.settings))
+    # What the worker writes chooses no model, no storage and no tool the provider runs.
+    params = replace(params, native_tools=[])
+    allowed = {k: v for k, v in body.settings.items() if k in ALLOWED_SETTINGS}
+    settings = enforce_settings(allowed)
     model = eng.models.model(app, name, agent.azure_api)
     response = await model.request(messages, settings, params)  # ty: ignore[invalid-argument-type]
     u = response.usage

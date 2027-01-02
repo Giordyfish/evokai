@@ -165,8 +165,13 @@ def test_a_chart_that_draws_its_points_one_by_one_is_read() -> None:
 
 def test_what_a_file_may_draw_has_an_end(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(pdf, "MAX_DRAWN", 5)
+
+    def lines(page: Any) -> None:
+        for i in range(9):
+            page.line(0, 0, i, 9)
+
     with pytest.raises(Unreadable, match="size"):
-        pdf.rewrite(_made(lambda p: [p.line(0, 0, i, 9) for i in range(9)] and None), list)
+        pdf.rewrite(_made(lines), list)
 
 
 @pytest.mark.parametrize("where", ["page", "tree"])
@@ -181,7 +186,8 @@ def test_a_page_that_shares_its_drawings_keeps_no_copy(where: str) -> None:
         })
     )
     if where == "tree":
-        writer.root_object["/Pages"].get_object()[name("/Resources")] = shared
+        tree: Any = writer.root_object["/Pages"].get_object()
+        tree[name("/Resources")] = shared
     for page, call in zip(pages, (b"/A Do", b"/B Do"), strict=True):
         if where == "tree":
             page.pop("/Resources", None)
@@ -194,7 +200,8 @@ def test_a_page_that_shares_its_drawings_keeps_no_copy(where: str) -> None:
 
 def test_what_a_drawing_says_of_itself_is_still_read() -> None:
     def signed(writer: pypdf.PdfWriter) -> None:
-        form = writer.pages[0]["/Resources"]["/XObject"]["/X"].get_object()
+        page: Any = writer.pages[0]
+        form = page["/Resources"]["/XObject"]["/X"].get_object()
         form[name("/Origin")] = g.DictionaryObject({name("/Title"): g.TextStringObject(MAIL)})
 
     data = _edited(_calling(1, 1).replace(MAIL.encode(), b"x" * len(MAIL)), signed, whole=True)

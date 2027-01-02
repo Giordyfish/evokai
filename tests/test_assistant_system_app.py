@@ -27,9 +27,7 @@ async def _system(env: Env) -> str:
 
 async def _console_as(env: Env, roles: dict[str, str], sub: str = "cy") -> None:
     """Sign in to the console as a single sign-on user with these roles."""
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", sub, f"{sub}@example.com", sub, roles
-    )
+    user = await env.person("https://idp.example", sub, f"{sub}@example.com", sub, roles)
     login = ConsoleLogin(
         "sso", None, int(time.time()) + 3600, user_id=user.id, email=user.email, roles=roles
     )

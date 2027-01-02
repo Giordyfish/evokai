@@ -58,6 +58,12 @@ RESPONSE_DROP = HOP_BY_HOP | {"date", "server"}
 _HTTPX_DEFAULTS = ("accept", "accept-encoding", "user-agent")
 """Headers httpx adds on its own: removed again when the tool did not send them."""
 _TELLS = (b'"usage"', b"message_stop", b"[DONE]", b'"usageMetadata"', b'"finishReason"')
+_ENCODINGS = frozenset({b"gzip", b"x-gzip", b"deflate", b"identity"})
+CHARS_PER_TOKEN = 4
+MAX_ESTIMATE = 200_000
+"""The most tokens a request is taken for when nobody says how many (a picture is long, and few)."""
+EVENT_BYTES = 120
+"""Bytes of a streamed answer for each of its tokens, about: an event is mostly its envelope."""
 MAX_JSON_USAGE = 4_000_000
 """Bytes of a JSON (not streamed) answer read for its usage; a longer one is not parsed."""
 
@@ -65,10 +71,25 @@ MAX_JSON_USAGE = 4_000_000
 def upstream_headers(raw: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
     """The request headers that go to the provider, in their order, duplicates kept.
 
+    Of the encodings the tool takes, only those the gateway can read for the tokens are asked for.
+
     Returns:
         (name, value) pairs.
     """
-    return [(k, v) for k, v in raw if k.decode("latin-1").lower() not in REQUEST_DROP]
+    out = []
+    for k, v in raw:
+        name = k.decode("latin-1").lower()
+        if name == "accept-encoding":
+            v = _readable(v)
+        if name not in REQUEST_DROP:
+            out.append((k, v))
+    return out
+
+
+def _readable(said: bytes) -> bytes:
+    parts = [p.strip() for p in said.split(b",")]
+    kept = [p for p in parts if p.partition(b";")[0].strip().lower() in _ENCODINGS]
+    return said if len(kept) == len(parts) else b", ".join(kept) or b"identity"
 
 
 def downstream_headers(raw: list[tuple[bytes, bytes]]) -> list[tuple[bytes, bytes]]:
@@ -188,6 +209,21 @@ class Usage:
         if len(self._buf) > MAX_JSON_USAGE:
             # An event this long carries text, not usage: what is left of it is skipped.
             self._buf = b""
+
+    def settle(self, sent: int) -> None:
+        """Count what the answer did not say: a cap is the sum of what is recorded.
+
+        A tool may not ask for the usage, or hang up before the event that has it: the tokens are
+        then estimated from the sizes.
+
+        Args:
+            sent: The request's bytes.
+        """
+        if not self.input_tokens:
+            self.input_tokens = min(sent // CHARS_PER_TOKEN, MAX_ESTIMATE)
+        if not self.output_tokens or (self.sse and not self.complete):
+            each = EVENT_BYTES if self.sse else CHARS_PER_TOKEN
+            self.output_tokens = max(self.output_tokens, min(self.bytes // each, MAX_ESTIMATE))
 
     def finish(self) -> None:
         """The answer ended: read a JSON body, or the last SSE event without its blank line."""

@@ -429,7 +429,7 @@ async def test_a_gateway_has_its_own_alerts_and_its_own_log(env: Env, hook: Hook
     )
     assert r.status_code == 201, r.text
     gateway = r.json()["id"]
-    user = await env.svc.store.console_users.signed_in(
+    user = await env.person(
         "https://idp.example", "sub-olga", "olga@acme.example", "olga", {"desk-tools": "owner"}
     )
     login = console.ConsoleLogin(

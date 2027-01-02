@@ -44,6 +44,8 @@ _KEYS = {
 
 DEFAULT_EVAL_CAP_USD = 2.0
 """What an application's evals may spend in a month unless it sets ``eval_monthly_usd``."""
+REMOVED_TEXT = "[Removed by the security policy]"
+"""Stands for a message of a client-sent history the input checks refuse."""
 EVAL_LIMIT = "The eval budget of this application is used up for this month."
 
 
@@ -249,8 +251,16 @@ class Holds:
         app = f"spend:{who.application_id}"
         return app, f"{app}:{subject}"
 
-    async def take(self, who: Who, run_id: str, usd: float) -> tuple[float, float]:
+    async def take(
+        self, who: Who, run_id: str, usd: float, ttl: float = HOLD_TTL
+    ) -> tuple[float, float]:
         """Hold what a run's next call may cost (its previous hold is replaced).
+
+        Args:
+            who: Whose run.
+            run_id: The run.
+            usd: What the call may cost.
+            ttl: Seconds the hold counts without being given back.
 
         Returns:
             What the other runs hold now, in USD: the application's, the subject's.
@@ -258,8 +268,8 @@ class Holds:
         app, subject = self._keys(who)
         micro = round(usd * 1e6)
         held = await asyncio.gather(
-            self.shared.hold(app, run_id, micro, HOLD_TTL),
-            self.shared.hold(subject, run_id, micro, HOLD_TTL),
+            self.shared.hold(app, run_id, micro, ttl),
+            self.shared.hold(subject, run_id, micro, ttl),
         )
         return held[0] / 1e6, held[1] / 1e6
 

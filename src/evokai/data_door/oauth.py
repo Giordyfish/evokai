@@ -53,6 +53,7 @@ from starlette.routing import Route
 from evokai.core.util import TtlCache, new_id, utcnow
 from evokai.data_door.store import connection_of
 from evokai.db import models as m
+from evokai.shared_pages.policy import network
 
 if TYPE_CHECKING:
     from evokai.data_door.server import DataDoor
@@ -77,13 +78,36 @@ GRANTS = ("authorization_code", "refresh_token")
 MAX_REDIRECTS = 10
 MAX_URI = 1_000
 REGISTRATIONS = 30
-"""Registrations from one address in ten minutes."""
-REGISTRATIONS_ALL = 300
-"""Registrations from everywhere in ten minutes."""
+"""Registrations from one network (``network``) in ten minutes."""
+UNUSED = 5_000
+"""Registered apps nobody connected that are kept: past them the oldest ones go, so a flood of
+registrations fills nothing and stops nobody."""
 DOCUMENTS = 20
-"""Client documents fetched in a minute for one address."""
+"""Client documents fetched in a minute for one person."""
 DOCUMENTS_ALL = 300
 """Client documents fetched in a minute for everybody."""
+PROGRAMS = frozenset({
+    "antigravity",
+    "claude",
+    "codex",
+    "cursor",
+    "goose",
+    "jetbrains",
+    "kiro",
+    "lmstudio",
+    "msty",
+    "raycast",
+    "trae",
+    "vscode",
+    "vscode-insiders",
+    "vscodium",
+    "warp",
+    "windsurf",
+    "zed",
+})
+"""Schemes of AI programs that are one plain word. Any other program's scheme is its own domain
+turned around (``com.example.app``), as RFC 8252 asks: a plain word may be a browser's, which
+opens the address written after it."""
 NOT_APPS = frozenset({
     "about",
     "blob",
@@ -119,8 +143,8 @@ def digest(token: str) -> str:
 def redirect_ok(uri: str) -> bool:
     """Whether an app may ask for its sign-in to go back to an address.
 
-    HTTPS; plain HTTP only on the person's own computer; or a program's own scheme. No wildcard, no
-    fragment, no name before the host.
+    HTTPS; plain HTTP only on the person's own computer; or a program's own scheme (``PROGRAMS``,
+    or a domain turned around). No wildcard, no fragment, no name before the host.
 
     Returns:
         True when it may.
@@ -138,7 +162,10 @@ def redirect_ok(uri: str) -> bool:
         return bool(host)
     if parts.scheme == "http":
         return is_loopback_host(host)
-    return bool(re.fullmatch(r"[a-z][a-z0-9+.-]*", parts.scheme)) and parts.scheme not in NOT_APPS
+    if parts.scheme in NOT_APPS:
+        return False
+    turned = re.fullmatch(r"[a-z][a-z0-9-]*(\.[a-z0-9][a-z0-9-]*)+", parts.scheme)
+    return parts.scheme in PROGRAMS or turned is not None
 
 
 def redirect_host(uri: str) -> str:
@@ -185,6 +212,8 @@ class Provider:
         self.documents = CIMDFetcher(timeout=5)
         self._known: TtlCache[str, OAuthClientInformationFull] = TtlCache(500, 600)
         self._bad: TtlCache[str, bool] = TtlCache(500, 60)
+        self._before: TtlCache[str, OAuthClientInformationFull] = TtlCache(500, 86_400)
+        """The last good document of each app, for when the limit is reached."""
 
     @property
     def svc(self) -> Any:
@@ -217,31 +246,31 @@ class Provider:
             info.client_secret = self._secret(row.id)
         return info
 
-    async def asking(self, client_id: str, here: str) -> OAuthClientInformationFull | None:
+    async def asking(self, client_id: str, by: str) -> OAuthClientInformationFull | None:
         """An app that asks a person to be let in: one that registered, or its document as it is.
 
         Args:
             client_id: Its id, or the address of its document.
-            here: The address the browser came from.
+            by: The gateway person who is asked.
 
         Returns:
             The app, or None.
         """
         if self.documents.is_cimd_client_id(client_id):
-            return await self._documented(client_id, here)
+            return await self._documented(client_id, by)
         return await self.get_client(client_id)
 
-    async def _documented(self, client_id: str, here: str) -> OAuthClientInformationFull | None:
+    async def _documented(self, client_id: str, by: str) -> OAuthClientInformationFull | None:
         if len(client_id) > 500 or self._bad.get(client_id):
             return None
         if (hit := self._known.get(client_id)) is not None:
             return hit
-        # One address first: it must not use up what everybody shares.
+        # One person first: they must not use up what everybody shares.
         count = self.svc.auth.count
-        if not await count(f"data:documents:{here}", DOCUMENTS, 60) or not await count(
+        if not await count(f"data:documents:{by}", DOCUMENTS, 60) or not await count(
             "data:documents", DOCUMENTS_ALL, 60
         ):
-            return None
+            return self._before.get(client_id)
         try:
             doc = await self.documents.fetch(client_id)
         except (CIMDFetchError, CIMDValidationError) as e:
@@ -255,6 +284,7 @@ class Provider:
         name = _name(doc.client_name) or urlsplit(client_id).hostname
         info = _public(client_id, client_name=name, redirect_uris=doc.redirect_uris)
         self._known.set(client_id, info)
+        self._before.set(client_id, info)
         return info
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
@@ -289,6 +319,7 @@ class Provider:
                 "scope": SCOPE,
             },
         )
+        await self.svc.store.door.trim_clients(UNUSED)
 
     # Codes
 
@@ -609,9 +640,7 @@ class Endpoints:
         """
         auth = self.door.services.auth
         here = request.client.host if request.client else "?"
-        if not await auth.count(
-            f"data:register:{here}", REGISTRATIONS, 600
-        ) or not await auth.count("data:register", REGISTRATIONS_ALL, 600):
+        if not await auth.count(f"data:register:{network(here)}", REGISTRATIONS, 600):
             return _slow()
         return await self.registration.handle(request)
 

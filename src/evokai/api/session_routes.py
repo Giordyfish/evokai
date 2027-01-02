@@ -812,12 +812,11 @@ async def exit_session(body: ExitBody, svc: Svc, s: Sess) -> None:
         raise NotFound("This session has no exit code.", code="no_exit_code")
     if sess.status == "closed":
         raise Conflict("This session is already closed.", code="closed")
-    if sess.exit_attempts >= MAX_EXIT_ATTEMPTS:
+    if not await svc.store.sessions.take_exit_attempt(sess.id, MAX_EXIT_ATTEMPTS):
         raise AppError("Too many attempts.", code="too_many_attempts", status=429)
-    ok = code_matches(body.code, sess.exit_code_hash)
-    await svc.store.sessions.record_exit_attempt(sess.id, close=ok)
-    if not ok:
+    if not await asyncio.to_thread(code_matches, body.code, sess.exit_code_hash):
         raise Forbidden("Codice errato.", code="wrong_code")
+    await svc.store.sessions.close_by_code(sess.id)
     await svc.turns.stop([sess.id], "closed")
 
 

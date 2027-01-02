@@ -24,6 +24,7 @@ from evokai.knowledge.store import carried
 from evokai.knowledge.tool import format_results, mark_sources, passage_text
 from tests import knowledge_files as files
 from tests.conftest import Env
+from tests.some import some
 from tests.test_knowledge import KB, _adm, _base, _upload
 
 W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
@@ -315,7 +316,7 @@ async def test_a_sync_applies_a_source_s_groups_and_never_opens_a_document(env: 
 
 async def test_a_change_made_while_a_document_is_downloaded_stays(env: Env) -> None:
     await _base(env)
-    kb = await env.svc.store.knowledge.base(env.app_id, "norme")
+    kb = some(await env.svc.store.knowledge.base(env.app_id, "norme"))
     store = env.svc.store.knowledge
 
     class Drive:
@@ -344,7 +345,7 @@ async def test_a_change_made_while_a_document_is_downloaded_stays(env: Env) -> N
 
     env.svc.knowledge.connector = connector
     await store.set_sources(kb.id, [{"kind": "connector", "server": "drive"}])
-    kb = await store.base(env.app_id, "norme")
+    kb = some(await store.base(env.app_id, "norme"))
     await env.svc.knowledge.sync(kb)
     await env.svc.knowledge.drain()
     (doc,) = await store.documents(kb.id)
@@ -378,7 +379,7 @@ async def test_a_document_that_keeps_stopping_the_service_is_given_up(env: Env) 
     await _base(env)
     await _upload(env, "a.md", b"# A\n\nText.")
     await env.svc.knowledge.drain()
-    kb = await env.svc.store.knowledge.base(env.app_id, "norme")
+    kb = some(await env.svc.store.knowledge.base(env.app_id, "norme"))
     (doc,) = await env.svc.store.knowledge.documents(kb.id)
     await env.svc.store.knowledge.set_status(doc.id, "ingesting", attempts=MAX_ATTEMPTS)
     assert await env.svc.knowledge.start() == 0

@@ -54,6 +54,10 @@ OLDEST = timedelta(days=90)
 """A computer that was off for longer does not bring its older records."""
 PER_MINUTE = 120
 """Deliveries of a person's computers in a minute: ninety days of records come in many."""
+PER_DAY = 200_000
+"""Records of a person's computers in a day: more than ninety days of work, once."""
+MAX_TOKENS = 100_000_000
+"""Tokens one record may say: more than any model takes."""
 PULSE_SECONDS = 300
 """How often a computer sends what happened, and asks for the rules when it cannot wait for them."""
 UNUSED = timedelta(hours=1)
@@ -97,8 +101,8 @@ class Event(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Id
     at: AwareDatetime
-    control: str = Field(max_length=40)
-    rule: str = Field(max_length=60)
+    control: str = Field(max_length=40, pattern=r"^[a-z_]+(\.[a-z_]+)*$")
+    rule: str = Field(max_length=60, pattern=r"^[^\x00-\x1f\x7f]*$")
     action: Literal["logged", "blocked", "redacted", "removed", "tokenized"]
     mode: Literal["off", "monitor", "enforce"] = "enforce"
     severity: Literal["low", "medium", "high"] = "medium"
@@ -465,6 +469,14 @@ class Desktops:
         """
         now = utcnow()
         first = now - OLDEST
+        for r in sent.rows:
+            for name in (
+                "input_tokens",
+                "output_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+            ):
+                setattr(r, name, min(getattr(r, name), MAX_TOKENS))
         # The person's key is part of the id: nobody can overwrite another one's record.
         mark = person.key_id[:8]
         rows = {f"{r.id[:27]}-{mark}": r for r in sent.rows if r.at >= first}

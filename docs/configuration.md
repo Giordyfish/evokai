@@ -654,9 +654,29 @@ changes need operator, the routes below need owner, and a route not listed is a 
 | Role | May |
 |---|---|
 | `viewer` | read everything of its applications: agents, permissions, MCP servers, skills, keys (never their secrets), limits, usage as shares, conversations, security events, the audit log |
-| `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and server keys (admin keys act as the owner, so they are the owner's), use the playground, test servers, answer data requests (export, erase, sign-out everywhere) |
+| `operator` | also change agents (not their `security` policy), permissions, MCP servers, skills, prompts and server keys (admin keys act as the owner, so they are the owner's), use the playground, test servers, answer data requests (export, erase, sign-out everywhere). Not what goes around an owner's decision: see below |
 | `owner` | also create, rotate, rename and revoke admin keys, change the application's settings (`PATCH /v1/admin/application`: caps, origins, models, storage, retention, residency), its security policy and agents' `security`, the deployment's voices, look at [what a person has](#what-a-person-has) |
 | owner of `*` | a deployment owner: also creates applications, sets the sign-in provider, disables console users, reads the whole audit log (the console's **Access** page) |
+
+Some changes of an operator would undo what an owner decided, so they ask for the owner too (403 `role`):
+
+- an MCP server that receives each person's own credential (`auth: forward_user`) at an address none had before;
+- another name or another `tool_prefix` for a server's tools, or another name for an agent or a server, while the security
+  policy, an ask rule or a locked permission names them;
+- removing or changing an agent's ask rules with effect `refuse` or `manager`;
+- putting in test a version with another `security` policy than the one in production (tools act for real in test too);
+- a prompt or a skill that an active agent follows, while the red team gate is enforced;
+- any change of the console's own assistant, which acts with the rights of whoever opens it.
+
+### Signing in with a key
+
+The console trades a key, or a [one-time link](deployment.md), for a cookie. The cookie works only with the page that signed
+in: a value the page keeps in its own storage goes with every request, so another program on another port of the same
+computer does nothing with it. Signing out ends the login, copies of the cookie included, and so does revoking the key:
+the sessions opened from that login (the playground, the assistant) end with it.
+
+Ten failed attempts from one address in five minutes are answered 429, and only failures are: a right key always signs in. A
+link of somebody else than who is signed in changes nothing (409 `signed_in`): sign out first.
 
 ### Single sign-on
 
@@ -696,7 +716,9 @@ refused (`email_unverified`). A disabled user's login ends at once; roles are re
 `EVOKAI_CONSOLE_SESSION_TTL`, 30 minutes by default), so a role removed at the provider still applies to a login made
 before, until it expires: lower the lifetime for a shorter window, or disable the user on the Access page to end it at
 once. Admin keys and the
-operator key keep working, so a wrong provider never locks the console.
+operator key keep working, so a wrong provider never locks the console. Another provider (`issuer`), or none, ends the logins
+the one before it gave, and another `issuer` or `client_id` needs its client secret again (400 `client_secret`). Where the
+provider does not vouch for an e-mail, the audit log writes the person as `sso:<e-mail> (<the user's id>)`.
 
 The company's directory can say who leaves, and end every access of theirs at once: see
 [the company's directory](directory.md).

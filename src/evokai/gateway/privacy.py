@@ -63,6 +63,10 @@ class Person:
     """How request rows let through unidentified name the person."""
     totals: set[str] = field(default_factory=set)
     """How the amounts of their calls of shared tools name them (``Identities.of_person``)."""
+    bound: dict[str, datetime | None] = field(default_factory=dict)
+    """The addresses whose proxy bindings are reached, each from when (None: always)."""
+    whole: bool = False
+    """Also what other gateways and applications keep of their address (a deployment owner)."""
 
     @property
     def key_ids(self) -> list[str]:
@@ -85,11 +89,13 @@ async def find(
         gateway_id: The gateway.
         key_id: One of their keys on the gateway, revoked or not.
         email: Their work e-mail (their keys on the gateway with that e-mail, or that label).
-        deployment: The caller is a deployment owner: the proxy bindings of an e-mail with no key
-            on this gateway are reached too.
+        deployment: The caller is a deployment owner. Only they reach what is kept for an address
+            by the whole deployment: whoever runs one gateway writes the addresses of its keys,
+            so an address there proves nothing about whose it is.
 
     Returns:
-        The person (``found`` False when nothing matches).
+        The person (``found`` False when nothing matches, or a key and an e-mail given together
+        are not the same person's).
     """
     email = (email or "").strip().lower() or None
     k = m.ApiKey
@@ -114,21 +120,52 @@ async def find(
                 .scalars()
                 .all()
             )
-    p = Person(keys=keys)
+    if key_id and email and not deployment:
+        named = next((x for x in keys if x.id == key_id), None)
+        if named is None or email not in {(named.email or "").lower(), named.label.strip().lower()}:
+            return Person()
+    p = Person(keys=keys, whole=deployment)
     for key in keys:
         if key.label:
             p.labels.add(key.label)
         for value in (key.email, key.label):
             if value and _is_email(value.lower()):
                 p.emails.add(value.lower())
-    if email and (keys or deployment):
+    if email and deployment:
         p.emails.add(email)
+    p.bound = dict.fromkeys(p.emails) if deployment else await _bound(db, gateway_id, keys)
     if email:
         # An account the proxy let through, or refused, unidentified on this gateway.
         p.labels.add(email)
     p.unidentified = {f"{UNIDENTIFIED}{e}"[:120] for e in {*p.emails, *([email] if email else [])}}
     p.labels |= {x[:200] for x in p.unidentified}
     return p
+
+
+async def _bound(db: Any, gateway_id: str, keys: list[m.ApiKey]) -> dict[str, datetime | None]:
+    """The addresses of a gateway's own people whose proxy bindings belong with them.
+
+    Returns:
+        Each address no other gateway has a live key for, and when it came here.
+    """
+    k, out = m.ApiKey, {}
+    for key in keys:
+        address = (key.email or key.label).strip().lower()
+        if not _is_email(address):
+            continue
+        q = sa.select(k.id).where(
+            k.kind == GATEWAY_KIND,
+            k.application_id != gateway_id,
+            k.revoked_at.is_(None),
+            sa.or_(
+                k.email == address,
+                sa.and_(k.email.is_(None), sa.func.lower(sa.func.trim(k.label)) == address),
+            ),
+        )
+        async with db.session() as s:
+            if (await s.execute(q.limit(1))).first() is None:
+                out[address] = min(key.created_at, out.get(address) or key.created_at)
+    return out
 
 
 def _requests(gateway_id: str, p: Person) -> Any:
@@ -151,7 +188,13 @@ def _events(gateway_id: str, p: Person) -> Any:
 
 def _identities(p: Person) -> Any:
     i = m.ProxyIdentity
-    return i.email.in_(sorted(p.emails)) if p.emails else sa.false()
+    return sa.or_(
+        sa.false(),
+        *(
+            i.email == email if since is None else sa.and_(i.email == email, i.last_seen >= since)
+            for email, since in sorted(p.bound.items())
+        ),
+    )
 
 
 def _mine(table: Any, gateway_id: str, p: Person) -> Any:
@@ -165,7 +208,8 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         gateway, people (their keys, never the secret), requests, securityEvents, computers
         (with Evokai Desktop), mcpServers (of their AI tools), computerKeys (of those
         joined by signing in, never the secret),
-        companyDirectory (what the company's directory says of them),
+        companyDirectory (what the company's directory says of them; only for a deployment owner,
+        as the totals other gateways count for the same address),
         dataConnections, dataRequests, limitedCalls, proxyIdentities (never the credential's
         digest).
     """
@@ -204,7 +248,7 @@ async def export_person(db: Any, gateway: m.Application, p: Person) -> dict[str,
         q = sa.select(v).where(_mine(v, gateway.id, p)).order_by(v.first_seen)
         servers = (await s.execute(q)).scalars().all()
         u, dg, dm = m.DirectoryUser, m.DirectoryGroup, m.DirectoryMember
-        ids = [k.directory_id for k in p.keys if k.directory_id]
+        ids = [k.directory_id for k in p.keys if k.directory_id] if p.whole else []
         theirs = (await s.execute(sa.select(u).where(u.id.in_(ids)))).scalars().all()
         q = sa.select(dm.user_id, dg.name).join(dg, dg.id == dm.group_id).where(dm.user_id.in_(ids))
         in_groups = (await s.execute(q.order_by(dg.name))).all()

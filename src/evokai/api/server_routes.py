@@ -19,7 +19,7 @@ from evokai.agents.modules import (
 )
 from evokai.api.call_approvals import console_ids
 from evokai.api.deps import server_app, services
-from evokai.assistant.privacy import own_subject
+from evokai.assistant.privacy import lists_everyone, own_subject
 from evokai.audio.choice import SpeechChoice, check_speech, speech_view
 from evokai.core.aio import all_of
 from evokai.core.caps import CapSpec, caps_of, currency_of, rate_of, zone_of
@@ -31,7 +31,7 @@ from evokai.db.repositories import DEFAULT_TITLE, Who
 from evokai.environments import PRODUCTION, Environment, enter, named
 from evokai.grants import Grants, NotGranted, grants_of
 from evokai.i18n import is_language_tag
-from evokai.identity import provisioning
+from evokai.identity import console, provisioning
 from evokai.identity.models import AppPrincipal
 from evokai.inheritance import locked_by
 from evokai.llm.catalog import bare
@@ -43,6 +43,7 @@ from evokai.sessions.limits import app_shares, cap_state, caps_set, report_share
 from evokai.tools.custom import MAX_TOOLS as MAX_CLIENT_TOOLS
 from evokai.tools.custom import check_tools
 from evokai.tools.labels import waiting_details
+from evokai.workflows.engine import mask_value
 
 router = APIRouter(prefix="/v1", tags=["server"])
 Svc = Annotated[Services, Depends(services)]
@@ -336,6 +337,11 @@ async def mint_session(
     if app.console and app.key_id.startswith("sso:"):
         claims["usr"] = app.key_id.removeprefix("sso:")
         writes.append(provisioning.opened(svc, claims["usr"], conversation_id))
+    elif app.console and app.key_id == "operator":
+        mark = console.operator_fingerprint(svc.keyring, svc.settings.operator_key)
+        claims["usr"] = f"op:{mark}:"
+    elif app.console and app.key_id != "console":
+        claims["usr"] = f"adm:{app.key_id}:{app.application_id}"
     if body.groups:
         claims["grp"] = sorted(set(body.groups))
     token, exp, jti = svc.keyring.mint(claims, body.ttlSeconds)
@@ -560,6 +566,18 @@ async def conversation(
     thread = await svc.store.sessions.thread(sess.id)
     msgs = await svc.store.messages.recent(who, thread.id, 400)
     pending = await svc.store.pending.open(who, sess.id)
+    application = await svc.store.applications.get(app.application_id)
+
+    def hidden(value: Any) -> Any:
+        """In the console, as the stored conversation keeps the same card (``pii.history``).
+
+        Returns:
+            The value, masked or as it is.
+        """
+        if not app.console or not svc.guard.policy(application).enforced("pii.history"):
+            return value
+        return mask_value(value)
+
     return {
         "id": sess.id,
         "title": sess.title,
@@ -579,8 +597,8 @@ async def conversation(
         ],
         "pending": {
             "actionId": pending.id,
-            "items": [c["label"] for c in pending.state["calls"]],
-            **waiting_details(pending.state["calls"]),
+            "items": [hidden(c["label"]) for c in pending.state["calls"]],
+            **hidden(waiting_details(pending.state["calls"])),
         }
         if pending
         else None,
@@ -656,6 +674,10 @@ async def usage(
     if any(g not in known for g in groups) or start >= end:
         raise BadRequest("groupBy: subject, agent, kind, model, day, tags; from < to.")
     wanted = None if environment == "all" else environment
+    mine = await own_subject(svc, app)
+    if mine is not None and not lists_everyone(app):
+        # Who talked to the assistant, and when, is for its owners.
+        subject = mine
     rows = await svc.store.usage.report(
         app.application_id,
         start=start,

@@ -167,6 +167,24 @@ def now_context(now: datetime, tz: ZoneInfo) -> dict[str, Any]:
     }
 
 
+def mask_if(masked: bool, text: str) -> str:
+    """A text, without personal data in a masked run.
+
+    Returns:
+        The text.
+    """
+    return pii.mask(text) if masked else text
+
+
+def broken(error: Any) -> str:
+    """Which rule of a schema a value breaks, without the value.
+
+    Returns:
+        The rule's name.
+    """
+    return f"does not match '{error.validator}'"
+
+
 def mask_value(value: Any, keep: frozenset[str] = frozenset()) -> Any:
     """A JSON value with personal data masked in every string.
 
@@ -439,10 +457,12 @@ class WorkflowService:
             raise Conflict("This workflow is turned off.", code="workflow_off")
         input = {} if input is None else input
         problems = [problem] if problem else []
+        # Nobody who wrote the input reads this: the rule it broke, never the value.
+        say = broken if not strict else lambda e: e.message
         if defn.input_schema is not None and not problems:
             try:
                 problems = [
-                    f"{'/'.join(map(str, e.path)) or '(input)'}: {e.message}"
+                    f"{'/'.join(map(str, e.path)) or '(input)'}: {say(e)}"
                     for e in schemas.errors(defn.input_schema, input)[:10]
                 ]
             except schemas.SchemaError as e:
@@ -463,7 +483,7 @@ class WorkflowService:
             workflow_version=defn.version,
             status="failed" if problems else "running",
             reason="invalid_input" if problems else None,
-            error="; ".join(problems)[:300] if problems else None,
+            error=mask_if(masked, "; ".join(problems)[:300]) if problems else None,
             subject=(subject or None) and subject[:200],
             tags=list(tags or [])[:20],
             trigger=trigger,
@@ -1268,6 +1288,7 @@ class WorkflowService:
         ctx: dict[str, Any],
     ) -> None:
         now = self.now()
+        said = self._stored(run, err.text)
         retry = self._retry(sdef)
         st = m.WorkflowStep
         if err.retry and row.attempt < retry.max_attempts:
@@ -1278,7 +1299,7 @@ class WorkflowService:
                 row,
                 status="pending",
                 due_at=now + timedelta(seconds=delay),
-                error=err.text,
+                error=said,
             )
             log.info(
                 "workflow_step_retry",
@@ -1299,7 +1320,7 @@ class WorkflowService:
                 .where(st.id == row.id, st.lease_owner == self.owner, st.status == "running")
                 .values(
                     status="failed",
-                    error=err.text,
+                    error=said,
                     finished_at=now,
                     lease_owner=None,
                     lease_until=None,
@@ -1315,12 +1336,12 @@ class WorkflowService:
                 ctx.setdefault("steps", {})[sdef.id] = {
                     "output": None,
                     "status": "failed",
-                    "error": err.text,
+                    "error": said,
                 }
                 settle = await self._advance(s, run_row, defn, sdef, None, ctx, None)
             else:
                 await self._end_run(
-                    s, run_row, "failed", reason=err.code, error=f"{row.step_id}: {err.text}"
+                    s, run_row, "failed", reason=err.code, error=f"{row.step_id}: {said}"
                 )
             await self._run_status(s, run_row)
         await self._after(run.id, settle)

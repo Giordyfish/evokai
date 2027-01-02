@@ -27,12 +27,13 @@ from evokai.api.deps import admin_app, server_app, services
 from evokai.api.renaming import ResourcePatch, apply
 from evokai.connectors.catalog import is_mailbox
 from evokai.connectors.catalog import validate as validate_connector
-from evokai.core.errors import BadRequest, NotFound
+from evokai.core.errors import BadRequest, Forbidden, NotFound
 from evokai.core.util import utcnow
 from evokai.db import models as m
 from evokai.db.kinds import APPLICATION
 from evokai.guard.approvers import Decider as GuardDecider
 from evokai.identity.models import AppPrincipal
+from evokai.identity.roles import at_least
 from evokai.mcp_admin.via import via_mcp
 from evokai.observability.tracing import CONTENT_CHARS, content_mode
 from evokai.privacy import subject_key
@@ -195,7 +196,7 @@ def run_view(
         "version": r.workflow_version,
         "status": r.status,
         "reason": r.reason,
-        "error": r.error,
+        "error": _content(svc, app, r.error, console=console),
         "trigger": r.trigger,
         "startedAt": _iso(r.started_at),
         "finishedAt": _iso(r.finished_at),
@@ -217,35 +218,72 @@ def approval_view(
     """An approval as the queue shows it.
 
     Returns:
-        The view.
+        The view. Its content is whole for whoever may decide it now, else as the application
+        lets its console show content.
     """
+    whole = not console or (a.status == "pending" and _may_decide(a, role))
+
+    def seen(value: Any, none: Any = None) -> Any:
+        out = value if whole else _content(svc, app, value, console=True)
+        return none if out is None else out
+
     return {
         "id": a.id,
         "runId": a.run_id,
         "workflow": a.workflow_name,
         "step": a.step_id,
         "status": a.status,
-        "question": a.question,
-        "summary": a.summary or [],
-        "details": a.details or {},
+        "question": seen(a.question, ""),
+        "summary": seen(a.summary or [], []),
+        "details": seen(a.details or {}, {}),
         "approvers": a.approvers or {},
         "onTimeout": a.on_timeout,
         "expiresAt": _iso(a.expires_at),
         "createdAt": _iso(a.created_at),
         "decidedBy": a.decided_by,
         "decidedVia": a.decided_via,
-        "comment": a.comment,
+        "comment": seen(a.comment),
         "decidedAt": _iso(a.decided_at),
         "edit": (
-            {"schema": a.edit_schema, "fields": a.edit_fields, "proposal": a.proposal}
+            {"schema": a.edit_schema, "fields": a.edit_fields, "proposal": seen(a.proposal)}
             if a.edit_schema is not None
             else None
         ),
-        "calls": calls_view(a.calls),
-        **_corrected(a),
+        "calls": seen(calls_view(a.calls), []),
+        **{k: seen(v, []) for k, v in _corrected(a).items()},
         **call_view(svc, a, role=role, console=console),
         **_who(svc, app, a.subject, console),
     }
+
+
+async def _previewed(
+    svc: Services, a: AppPrincipal, approval_id: str, values: dict[str, Any] | str | None
+) -> dict[str, Any]:
+    """What a correction would do, whole for whoever may decide.
+
+    Returns:
+        The preview, else as the application lets its console show content.
+    """
+    app = await _app(svc, a)
+    row = await svc.store.workflows.approval(app.id, approval_id)
+    shown = await svc.workflows.preview(app.id, approval_id, values)
+    if not a.console or (row is not None and _may_decide(row, a.role)):
+        return shown
+    empty: dict[str, Any] = {"question": "", "details": {}}
+    return {
+        k: empty.get(k, []) if (x := _content(svc, app, v, console=True)) is None else x
+        for k, v in shown.items()
+    }
+
+
+def _may_decide(a: m.WorkflowApproval, role: str | None) -> bool:
+    """Whether a console role is among the approvers of a workflow's step.
+
+    Returns:
+        True when it is.
+    """
+    roles = (a.approvers or {}).get("roles") or ["operator"]
+    return any(at_least(role, r) for r in roles)
 
 
 def _corrected(a: m.WorkflowApproval) -> dict[str, Any]:
@@ -263,7 +301,12 @@ def _corrected(a: m.WorkflowApproval) -> dict[str, Any]:
 
 
 async def run_detail(
-    svc: Services, app: m.Application, r: m.WorkflowRun, *, console: bool
+    svc: Services,
+    app: m.Application,
+    r: m.WorkflowRun,
+    *,
+    console: bool,
+    role: str | None = None,
 ) -> dict[str, Any]:
     """A run with its steps, approvals and the steps of its definition.
 
@@ -287,7 +330,7 @@ async def run_detail(
             "dueAt": _iso(s.due_at) if s.status in {"pending", "waiting"} else None,
             "startedAt": _iso(s.started_at),
             "finishedAt": _iso(s.finished_at),
-            "error": s.error,
+            "error": _content(svc, app, s.error, console=console),
             "input": _content(svc, app, s.input, console=console),
             "output": _content(svc, app, s.output, console=console),
             "meta": {k: v for k, v in meta.items() if k not in {"inputTokens", "outputTokens"}},
@@ -304,7 +347,7 @@ async def run_detail(
         "output": _content(svc, app, r.output, console=console),
         "context": _content(svc, app, r.context, console=console),
         "steps": [step_view(s) for s in visible],
-        "approvals": [approval_view(svc, app, a, console=console) for a in approvals],
+        "approvals": [approval_view(svc, app, a, console=console, role=role) for a in approvals],
         "outline": wd.outline(defn),
         "traceId": r.id,
     }
@@ -729,7 +772,7 @@ async def decide(
             "edited": [c["field"] for c in x.changes or []],
         },
     )
-    return approval_view(svc, app, x, console=a.console)
+    return approval_view(svc, app, x, console=a.console, role=a.role)
 
 
 @admin.post("/approvals/{approval_id}/preview")
@@ -741,7 +784,7 @@ async def preview_decision(
     Returns:
         ``question``, ``summary``, ``details`` and ``changes``.
     """
-    return await svc.workflows.preview(a.application_id, approval_id, body.values)
+    return await _previewed(svc, a, approval_id, body.values)
 
 
 @admin.get("/{name}")
@@ -942,6 +985,11 @@ async def start_from_server(
     """
     app = await _app(svc, a)
     name = await svc.store.workflows.name_of(app.id, name) or name
+    asked = svc.approvals.identities.of(body.subject, email=body.email)
+    if a.console:
+        # A person of the console asks in their own name too; a shared login says nobody's.
+        starter = (await console_ids(svc, a))[1]
+        asked = starter | asked if starter else frozenset()
     r, created = await svc.workflows.start_run(
         app,
         name,
@@ -951,9 +999,7 @@ async def start_from_server(
         trigger="api",
         trigger_key=f"api:{body.idempotencyKey}" if body.idempotencyKey else None,
         created_by=a.actor or f"key:{a.key_id[:8]}",
-        requester=asked_by(
-            svc.approvals.identities.of(body.subject, email=body.email), own=bool(body.subject)
-        ),
+        requester=asked_by(asked, own=bool(body.subject) and not a.console),
     )
     if created:
         await audit.record(request, a, "workflow.run.start", target=f"{name}/{r.id}")
@@ -1044,7 +1090,7 @@ async def server_approvals(
             for x in rows
             if not (x.approvers or {}).get("groups") or mine & set(x.approvers["groups"])
         ]
-    return {"items": [approval_view(svc, app, x, console=a.console) for x in rows]}
+    return {"items": [approval_view(svc, app, x, console=a.console, role=a.role) for x in rows]}
 
 
 @server.post("/approvals/{approval_id}/preview")
@@ -1056,7 +1102,7 @@ async def server_preview(
     Returns:
         ``question``, ``summary``, ``details`` and ``changes``.
     """
-    return await svc.workflows.preview(a.application_id, approval_id, body.values)
+    return await _previewed(svc, a, approval_id, body.values)
 
 
 @server.post("/approvals/{approval_id}")
@@ -1070,7 +1116,15 @@ async def server_decide(
 
     Returns:
         The decided approval.
+
+    Raises:
+        Forbidden: A console login: nobody vouches there for somebody else (``server_key``).
     """
+    if a.console:
+        raise Forbidden(
+            "In the console a person decides as themselves, on the Approvals page.",
+            code="server_key",
+        )
     app = await _app(svc, a)
     if await _call(svc, app, approval_id):
         who = by_api(svc, body.by.name, body.by.groups, body.by.subject, body.by.email)

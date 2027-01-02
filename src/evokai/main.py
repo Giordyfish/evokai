@@ -75,6 +75,7 @@ from evokai.api import (
 )
 from evokai.api.console_static import mount_console, mount_shared_page
 from evokai.api.hardening import Hardening, origin_cache
+from evokai.api.vouch import vouched
 from evokai.core import modules
 from evokai.core.config import Settings, get_settings
 from evokai.core.errors import AppError
@@ -308,11 +309,14 @@ def create_app(settings: Settings | None = None, services: Services | None = Non
         attachments_mb=settings.attachments_request_mb,
         takes_files=lambda authorization: session_routes.takes_attachments(svc, authorization),
         transcribe_bytes=settings.transcribe_max_bytes,
+        vouched=lambda headers: vouched(svc, headers),
     )
     if settings.desktop:
         from evokai.api.hardening import OwnHost
 
-        app.add_middleware(OwnHost, port=settings.port)
+        app.add_middleware(
+            OwnHost, port=settings.port, vouched=lambda headers: vouched(svc, headers)
+        )
     app.add_middleware(CorrelationMiddleware)
     if settings.desktop:
         from evokai.api.hardening import KeyInPath

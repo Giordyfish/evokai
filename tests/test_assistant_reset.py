@@ -27,9 +27,7 @@ async def _system(env: Env) -> str:
 
 async def _owner(env: Env) -> None:
     roles = {"*": "owner"}
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", "olga", "olga@example.com", "olga", roles
-    )
+    user = await env.person("https://idp.example", "olga", "olga@example.com", "olga", roles)
     login = ConsoleLogin(
         "sso", None, int(time.time()) + 3600, user_id=user.id, email=user.email, roles=roles
     )

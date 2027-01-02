@@ -1299,8 +1299,8 @@ async def test_a_plain_approval_output_is_unchanged(env: Env) -> None:
 async def _console_decides(env: Env, approval: str, email: str, role: str) -> Any:
     from evokai.identity import console
 
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", email, email, email, {"test": role}
+    user = await env.person(
+        "https://idp.example", email, email, email, {"test": role}, verified_email=email
     )
     login = console.ConsoleLogin(
         "sso", None, 4_000_000_000, user_id=user.id, email=email, roles=dict(user.roles)
@@ -1447,8 +1447,13 @@ async def test_a_person_who_starts_a_run_in_the_console_never_approves_it(env: E
     defn = _mutating(approval="ok")
     defn["steps"].insert(0, OK)
     await _put(env, defn)
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", "ann", "ann@acme.example", "Ann", {"test": "owner"}
+    user = await env.person(
+        "https://idp.example",
+        "ann",
+        "ann@acme.example",
+        "Ann",
+        {"test": "owner"},
+        verified_email="ann@acme.example",
     )
     login = console.ConsoleLogin(
         "sso", None, 4_000_000_000, user_id=user.id, email=user.email, roles=dict(user.roles)

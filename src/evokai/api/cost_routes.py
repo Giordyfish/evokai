@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from evokai.agents.definitions import AgentDef
 from evokai.api import admin_routes
 from evokai.api.deps import admin_app, services
+from evokai.assistant.privacy import lists_everyone, own_subject
 from evokai.core.errors import BadRequest, Conflict, NotFound
 from evokai.costs.recommend import DEFAULT_TOLERANCE
 from evokai.db import models as m
@@ -52,6 +53,9 @@ async def forecast(svc: Svc, a: Admin) -> dict[str, Any]:
     view = await svc.costs.forecast(app)
     await svc.costs.evaluate(app, view)
     d = app.defaults or {}
+    mine = await own_subject(svc, a)
+    if mine is not None and not lists_everyone(a):
+        view = {**view, "subjects": [x for x in view["subjects"] if x["subject"] == mine]}
     return {
         **view,
         "alerts": await svc.costs.alerts(app),

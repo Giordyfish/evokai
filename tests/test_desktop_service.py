@@ -32,7 +32,7 @@ PORT = 18787
 MAIL = "henry.marsh@example.com"
 
 
-CONSOLE = {"X-Evokai-Console": "1"}
+CONSOLE = {"X-Evokai-Console": "page-" * 8}
 
 
 @dataclass
@@ -343,9 +343,13 @@ async def test_only_this_computer_and_its_person(desk: Desk) -> None:
     await desk.client.post(
         "/agent/v1/console/login",
         json={"code": code.json()["code"]},
-        headers={"x-evokai-console": "1"},
+        headers=CONSOLE,
     )
-    assert (await desk.client.get("/agent/v1/console/me")).json()["desktop"] is True
+    me = "/agent/v1/console/me"
+    assert (await desk.client.get(me, headers=CONSOLE)).json()["desktop"] is True
+    # The cookie alone reaches every other port of this computer: it opens nothing.
+    for other in ({}, {"X-Evokai-Console": "1"}, {"X-Evokai-Console": "other" * 8}):
+        assert (await desk.client.get(me, headers=other)).status_code in {401, 403}
 
 
 async def test_restore_puts_the_tools_back_after_a_crash(desk: Desk) -> None:

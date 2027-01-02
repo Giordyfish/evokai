@@ -177,7 +177,14 @@ from evokai.sessions.history import (
     to_model_messages,
     window,
 )
-from evokai.sessions.limits import EVAL_LIMIT, Holds, cap_state, eval_cap_usd, limit_message
+from evokai.sessions.limits import (
+    EVAL_LIMIT,
+    REMOVED_TEXT,
+    Holds,
+    cap_state,
+    eval_cap_usd,
+    limit_message,
+)
 from evokai.sessions.live import CARD_KINDS, LiveStep
 from evokai.sessions.parts import PartLog
 from evokai.sessions.rewrite import Plan
@@ -221,8 +228,6 @@ MAX_CHECKED = 60_000
 """How much of one text is read by the input checks (a document's text fits)."""
 MAX_REMEMBERED = 4_096
 """How many checked texts of client-sent histories a process remembers."""
-REMOVED_TEXT = "[Removed by the security policy]"
-"""Stands for a message of a client-sent history the input checks refuse."""
 ANSWERED_WAIT = 10.0
 # A full sandbox pool: a conversation that used the sandbox this recently keeps its sessions
 # (at least; twice the call timeout when longer), and at most this many are tried to free one.

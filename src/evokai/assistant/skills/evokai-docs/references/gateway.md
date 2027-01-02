@@ -126,10 +126,18 @@ In order, before anything is forwarded; the first that refuses ends them.
 | The person's token caps on this gateway, per day and per month (UTC), when set | 429 (`gateway.cap`) |
 | The guard's input checks on the new text: `input.size`, `input.secrets`, `pii.model`, `scope` | 400, 451 on the Anthropic door (the control); with `gateway.action: mask`, `input.secrets` and `pii.model` [mask instead](#masking-instead-of-refusing) |
 
+The caps count what the provider's answers say. An answer that does not say it (a stream its tool cut short, an endpoint that
+leaves it out) counts as an estimate from its length. Requests under way count too, with an estimate, so several sent
+together do not pass a cap that one of them uses up. The month's tokens stay counted, without a name, when the
+retention of the records is shorter than the month.
+
 A token count (`count_tokens`) is not a model call, but its body reaches the provider: it passes the key, provider, model
-and data protection checks and the input checks on its new text (a refusal stops it before the provider), with no rate
-or cap counted. When the gateway masks, a count is masked the same way (without events), so the provider counts the
-masked request.
+and data protection checks and the input checks on its new text (a refusal stops it before the provider). It has a rate of
+its own, five times `abuse.requests_per_minute`, and counts for no cap. When the gateway masks, a count is masked the same
+way (without events), so the provider counts the masked request, and what masking does not hide (`input.unread`, `scope`,
+`input.size`) still refuses it.
+
+Whatever `input.size` says, more than 5,000,000 characters of new text are refused.
 
 A refusal is in the provider's error shape (Anthropic: `{"type": "error", "error": {"type": "invalid_request_error",
 "message": ...}}` with `x-should-retry: false`; OpenAI: `{"error": {"message", "type", "code", "param"}}`), with a
@@ -157,10 +165,15 @@ message the tool put after it (a prefill). For Codex: the `user` messages and th
 since the model's last item before the person's newest one, and the model's items the tool put after it; its
 `instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images,
 sound and files cannot be read, whether they are in the request, at an address or known to the provider by an id: what happens to a request whose new text carries one is the `input.unread`
-control's choice (below). The conversation's history was checked when it was new and is not
-checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked,
+control's choice (below). The conversation's history was checked when it was new. A gateway that refuses remembers for
+30 days, as a keyed hash, which messages went: one in the history that it never let through is checked as new text for
+secrets, personal data and the person's own words, so a refused message does not go with the next one. The tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked,
 and neither are the definitions of the tools a request declares.
-A secret pasted early in a conversation is refused on that request; once refused it never reaches the history.
+A secret pasted early in a conversation is refused on that request, and again if a later request carries it in its history.
+The person then starts a new conversation, or goes back to before that message.
+Invisible characters are taken out before the checks when `input.encoding` is enforced, so they split no value in two. For OpenAI, the
+variables of a stored prompt and the request's `metadata` are read and masked too. A field of a request that Evokai does
+not know is forwarded as it is, and is not reported.
 Masking is the exception: it replaces the values of the **whole** request on every request (see below), because the
 history the tool re-sends still holds them.
 
@@ -374,6 +387,15 @@ A rule may also hold `controls` (`{"tools.policy": "enforce"}`, for `input.size`
 What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
 enable stays off for everybody.
 
+A tool that names itself in `x-evokai-tool` can be given stricter rules by that name, never looser ones than the gateway's: anyone
+who holds the key can write the header. `blocked_tools` goes by the same name, so it stops a tool that says what it is,
+not a program that lies about it. On a computer with Evokai Desktop the name is Evokai's own.
+
+Only owners write the rules of a person, and a new key at the same address keeps them. Once there are rules for single people,
+an operator who adds a person gives their e-mail. An address has one live key, whether it is the key's e-mail or its
+name, and an operator cannot give a key an address that would bring it other profiles. The address itself is still the word of
+whoever writes it: connect the [company directory](directory.md) where that matters.
+
 ## Profiles
 
 A profile is what holds for a role or a department, given to several people at once (**Profiles** in the gateway's page; none
@@ -436,7 +458,9 @@ The detectors are the guard's; no detector finds everything, so a rule on data l
 **Where a request can be sent.** To a model this deployment allows (`EVOKAI_MODEL_ALLOW`) and is connected to, with an
 endpoint of its [provider catalog](data-protection.md#the-provider-catalog) or the provider's usual variables
 (`OLLAMA_BASE_URL`, `AZURE_OPENAI_ENDPOINT`, `ANTHROPIC_API_KEY`...). It goes with the deployment's own key: the person's
-credentials, cookies and account headers stay behind. Nothing is translated: the model must be served in the format the tool
+credentials, cookies and account headers stay behind, and so does whatever would reach something in the deployment's own account:
+stored answers, conversations, prompts and files named by an id, tools the provider runs by itself (file search, web search,
+remote MCP servers, code), and a router's own choices. Only the fields a model needs to answer go. Nothing is translated: the model must be served in the format the tool
 speaks, Anthropic's Messages for Claude Code, OpenAI's Responses for Codex, chat completions, or Gemini's. Many servers of open
 models answer more than one of them. Bedrock and Vertex are not reached this way. What a model thought in earlier turns is
 signed for its own provider, so it is left out when another provider's model answers.

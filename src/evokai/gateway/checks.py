@@ -25,7 +25,7 @@ import fnmatch
 import hashlib
 import json
 import logging
-from collections.abc import Container
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -152,6 +152,8 @@ class Checked:
     """What the controls did: the events to store, and the block if one refused the request."""
 
     events: list[dict[str, Any]] = field(default_factory=list)
+    holds: str = ""
+    """What holds this request's tokens against its person's caps (``GatewayService.release``)."""
     block: Block | None = None
     fingerprint: str = ""
     """What the controls looked at (the new text's digest, or the model): a tool that sends the
@@ -372,6 +374,9 @@ def openai_new_parts(body: dict[str, Any]) -> list[str]:
         The texts.
     """
     parts = [text for _, _, text in openai_new_items(body) if text]
+    stored = body.get("prompt")  # a prompt kept at the provider: its variables are text
+    parts += _strings([stored.get("variables") if isinstance(stored, dict) else None])
+    parts += _strings([body.get("metadata")])
     items = body.get("input")
     if isinstance(items, list):
         _, last = _new_range(items)
@@ -408,8 +413,8 @@ def chat_new_parts(body: dict[str, Any]) -> list[str]:
         The texts.
     """
     parts: list[str] = []
-    for m in _new_messages(body.get("messages"), ("user", "tool")):
-        if m.get("role") in ("user", "tool", "assistant"):
+    for m in _new_messages(body.get("messages"), ("user", "tool", "function")):
+        if m.get("role") in ("user", "tool", "function", "assistant"):
             parts += _strings(m.get("content"))
             if m.get("role") == "assistant":
                 parts += _strings(m.get("tool_calls"))
@@ -422,7 +427,35 @@ def last_messages(messages: list[Any]) -> list[Any]:
     Returns:
         Them.
     """
-    return _new_messages(messages, ("user", "tool"))
+    return _new_messages(messages, ("user", "tool", "function"))
+
+
+def old_parts(body: dict[str, Any], kind: str) -> list[str]:
+    """The texts of the person and of the tools before the last turn (``new_parts``).
+
+    Args:
+        body: The request (``gemini.as_messages`` of a Gemini one).
+        kind: Its format (``masking.FORMATS``).
+
+    Returns:
+        The texts.
+    """
+    if kind in ("completions", "anthropic", "gemini"):
+        rows = body.get("messages")
+        rows = [m for m in rows if isinstance(m, dict)] if isinstance(rows, list) else []
+        said = [m for m in rows if m.get("role") in ("user", "tool", "function")]
+        new = {id(m) for m in last_messages(rows)}
+        return [s for m in said if id(m) not in new for s in _strings(m.get("content")) if s]
+    items = body.get("input")
+    if not isinstance(items, list):
+        return []
+    return [
+        s
+        for it in items[: last_items(items)]
+        if _from_person(it)
+        for s in _strings(it.get("content") if it.get("role") == "user" else it.get("output"))
+        if s
+    ]
 
 
 def last_items(items: list[Any]) -> int:
@@ -744,7 +777,7 @@ def text_checks(
     record: Any = None,
     own: tuple[str, ...] = (),
     mask: bool = False,
-    personal: dict[str, int] | None = None,
+    personal: dict[str, int] | Callable[[], dict[str, int]] | None = None,
     skip: Container[str] = (),
 ) -> Block | None:
     """The guard's input checks on a request's new text: block (enforce) or record (monitor).
@@ -760,7 +793,7 @@ def text_checks(
         mask: The request is masked (``mask_plan``): ``input.secrets`` and ``pii.model`` in
             enforce record ``tokenized`` and refuse nothing, when the policy masks. Without it a
             word of the person's own (``policy.words``) refuses.
-        personal: The personal data already counted in the text at a level (``Level.counts``);
+        personal: The personal data of the text at a level, or what counts it (``Level.counts``);
             None: the identifiers with a checkable format are looked for here.
         skip: What the person chose to send anyway: ``input.size``, or a topic of ``scope``
             (``force.name_of``).
@@ -807,7 +840,7 @@ def text_checks(
         types = (s.pii.types if s.pii else None) or None
         allowed = set((s.pii.allow if s.pii else None) or ())
         builtin = {t for t in (types or PII_TYPES) if t in PII_TYPES and t not in allowed}
-        counts = personal
+        counts = personal if personal is None or isinstance(personal, dict) else personal()
         if counts is None and builtin:
             never = policy.words.never if policy.words else ()
             counts = scan.find_pii(text, builtin, limit=PII_LIMIT, allow=(*own, *never))

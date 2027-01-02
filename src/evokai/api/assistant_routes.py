@@ -21,12 +21,14 @@ from evokai.api.console_routes import (
     visible_applications,
 )
 from evokai.api.deps import admin_app, console_login, services
-from evokai.api.server_routes import TokenRequest, mint
+from evokai.api.server_routes import SubjectLimits, TokenRequest, mint_session
 from evokai.assistant import activation, privacy, reset
 from evokai.assistant import bootstrap as shipped
 from evokai.assistant.delegation import ALL, mint_delegation
+from evokai.core.caps import caps_of
 from evokai.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from evokai.core.util import utcnow
+from evokai.identity.console import reference
 from evokai.identity.models import AppPrincipal
 from evokai.identity.preferences import identity_of
 from evokai.identity.roles import highest
@@ -402,6 +404,24 @@ class SessionBody(BaseModel):
     """The console's language: the assistant answers in it and shows its starter questions in it."""
 
 
+ONE_PERSON = 0.25
+"""The share of the assistant's monthly cap one person may use, unless an owner set one: it is
+everybody's, and nobody uses it up for the others."""
+
+
+def _one_persons(system: Any) -> SubjectLimits | None:
+    """The cap of one person's sessions with the assistant.
+
+    Returns:
+        It, or None when the application has one of its own, or none at all.
+    """
+    caps = caps_of(system)
+    month = next((c.usd for c in caps if (c.scope, c.period) == ("application", "month")), None)
+    if month is None or any(c.scope == "subject" for c in caps):
+        return None
+    return SubjectLimits(subject_monthly_usd=round(month * ONE_PERSON, 2))
+
+
 @console.post("/assistant/session")
 async def assistant_session(
     svc: Svc, a: Admin, request: Request, body: SessionBody | None = None
@@ -451,11 +471,12 @@ async def assistant_session(
         voiceEngine="browser",
         ttlSeconds=svc.settings.session_token_max_ttl,
         tags=["evokai:console"],
+        limits=_one_persons(system),
     )
     who = AppPrincipal(
         application_id=system.id, kind="srv", key_id="console-assistant", actor=a.actor
     )
-    minted = await mint(token, svc, who)
+    minted = await mint_session(token, svc, who, {"usr": reference(login)})
     return {**minted, "applicationId": system.id}
 
 
