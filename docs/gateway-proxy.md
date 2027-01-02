@@ -376,7 +376,9 @@ then looked for as `anything` does and pass the same checks, with a `proxy.forma
 updated. What cannot be read at all (a compression, an encrypted or a binary body) and the pictures and files inside a
 request follow `input.unread`: `off` lets them through, `monitor` (the default) lets them through and records them, `enforce`
 refuses ("format not recognised by the company policy"). Set it on the gateway, for a tool or for a person, or as a minimum in
-the system policy. An unread request still needs a known person, an allowed organisation and an allowed tool.
+the system policy. An unread request still needs a known person, an allowed organisation and an allowed tool. Two things of an
+app's own envelope are neither read nor recorded, because changing them would break the app: its bare numbers, and the fields named as
+a credential (`access_token`, `password`). Inside what the person writes, pastes or attaches both are read.
 
 **Fail closed.** A failure of the checks themselves (a database outage) refuses.
 
