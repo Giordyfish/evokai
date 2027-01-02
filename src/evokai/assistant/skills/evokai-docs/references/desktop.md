@@ -328,7 +328,9 @@ What to know:
 - the first time a message or a file goes hidden, Evokai adds a few lines in English at the end of your message, which
   tell the AI what the placeholders are: a chat has no other place for them. The page does not show them. You see them where
   Evokai is not, as on your phone or while it is closed;
-- the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
+- a placeholder in the address of a link or a picture of another site stays: opening it would send the value there;
+- the coding tools' controls on commands, and the supervisor, do not act here. Those on the links and the secrets of an
+  answer act in ChatGPT, also when a conversation is opened again;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
 - a program that sends all it does through Evokai, as the Claude Code inside Claude Desktop, reaches every other site
   unread; only the AI sites you block are refused;
@@ -536,12 +538,18 @@ server that was added again with the same name in the meantime stays as the pers
 
 Where a block does not reach the settings, the list says so (*still in the tool's settings*):
 
-- a project's `.mcp.json`, which belongs to everyone who shares the project;
+- a project's `.mcp.json`, which belongs to everyone who shares the project. A program the project itself brings (`./tools/npx`) is
+  another server than the one of that name people installed;
 - a settings file with comments, which writing would lose, and Mistral Vibe's list;
 - a tool, or a place, that is not in the list above: it is not seen at all.
 
 There, and in a session that was already open, Evokai still stops the actions of the tools whose requests pass through
-it, when they name the server (`mcp__<server>__...`, as Claude Code and Codex do). A block does not hold while Evokai Desktop is
+it, by the server's name in them: `mcp__<server>__...` in Claude Code and Codex, `mcp_<server>_...` in Gemini CLI and Visual
+Studio Code, `<server>_...` in OpenCode and Mistral Vibe (where a block on `crm` also stops a server called `crm_x`).
+
+An address that cannot be read (a variable in it) is listed as `(unknown)`, and a settings file that cannot be read, or is on
+another computer's disk, as `(a file that cannot be read)`. Both count as servers nobody decided about: while the company
+blocks the new ones, every server it did not allow is then stopped in that tool. A block does not hold while Evokai Desktop is
 closed for a server added in the meantime: it is taken out at the next start.
 
 ### The company's skills

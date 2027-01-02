@@ -215,10 +215,16 @@ A stopped action never reaches the tool: in its place the person reads `🪄 Evo
 reason, and the model is told at the next step, so it can go another way. The gateway holds an action's bytes until it
 has read the whole of it; the text of the answer keeps flowing.
 
-Commands are read as a shell reads them: `sudo`, `env`, `bash -c`, several commands on one line, options in another
-order. What to know: only what is written is read. A command built while it runs, or a script the tool wrote earlier and
-now starts, is not recognised, so this guides a tool and stops accidents: it is not a sandbox. The actions of the
-Claude and ChatGPT chats are not read.
+Commands are read as a shell reads them (bash, zsh, PowerShell and Windows' `cmd`): quotes, comments and here-documents,
+`sudo`, `timeout`, `find -exec`, `bash -c`, several commands on one line, options in another order or form (`git push -f` is
+`git push --force`). A rule about a file holds however the path is written (`./`, `..`, a wildcard), and `secrets/*` holds
+for the folder itself. An action that cannot be read whole (a quote that never closes, more than 200,000 characters) is
+stopped under `enforce` where a list of commands or addresses is set, and recorded as `action_not_read`. With
+`tools.egress_allow`, so is an address nobody can read: `curl $URL`, unless the same line says what `URL` is.
+
+What to know: only what is written is read. A command built while it runs, or a script the tool wrote earlier and now
+starts, is not recognised, so this guides a tool and stops accidents: it is not a sandbox. The actions of the Claude and
+ChatGPT chats are not read.
 
 ### The supervisor
 
@@ -232,12 +238,13 @@ stop an action.
 | Setting | |
 | --- | --- |
 | `mode` | `off`, `monitor` (the action goes on, the answer is recorded) or `enforce` (the action waits, 20 seconds at most) |
-| `when` | `risky` (deleting, publishing, sending data out, using passwords) or `every` |
+| `when` | `risky` (deleting, publishing, sending data out, using passwords, code written in the command line) or `every` |
 | `model` | one of the deployment's models. Its data protection rules hold, and so do the [rules on models](#rules-on-models) (a refusal counts as no answer), and its usage is recorded with the tag `evokai:supervisor` |
 | `rules` | what to stop, in plain words, at most 4000 characters. Empty: what deletes, publishes, sends data out or uses passwords when the person did not ask for it |
 
 The model reads the action and the person's last message, with personal data and secrets replaced by placeholders.
-Without an answer (no model, an error, too slow) the risky actions are stopped and the others go on. The events carry
+A long action is asked about in parts, and one answer that says stop is enough. Without an answer (no model, an error, too slow, an
+action too long for eight parts) the risky actions are stopped and the others go on. The events carry
 `supervisor` and `stopped` or `no_answer`, never the text. A rule of a tool or a person changes only the fields it sets.
 
 A computer that joined asks this server (`POST /gw/desktop/judge`), which uses its own rules and keeps no text. A model
@@ -542,7 +549,9 @@ one more thing recorded about people: the **Notice** page has the paragraph to g
 | `rules` | decisions by server: `remote:<host>`, whatever name each person gave it, or `local:<program>:<name>`; `null` removes one |
 
 A local server is known by its program's name and its own: whoever renames it makes a new one, which `new` decides
-about. With `block` for the new ones, only what was allowed works. A server no longer on any computer stays in the list with the
+about. A host is the same with its default port or a final dot. With `block` for the new ones, only what was allowed works:
+a local server is its program and its name, not its arguments, so allowing `local:npx:docs` allows any package started under
+that name. A server no longer on any computer stays in the list with the
 day it was last seen, as long as the gateway's records are kept. A person's servers are in their export and are
 deleted with them.
 
