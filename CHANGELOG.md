@@ -8,6 +8,8 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.26.0] - 2027-01-02
+
 ### Security
 
 Evokai's own code was read from end to end for weaknesses, and everything found was corrected or is listed as a known limit
