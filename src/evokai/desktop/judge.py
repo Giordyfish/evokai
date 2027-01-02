@@ -143,7 +143,7 @@ class Judge:
         """
         watch = Watch(resolve({}), lambda *_: None, lambda *_: "")
         boss = supervisor.Supervisor(chosen, self._any, language=profile.language())
-        prompt, text = boss.question(Action("Bash", {"command": command}), watch)
+        prompt, (text, *_), _ = boss.questions(Action("Bash", {"command": command}), watch)
         t0 = time.monotonic()
         try:
             said = supervisor.read_answer(await self._any(chosen.model or "", prompt, text))
