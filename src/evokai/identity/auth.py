@@ -18,6 +18,7 @@ from evokai.core.security import (
 )
 from evokai.core.shared import MemoryState, SharedState
 from evokai.core.util import TtlCache
+from evokai.db.models import Application
 from evokai.db.repositories import APPLICATION, GATEWAY, Store
 from evokai.environments import enter
 from evokai.identity.models import AppPrincipal, GatewayPerson, SessionPrincipal
@@ -303,12 +304,25 @@ class Authenticator:
 
         Returns:
             The session principal (with the application's allowed origins).
-
-        Raises:
-            Unauthorized: Invalid token, inactive application, or the subject's sessions were
-                revoked after the token was minted (an erase, a logout everywhere).
         """
         claims = self.keyring.verify(token)
+        app = await self.standing(claims)
+        enter(claims.environment)
+        return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []), app=app)
+
+    async def standing(self, claims: SessionClaims) -> Application:
+        """Whether a session may go on (what a connection that outlives its request asks again).
+
+        Args:
+            claims: The verified claims; their expiry is the caller's to check.
+
+        Returns:
+            The application, as it is now.
+
+        Raises:
+            Unauthorized: The application is not active, the user may not be in the console, the
+                subject's sessions were revoked, or the page is no longer shared.
+        """
         app = await self.store.applications.get(claims.application_id)
         if not app or app.status != "active" or app.kind != APPLICATION:
             raise Unauthorized("Application not active.", code="application")
@@ -318,8 +332,7 @@ class Authenticator:
             raise Unauthorized("Session revoked.", code="token")
         if claims.page and not await self._page_open(claims):
             raise Unauthorized("This page is no longer shared.", code="page")
-        enter(claims.environment)
-        return SessionPrincipal(claims=claims, origins=list(app.allowed_origins or []), app=app)
+        return app
 
 
 def bearer(authorization: str | None) -> str | None:
