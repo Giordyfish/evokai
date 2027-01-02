@@ -638,13 +638,16 @@ class ModelArmor(HttpClassifier):
             {"userPromptData": {"text": piece}},
             {"Authorization": f"Bearer {token}"},
         )
-        results = (r.get("sanitizationResult") or {}).get("filterResults") or {}
+        whole = r.get("sanitizationResult") or {}
+        if whole.get("invocationResult") not in (None, "SUCCESS"):
+            raise ClassifierHttpError("the service did not run every filter")
+        results = whole.get("filterResults") or {}
         if self.mode == "injection":
-            f = (results.get("pi_and_jailbreak") or {}).get("piAndJailbreakFilterResult") or {}
+            f = _ran((results.get("pi_and_jailbreak") or {}).get("piAndJailbreakFilterResult"))
             hit = f.get("matchState") == "MATCH_FOUND"
             score = LEVELS.get(str(f.get("confidenceLevel") or "").upper(), 0.8) if hit else 0.0
         else:
-            rai = (results.get("rai") or {}).get("raiFilterResult") or {}
+            rai = _ran((results.get("rai") or {}).get("raiFilterResult"))
             hit = rai.get("matchState") == "MATCH_FOUND"
             levels = [
                 LEVELS.get(str(v.get("confidenceLevel") or "").upper(), 0.8)
@@ -653,6 +656,20 @@ class ModelArmor(HttpClassifier):
             ]
             score = max(levels, default=0.8) if hit else 0.0
         return Call(score, self.units(piece))
+
+
+def _ran(result: dict[str, Any] | None) -> dict[str, Any]:
+    """A filter's result, when the filter did run.
+
+    Returns:
+        It.
+
+    Raises:
+        ClassifierHttpError: The template does not have the filter, or it was skipped.
+    """
+    if not result or result.get("executionState") not in (None, "EXECUTION_SUCCESS"):
+        raise ClassifierHttpError("the filter did not run on the text")
+    return result
 
 
 async def _google_token() -> str | None:

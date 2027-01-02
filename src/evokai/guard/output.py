@@ -12,7 +12,7 @@ import functools
 import json
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from evokai.guard import content, secrets
@@ -242,8 +242,31 @@ class Changes:
     leak: bool = False
 
 
-def apply(text: str, rules: OutputRules, changes: Changes) -> str:
+def _secrets_after(
+    before: str, text: str, known: tuple[str, ...], *, unfinished: bool = False
+) -> list[secrets.Found]:
+    """The secrets of a text whose first word may have begun in what is already shown.
+
+    ``postgres`` goes out at once, and ``://user:...`` comes after it.
+
+    Returns:
+        Findings placed in ``text`` (one that starts before it starts at 0).
+    """
+    found = secrets.find(before + text, known, unfinished=unfinished)
+    if not before:
+        return found
+    n = len(before)
+    return [replace(f, start=max(0, f.start - n), end=f.end - n) for f in found if f.end > n]
+
+
+def apply(text: str, rules: OutputRules, changes: Changes, before: str = "") -> str:
     """Rewrite a finished piece of text (tokens back, secrets, identifiers, links).
+
+    Args:
+        text: The piece.
+        rules: What is rewritten.
+        changes: Where what was changed is counted.
+        before: The start of the piece's first word, when it was shown already.
 
     Returns:
         The text to show.
@@ -251,7 +274,7 @@ def apply(text: str, rules: OutputRules, changes: Changes) -> str:
     if rules.vault is not None:
         text = rules.vault.restore(text)
     if rules.secrets:
-        found = secrets.find(text, rules.known_secrets)
+        found = _secrets_after(before, text, rules.known_secrets)
         for f in found:
             changes.secrets[f.rule] = changes.secrets.get(f.rule, 0) + 1
         text = secrets.redact(text, found)
@@ -267,28 +290,71 @@ def apply(text: str, rules: OutputRules, changes: Changes) -> str:
     return text
 
 
-def _open_bracket(buffer: str) -> int | None:
-    """Where a link or a token that is still streaming starts (``[`` not closed yet).
+_OPENER = re.compile(r"\\.|!?\[|\]\(?|\n[ \t]*\n", re.S)
+_AUTOLINK_OPEN = re.compile(r"<[A-Za-z][A-Za-z0-9+.-]{0,20}(?::[^<>\s]*)?\Z")
+_DEFINITION_OPEN = re.compile(
+    r"(?:^|\n)[ \t>*+\d.-]{0,20}(\[[^\]\n]{1,1000}\]:[ \t]*\n?[ \t]{0,20}<?[^\s<>]*)\Z"
+)
+
+
+def _open_bracket(buffer: str) -> tuple[int, bool] | None:
+    """Where a link, its address or a token that is still streaming starts.
 
     Returns:
-        Its index (the ``!`` of an image included), or None.
+        The index of the first thing not closed yet (the ``!`` of an image included) and whether
+        it is already at its address, or None. What a blank line cuts is no link.
     """
-    i = buffer.rfind("[")
-    if i < 0:
-        return None
-    rest = buffer[i:]
-    if "\n" in rest:
-        return None  # links and tokens never span lines
-    closed = re.match(r"\[[^\]]*\]", rest)
-    after = rest[closed.end() :] if closed else None
-    still_open = (
-        closed is None
-        or after == ""
-        or (after is not None and after.startswith("(") and ")" not in after)
-    )
-    if not still_open:
-        return None
-    return i - 1 if i and buffer[i - 1] == "!" else i
+    opened: list[int] = []
+    at = 0
+    while m := _OPENER.search(buffer, at):
+        kind, at = m[0], m.end()
+        if kind[0] == "\\":
+            continue
+        if kind[0] == "\n":
+            opened.clear()
+        elif kind[-1] == "[":
+            opened.append(m.start())
+        elif kind[0] == "]":
+            start = opened.pop() if opened else m.start()
+            if kind == "](":
+                end = content.target_end(buffer, at)
+                if end is None:
+                    if (blank := _BLANK.search(buffer, at)) is None:
+                        return (min([start, *opened]), True)
+                    opened.clear()
+                    end = blank.start()
+                at = end
+            elif at == len(buffer):
+                return (min([start, *opened]), False)
+    firsts = [(opened[0], False)] if opened else []
+    if m := _AUTOLINK_OPEN.search(buffer, max(0, buffer.rfind("<"))):
+        firsts.append((m.start(), ":" in m[0]))
+    if m := _DEFINITION_OPEN.search(buffer, max(0, buffer.rfind("\n", 0, buffer.rfind("[") + 1))):
+        firsts.append((m.start(1), True))
+    return min(firsts) if firsts else None
+
+
+def _open_key(buffer: str) -> int | None:
+    """Where a private key whose end has not come yet starts.
+
+    Returns:
+        The position, or None.
+    """
+    first = None
+    for m in _KEY_OPEN.finditer(buffer):
+        if _END_OF_KEY.search(buffer, m.end()) is None:
+            first = m.start()
+            break
+    return first
+
+
+_BLANK = re.compile(r"\n[ \t]*\n")
+_END_OF_KEY = re.compile(r"-----END[^-\n]{0,60}-----")
+_END_OF_WORD = re.compile(r"[\s\"'`)>\]]")
+_KEPT = len("-----END") + 70
+_READ_AGAIN = 6_000
+"""Characters of the answer the leak check may read more than once."""
+_KEY_OPEN = re.compile(r"-----BEGIN[^-\n]{0,60}(?:-|\Z)")
 
 
 @dataclass
@@ -304,6 +370,54 @@ class OutputFilter:
     blocked: bool = False
     """The answer leaked the system prompt: nothing more goes out."""
     _buffer: str = ""
+    _gone: re.Pattern[str] | None = None
+    """What ends the thing being left out: it was too long to be held until its end."""
+    _word: str = ""
+    """The start of the word being written, when it was shown already."""
+    _from: int = 0
+    """Where the part of the answer the leak check still has to read starts."""
+    _read: Said = field(default_factory=Said)
+    """What the leak check found before it."""
+
+    def _out(self, piece: str) -> str:
+        """Rewrite a piece and remember the word it ends in.
+
+        Returns:
+            The text to show.
+        """
+        out = apply(piece, self.rules, self.changes, self._word)
+        last = _LAST_WORD.search(piece[-HOLD:])
+        word = last[0] if last else ""
+        self._word = (self._word + word if word == piece else word)[-HOLD:]
+        return out
+
+    def _left_out(self, delta: str) -> str:
+        """What comes after the end of the thing being left out.
+
+        Returns:
+            The rest; empty while it goes on.
+        """
+        if self._gone is None:
+            return delta
+        self._buffer += delta
+        m = self._gone.search(self._buffer)
+        if m is None:
+            self._buffer = self._buffer[-_KEPT:]
+            return ""
+        at = m.end() if self._gone is _END_OF_KEY else m.start()
+        rest, self._buffer, self._gone = self._buffer[at:], "", None
+        return rest
+
+    def _give_up(self, at: int, mark: str, until: re.Pattern[str]) -> str:
+        """Leave out something too long to hold and not known to be harmless.
+
+        Returns:
+            What comes before it, to show, and the mark in its place.
+        """
+        out = self._out(self._buffer[:at]) + mark
+        self._buffer, self._gone, self._word = "", until, ""
+        self.shown += out
+        return out
 
     def push(self, delta: str) -> str:
         """Take a chunk of the answer.
@@ -317,16 +431,21 @@ class OutputFilter:
         if not self.rules.changes_text:
             self.shown += delta
             return delta
+        delta = self._left_out(delta)
+        if self._gone is not None:
+            return ""
         self._buffer += delta
         if self.rules.leak and self._leaks():
             self.blocked = True
             self.changes.leak = True
             self._buffer = ""
             return ""
+        if len(self._buffer) > MAX_HOLD and (long := self._too_long()) is not None:
+            return self._give_up(*long)
         cut = self._cut()
         if cut <= 0:
             return ""
-        out = apply(self._buffer[:cut], self.rules, self.changes)
+        out = self._out(self._buffer[:cut])
         self._buffer = self._buffer[cut:]
         self.shown += out
         return out
@@ -337,15 +456,15 @@ class OutputFilter:
         Returns:
             The rest of the text to show.
         """
-        if self.blocked or not self._buffer:
-            self._buffer = ""
+        if self.blocked or not self._buffer or self._gone is not None:
+            self._buffer, self._gone = "", None
             return ""
         if self.rules.leak and self._leaks():
             self.blocked = True
             self.changes.leak = True
             self._buffer = ""
             return ""
-        out = apply(self._buffer, self.rules, self.changes)
+        out = self._out(self._buffer)
         self._buffer = ""
         self.shown += out
         return out
@@ -359,8 +478,67 @@ class OutputFilter:
         return self.rules.clean(self.raw) if self.rules.clean else self.raw
 
     def _leaks(self) -> bool:
+        """Whether the answer so far repeats the instructions: only its last part is read again.
+
+        Returns:
+            True on a leak.
+        """
         said = self.rules.said or Said()
-        return said.leaked(self.read(), self.rules.prompt_shingles)
+        if not self.rules.prompt_shingles:
+            return False
+        part = self.raw[self._from :]
+        read = self.rules.clean(part) if self.rules.clean else part
+        before = self._read.tail if self._from else said.tail
+        hits = shingles(f"{before}\n{read}") & self.rules.prompt_shingles
+        if len(said.hits | self._read.hits | hits) >= LEAK_SHINGLES:
+            return True
+        if len(part) > _READ_AGAIN:
+            self._compact(part)
+        return False
+
+    def _compact(self, part: str) -> None:
+        """Keep what the leak check found in the text so far, and its last words, not the text."""
+        r = self.rules
+        if r.clean and not r.open_markup:
+            return  # nobody can say whether the cut would fall inside a cue
+        space = max(part.rfind(" "), part.rfind("\n"))
+        opened = r.open_markup(part[:space]) if r.open_markup and space > 0 else None
+        cut = space if opened is None else opened
+        if cut <= 0:
+            return
+        if not self._from and r.said is not None:
+            self._read.tail = r.said.tail
+        self._read.add(r.clean(part[:cut]) if r.clean else part[:cut], r.prompt_shingles)
+        self._from += cut
+
+    def _too_long(self) -> tuple[int, str, re.Pattern[str]] | None:
+        """Something that could carry data out and does not end within ``MAX_HOLD`` characters.
+
+        Returns:
+            Where it starts, what to show in its place and what ends it; None when there is none.
+        """
+        buf, r = self._buffer, self.rules
+        if r.secrets:
+            if (at := _open_key(buf)) is not None and len(buf) - at > MAX_HOLD // 2:
+                self.changes.secrets["private_key"] = self.changes.secrets.get("private_key", 0) + 1
+                return at, "[SECRET]", _END_OF_KEY
+            for f in secrets.find(buf, r.known_secrets, unfinished=True):
+                if f.end == len(buf) and f.end - f.start > MAX_HOLD // 2:
+                    self.changes.secrets[f.rule] = self.changes.secrets.get(f.rule, 0) + 1
+                    return f.start, "[SECRET]", _END_OF_WORD
+        if not r.links:
+            return None
+        found = _open_bracket(buf)
+        if found is not None and found[1]:
+            self.changes.links.append(buf[found[0] : found[0] + 200])
+            return found[0], "", _END_OF_WORD
+        for x in reversed(content.links(buf)):
+            if x.end < len(buf):
+                break
+            if not content.url_allowed(x.url, r.link_domains):
+                self.changes.links.append(x.url[:200])
+                return x.start, "[link removed]", _END_OF_WORD
+        return None
 
     def _leak_tail(self, buf: str) -> int:
         """Where the tail the leak check holds back starts: its last ``LEAK_WORDS - 1`` words.
@@ -394,7 +572,9 @@ class OutputFilter:
         if start is None:
             start = partial.start() if partial else len(read)
         at = _earliest(whole, read, start) if read is not whole else start
-        return at if opened is None else min(at, opened)
+        at = at if opened is None else min(at, opened)
+        # Fifteen words are never this long: a text without spaces is not held without end.
+        return max(at, len(buf) - 5 * MAX_HOLD)
 
     def _cut(self) -> int:
         """How much of the buffer can go out now without splitting anything a rule must see whole.
@@ -423,17 +603,31 @@ class OutputFilter:
         if (r.links or r.vault is not None) and not over:
             bracket = _open_bracket(buf)
             if bracket is not None:
-                cut = min(cut, bracket)
+                cut = min(cut, bracket[0])
         spans: list[tuple[int, int]] = []
         if r.secrets:
-            spans += [(f.start, f.end) for f in secrets.find(buf, r.known_secrets, unfinished=True)]
-            word = _LAST_WORD.search(buf)
-            if word and not over:
-                cut = min(cut, word.start() + _secret_start(word.group(0), r.known_secrets))
-            tail = len(buf) - HOLD
-            hint = max((m.start() for m in _SECRET_HINT.finditer(buf, max(0, tail))), default=-1)
-            if hint >= 0 and not over:
-                cut = min(cut, hint)
+            found_ = _secrets_after(self._word, buf, r.known_secrets, unfinished=True)
+            spans += [(f.start, f.end) for f in found_]
+            if (key := _open_key(buf)) is not None:
+                spans.append((key, len(buf)))
+            if not over:
+                word = len(buf)
+                while word and not buf[word - 1].isspace():
+                    word -= 1
+                if word < len(buf):
+                    cut = min(cut, word + _secret_start(buf[word:], r.known_secrets))
+                # The first word that may name a secret («aws» of «aws_secret_access_key») and has
+                # none after it yet.
+                done = max((f.end for f in found_ if f.end < len(buf)), default=0)
+                whole, n = self._word + buf, len(self._word)
+                hint = _SECRET_HINT.search(
+                    whole, max(n + done if done else 0, len(whole) - 2 * HOLD)
+                )
+                if hint is not None:
+                    at = hint.start()
+                    while at and (whole[at - 1].isalnum() or whole[at - 1] in "_-.+"):
+                        at -= 1
+                    cut = min(cut, max(0, at - n))
         if r.pii or r.hold_pii or r.vault is not None:
             # An allowed value is held back whole too: cut in two, its first part could read as
             # another type (the first digits of a meter code as a phone number).
@@ -495,10 +689,11 @@ def _earliest(text: str, kept: str, at: int) -> int:
     return text.index(kept[at], i)
 
 
-_LAST_WORD = re.compile(r"\S+$")
+_LAST_WORD = re.compile(r"\S+\Z")
 _TOKEN = re.compile(r"\S+")
 _SECRET_HINT = re.compile(
-    r"(?i)bearer|passw|pwd|secret|api[_-]?key|token|private|-----begin|aws|://"
+    r"(?i)bearer|basic|authori[sz]|passw|passphrase|pwd|secret|api|access|client|credential"
+    r"|account|connection|signature|token|private|-----|aws|://|(?<![a-z])key"
 )
 """Words that may introduce a secret: the text after them waits for the whole value."""
 _SECRET_PREFIXES = (

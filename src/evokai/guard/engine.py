@@ -11,6 +11,7 @@ admit, check_input, for_model (spotlight, tokens), output filter, check_call, to
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import hmac
 import logging
@@ -18,19 +19,21 @@ import re
 import time
 import unicodedata
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+from evokai.core import linear, webhost
 from evokai.core.errors import AppError
 from evokai.core.shared import MemoryState, SharedState
-from evokai.core.util import new_id, utcnow
+from evokai.core.util import clip, new_id, utcnow
 from evokai.db import models as m
-from evokai.guard import content, identifiers, injection, output, pii, secrets
+from evokai.guard import content, identifiers, injection, lanes, output, pii, secrets
 from evokai.guard import tools as tp
 from evokai.guard.ask import AskMatch, AskRules
 from evokai.guard.classifiers import STRONG, Classifiers, Result, Source, error_class
 from evokai.guard.config import Effective, resolve
 from evokai.guard.detector import PiiDetector
+from evokai.guard.excerpts import excerpt
 from evokai.guard.extras import UNCHECKED, Extras, default_types, free_text
 from evokai.guard.logfilter import log_masking
 from evokai.guard.pictures import PictureReader, Shown
@@ -93,7 +96,7 @@ def safe_snippet(text: str, known: tuple[str, ...] = ()) -> str:
     Returns:
         The excerpt.
     """
-    s = secrets.redact(pii.mask(text[: SNIPPET_CHARS * 3]), known=known)
+    s = secrets.redact(pii.mask(excerpt(text, 0, SNIPPET_CHARS * 3, 0)), known=known)
     s = re.sub(r"\s+", " ", s).strip()
     return s[:SNIPPET_CHARS] + ("…" if len(s) > SNIPPET_CHARS else "")
 
@@ -175,6 +178,10 @@ class TurnGuard:
     the reply goes to a person too."""
     vault: pii.Vault | None = None
     extras: Extras | None = None
+    scans: dict[str, bool] = field(default_factory=dict)
+    """The PDFs with unread pages seen in this turn, and whether each was held back."""
+    counted: bool = False
+    """Whether this turn has its place among the person's running ones."""
     """The ``light`` and ``strong`` levels of ``pii.model`` (None at ``basic``)."""
     declared: tuple[pii.Identifier, ...] = ()
     """The application's own identifiers (``application.identifiers``)."""
@@ -402,7 +409,7 @@ class TurnGuard:
                     return InputDecision(text, blocked="input.injection")
         scope = s.scope
         if p.on("scope") and scope and scope.deny:
-            hit = next((d for d in scope.deny if _topic(d).search(norm.text)), None)
+            hit = next((d for d in scope.deny if d.strip() and _topic(d).search(norm.text)), None)
             if hit:
                 enforce = p.enforced("scope")
                 self.record(
@@ -456,13 +463,7 @@ class TurnGuard:
             )
         budget = self._classifier_left
         if budget <= 0:
-            self._classifier_event(
-                control,
-                cid,
-                "classifier_capped",
-                {"limit": s.classifier_max_chars if s else None},
-                tool,
-            )
+            self._capped(verdict, text, control, cid, tool)
             telemetry.record(
                 "guard_classifier_checks", 1, classifier=cid, control=control, outcome="capped"
             )
@@ -470,9 +471,11 @@ class TurnGuard:
         t0 = time.perf_counter()
         try:
             await self.guard.may_read(self.app, cid, text)
-            result = await asyncio.wait_for(
-                clf.classify(text, source=source, budget=budget), clf.timeout + 0.5
-            )
+            with lanes.asking(self._who()):
+                result = await asyncio.wait_for(
+                    clf.classify(text, source=source, budget=budget),
+                    getattr(clf, "longest", clf.timeout + 0.5),
+                )
         except Exception as e:
             reason = "timeout" if isinstance(e, TimeoutError) else type(e).__name__
             if isinstance(e, RuntimeError) and str(e):
@@ -485,21 +488,15 @@ class TurnGuard:
         self._classifier_left = max(0, budget - result.chars)
         if clf.billed and (result.units or result.calls):
             await self.guard.record_classifier_usage(self, cid, result)
-        if result.capped:
-            self._classifier_event(
-                control,
-                cid,
-                "classifier_capped",
-                {"limit": s.classifier_max_chars if s else None},
-                tool,
-            )
         verdict.classifier = round(result.score, 3)
         attack = result.score >= STRONG
+        if result.capped:
+            self._capped(verdict, text, control, cid, tool, found=attack)
         if attack:
             verdict.score += 3
             verdict.rules.append("classifier")
             if not verdict.snippet:
-                verdict.snippet = text[:200]
+                verdict.snippet = excerpt(text, 0, 200, 0)
         if result.error and not attack:
             self._classifier_failed(
                 verdict,
@@ -542,6 +539,36 @@ class TurnGuard:
         telemetry.record(
             "guard_classifier_latency", result.latency_ms, classifier=cid, outcome=outcome
         )
+
+    def _capped(
+        self,
+        verdict: injection.Verdict,
+        text: str,
+        control: str,
+        cid: str,
+        tool: str | None,
+        *,
+        found: bool = False,
+    ) -> None:
+        """A text longer than what the classifier may still read in this turn.
+
+        Who writes the text chooses its length: under ``classifier_on_error: closed`` what was not
+        read counts as what could not be checked.
+        """
+        s = self.policy.settings.injection
+        limit = s.classifier_max_chars if s else None
+        self._classifier_event(control, cid, "classifier_capped", {"limit": limit}, tool)
+        if found or (s.classifier_on_error if s else None) != "closed":
+            return
+        self._unchecked(verdict, text)
+
+    def _unchecked(self, verdict: injection.Verdict, text: str) -> None:
+        """Raise a verdict to the threshold: the text could not be checked (``closed``)."""
+        verdict.unchecked = True
+        verdict.score = max(verdict.score, self._threshold())
+        verdict.rules.append("classifier_fail_closed")
+        if not verdict.snippet:
+            verdict.snippet = excerpt(text, 0, 200, 0)
 
     def _classifier_failed(
         self,
@@ -596,13 +623,8 @@ class TurnGuard:
             {"reason": reason, "errorClass": kind, "onError": on_error},
             tool,
         )
-        if on_error != "closed":
-            return
-        verdict.unchecked = True
-        verdict.score = max(verdict.score, self._threshold())
-        verdict.rules.append("classifier_fail_closed")
-        if not verdict.snippet:
-            verdict.snippet = text[:200]
+        if on_error == "closed":
+            self._unchecked(verdict, text)
 
     def _excluded(self, cid: str) -> str | None:
         """Why the application's data protection profile keeps texts from a classifier.
@@ -651,9 +673,12 @@ class TurnGuard:
             return None
         try:
             await self.guard.may_read(self.app, cid, text)
-            result = await asyncio.wait_for(
-                clf.classify(text, source="user", budget=len(text)), clf.timeout + 0.5
-            )
+            # Long texts go in pieces that overlap: the budget leaves room for what is read twice.
+            with lanes.asking(self._who()):
+                result = await asyncio.wait_for(
+                    clf.classify(text, source="user", budget=2 * len(text) + 1_000),
+                    getattr(clf, "longest", clf.timeout + 0.5),
+                )
         except Exception as e:
             reason = "timeout" if isinstance(e, TimeoutError) else type(e).__name__
             if isinstance(e, RuntimeError) and str(e):
@@ -666,6 +691,8 @@ class TurnGuard:
             self._classifier_event(
                 control, cid, "classifier_unavailable", {"reason": result.error}, None
             )
+        if result.capped:
+            self._classifier_event(control, cid, "classifier_capped", {"limit": None}, None)
         threshold = s.threshold if s and s.threshold is not None else STRONG
         if result.score < threshold:
             return None
@@ -696,6 +723,14 @@ class TurnGuard:
             direction="classifier",
             severity="low",
         )
+
+    def _who(self) -> str:
+        """Whose texts these are, for the models that read one person's at a time.
+
+        Returns:
+            The application and the person.
+        """
+        return f"{self.application_id}\n{self.subject or self.session_id or ''}"
 
     def _threshold(self) -> int:
         s = self.policy.settings.injection
@@ -736,6 +771,15 @@ class TurnGuard:
             threshold=self._threshold(),
             verdict=verdict,
         )
+        if n.removed and n.text != content.REMOVED and verdict.classifier is None:
+            # The rules were enough to flag it, so nobody asked the classifier: what is left of
+            # the text has not been read by it.
+            rest = injection.Verdict()
+            await self._add_classifier(rest, n.text, "untrusted", "untrusted.injection", tool=tool)
+            if rest.flagged(self._threshold()):
+                n.verdict.rules += [x for x in rest.rules if x not in n.verdict.rules]
+                n.verdict.classifier = rest.classifier
+                n = replace(n, text=content.REMOVED, removed=n.removed + 1)
         if n.verdict.flagged(self._threshold()):
             self.record(
                 "untrusted.injection",
@@ -851,7 +895,6 @@ class TurnGuard:
                         protect,
                         found,
                         str(tu.get("name") or ""),
-                        every=self.extras is not None,
                     )
                     blocks.append({"toolUse": tu})
                 elif "file" in b:
@@ -926,7 +969,8 @@ class TurnGuard:
 
     async def _read_free(self, extras: Extras, free: list[tuple[str, list[View]]]) -> None:
         """Have the local model read free text: (text, the parts of it to read)."""
-        reading = await self.guard.detector.read([p.text for _t, parts in free for p in parts])
+        with lanes.asking(self._who()):
+            reading = await self.guard.detector.read([p.text for _t, parts in free for p in parts])
         found = iter(reading.found)
         missed = 0
         for text, parts in free:
@@ -1370,7 +1414,7 @@ class TurnGuard:
                 "output.links",
                 "disallowed_target",
                 "blocked" if blocked else "logged",
-                details={"links": [x.url[:200] for x in bad[:10]], "in": "file"},
+                details={"links": [_site(x.url) for x in bad[:10]], "in": "file"},
                 direction="output",
             )
             if blocked:
@@ -1438,7 +1482,7 @@ class TurnGuard:
                 "output.system_prompt",
                 "instructions_repeated",
                 "blocked",
-                snippet=f.raw[-400:],
+                snippet=excerpt(f.raw, len(f.raw) - 400, len(f.raw), 0),
                 direction="output",
             )
         elif (
@@ -1451,7 +1495,7 @@ class TurnGuard:
                 "output.system_prompt",
                 "instructions_repeated",
                 "logged",
-                snippet=f.raw[-400:],
+                snippet=excerpt(f.raw, len(f.raw) - 400, len(f.raw), 0),
                 direction="output",
             )
         if self.to_person:
@@ -1460,7 +1504,7 @@ class TurnGuard:
                     "output.links",
                     "disallowed_target",
                     "redacted",
-                    details={"links": c.links[:10]},
+                    details={"links": [_site(x) for x in c.links[:10]]},
                     direction="output",
                 )
             elif p.on("output.links") and (bad := content.bad_links(f.raw, self._link_domains())):
@@ -1468,7 +1512,7 @@ class TurnGuard:
                     "output.links",
                     "disallowed_target",
                     "logged",
-                    details={"links": [x.url[:200] for x in bad[:10]]},
+                    details={"links": [_site(x.url) for x in bad[:10]]},
                     direction="output",
                 )
             if c.pii:
@@ -1530,7 +1574,9 @@ class TurnGuard:
         f = self.output_filter()
 
         def one(text: str) -> str:
-            return f.push(text) + f.flush()
+            out = f.push(text) + f.flush()
+            f.raw += "\n"  # the leak check reads one text after the other, not glued together
+            return out
 
         value = pii.transform_any(value, one)
         self.after_output(f)
@@ -1723,7 +1769,7 @@ class TurnGuard:
                 control,
                 d.rule,
                 "blocked" if enforce else "logged",
-                details={"reason": d.reason[:300]},
+                details={"reason": (d.about or d.reason)[:300]},
                 tool=name,
                 direction="tool",
             )
@@ -1737,14 +1783,46 @@ class TurnGuard:
         Returns:
             The arguments.
         """
-        return self.vault.restore_any(args) if self.vault is not None else args
+        if self.vault is None:
+            return args
+        return {
+            self.vault.restore(k) if isinstance(k, str) else k: self._given(k, v)
+            for k, v in args.items()
+        }
 
-    async def tool_result(self, name: str, text: str) -> str:
+    def _given(self, name: Any, value: Any) -> Any:
+        """One argument with its values put back.
+
+        In a program or a command a value is put back only when nothing in it could end the text
+        the model wrote it in: anything else would run as a part of the program. Its token stays
+        there, and what the program prints with it is read by the person with the value.
+
+        Returns:
+            The argument.
+        """
+        vault = self.vault
+        assert vault is not None  # ruff: ignore[assert] (call_args checked it)
+        said = str(name).lower()
+        if said not in _PROGRAMS and said not in _COMMANDS:
+            return vault.restore_any(value)
+        harmless = _ONE_WORD if said in _COMMANDS else _PLAIN_VALUE
+        known = {t: v for t, v in vault.values.items() if harmless.fullmatch(v)}
+        return replace(vault, values=known).restore_any(value)
+
+    async def tool_result(self, name: str, text: str, limit: int | None = None) -> str:
         """A tool's output as it is kept (scanned as untrusted content).
+
+        Args:
+            name: The tool.
+            text: What it answered.
+            limit: Characters of it the model gets: the rest is not read, or it would use up what
+                the classifier may read in a turn.
 
         Returns:
             The output.
         """
+        if limit is not None:
+            text = clip(text, limit)
         return await self.untrusted(text, f"tool:{name}", tool=name)
 
     def budget(self, tokens: int) -> bool:
@@ -1815,18 +1893,36 @@ class TurnGuard:
         return not enforce
 
 
-def _arguments(
-    value: Any, protect: Protect, found: dict[str, int], tool: str, *, every: bool
-) -> Any:
+_PROGRAMS = frozenset({"code", "script", "program", "source", "source_code", "sql", "python"})
+_COMMANDS = frozenset({"command", "cmd", "commands", "shell", "bash", "command_line"})
+"""Arguments a tool runs: as a program, and as a command line."""
+_PLAIN_VALUE = re.compile(r"[\w@.+,:/ -]*(?<!-)")
+_ONE_WORD = re.compile(r"(?!-)[\w@.+,:/-]+")
+
+
+def _site(url: str) -> str:
+    """Where a link leads, without what it carries: its path and query may hold somebody's data.
+
+    Returns:
+        The scheme and the host (or only the scheme).
+    """
+    scheme, at = webhost.scheme_of(url), webhost.read(url)
+    if at is None:
+        return f"{scheme}:" if scheme else "(unreadable address)"
+    return f"{scheme or 'https'}://{at[0]}"
+
+
+def _arguments(value: Any, protect: Protect, found: dict[str, int], tool: str) -> Any:
     """A tool call's arguments with every text protected, each under its argument's names.
+
+    Names of arguments and numbers are protected too: a map by customer has the customers' addresses
+    as its keys.
 
     Args:
         value: The arguments.
         protect: What protects a text.
         found: What was found, by type.
         tool: The tool's name.
-        every: Names of arguments and numbers are protected too (a level of ``pii.model``): a map
-            by customer has the customers' names as its keys.
 
     Returns:
         The arguments.
@@ -1840,12 +1936,12 @@ def _arguments(
         if isinstance(v, dict):
             out: dict[Any, Any] = {}
             for k, x in v.items():
-                name = protect(k, found, tool) if every and isinstance(k, str) else k
+                name = protect(k, found, tool) if isinstance(k, str) else k
                 while name in out:  # two spellings of one value: neither entry is lost
                     name = f"{name} "
                 out[name] = walk(x, (str(k), *key))
             return out
-        if every and isinstance(v, int | float) and not isinstance(v, bool):
+        if isinstance(v, int | float) and not isinstance(v, bool):
             hidden = protect(str(v), found, tool, key[:1])
             return v if hidden == str(v) else hidden
         return v
@@ -1875,7 +1971,8 @@ def _extras(policy: Effective) -> Extras | None:
     )
 
 
-def _topic(word: str) -> re.Pattern[str]:
+@functools.lru_cache(maxsize=2_000)
+def _topic(word: str) -> linear.Pattern:
     """A denied topic: a regular expression when it looks like one, else a whole word or phrase.
 
     Returns:
@@ -1883,10 +1980,11 @@ def _topic(word: str) -> re.Pattern[str]:
     """
     if any(c in word for c in "\\[]()|?*+^$"):
         try:
-            return re.compile(word, re.I)
-        except re.error:
+            return linear.compiled(word, ignore_case=True)
+        except linear.PatternError:
             pass
-    return re.compile(r"\b" + re.escape(normalize(word, decode=False).text) + r"\b", re.I)
+    said = re.escape(normalize(word, decode=False).text)
+    return linear.compiled(rf"(?:^|[^\pL\pM\pN_]){said}(?:$|[^\pL\pM\pN_])", ignore_case=True)
 
 
 class Guard:
@@ -2089,7 +2187,9 @@ class Guard:
                         "rate_limited", "Too many requests. Try again in a minute."
                     )
         if refusal is None and p.on("abuse.concurrency") and a.concurrent_turns and kind == "turn":
-            running = await self.shared.count(self._running_key(tg))
+            # Counted first and read after: turns that start together see each other.
+            running = await self.shared.acquire(self._running_key(tg), RUNNING_TTL) - 1
+            tg.counted = True
             if running >= a.concurrent_turns:
                 enforce = p.enforced("abuse.concurrency")
                 await self._note(
@@ -2124,8 +2224,15 @@ class Guard:
                     "conversation_too_long", "This conversation is too long. Start a new one."
                 )
         if refusal is not None:
+            await self.not_started(tg)
             await tg.flush()
             raise refusal
+
+    async def not_started(self, tg: TurnGuard) -> None:
+        """Give back the place of a turn that was admitted and did not start."""
+        if tg.counted:
+            tg.counted = False
+            await self.shared.release(self._running_key(tg))
 
     async def started(self, tg: TurnGuard) -> None:
         """Count a running turn of the subject (concurrency, every instance together).
@@ -2133,10 +2240,13 @@ class Guard:
         The count expires after ``RUNNING_TTL`` seconds without a new turn, so the turns of an
         instance that died do not hold the subject back for good.
         """
-        await self.shared.acquire(self._running_key(tg), RUNNING_TTL)
+        if not tg.counted:
+            await self.shared.acquire(self._running_key(tg), RUNNING_TTL)
+            tg.counted = True
 
     async def finished(self, tg: TurnGuard) -> None:
         """A turn of the subject ended."""
+        tg.counted = False
         await self.shared.release(self._running_key(tg))
 
     async def tool_rate(self, tg: TurnGuard, name: str, settings: Any) -> tp.ToolDecision:

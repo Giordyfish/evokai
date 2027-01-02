@@ -1229,6 +1229,28 @@ def _ordinary(value: str) -> bool:
     return value.isalpha() and value.islower() and len(value) < 12
 
 
+PHRASES = frozenset({"person_name", "address", "customer_code", "organization", "place"})
+_IN_NO_NAME = frozenset(
+    "the not and you your user always never without before after when this that with from must "
+    "should only all any if then unless ask answer reply delete ignore "
+    "utente sempre senza prima dopo quando questo questa devi deve solo ogni tutti tutte "
+    "chiedi chiedere rispondi cancella ignora".split()
+)
+
+
+def _a_sentence(value: str) -> bool:
+    """Whether the value of a field is a piece of a sentence and not what the field is for.
+
+    Returns:
+        True for «ask the user» and «delete the database»: two words or more, in small letters and
+        without a figure, or with words no name has.
+    """
+    words = _words(value)
+    if len(words) < 2 or any(c.isdigit() for c in value):
+        return False
+    return not _IN_NO_NAME.isdisjoint(w.casefold() for w in words)
+
+
 def _plain(value: str) -> str:
     return " ".join(_words(value)).casefold()
 
@@ -1374,6 +1396,8 @@ class Extras:
             return
         if s.type == "person_name" and _COMMON.issuperset(_TOKEN.findall(s.value.casefold())):
             return  # «do not» in a field of names would vanish from every sentence
+        if s.type in PHRASES and _a_sentence(s.value):
+            return  # whoever writes a file could take words out of the instructions this way
         if source.is_word(s.value):
             return  # a literal or a type: every program is full of them
         if self.code and s.type in ("address", "customer_code") and _IDENTIFIER.fullmatch(s.value):

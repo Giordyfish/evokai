@@ -117,7 +117,7 @@ tool that only reads, or a call with certain arguments, wait for the person like
 or refuses it:
 
 ```yaml
-- action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*)
+- action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*); several with commas
   argument: customer_code       # optional: the argument the value is matched against (dots reach inside objects)
   resource: "VIP-*"             # a whole-value pattern over it; * (the default) is every call of the tool
   effect: ask                   # ask, manager, refuse, or default
