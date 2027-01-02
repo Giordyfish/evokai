@@ -630,7 +630,7 @@ async def test_the_supervisors_model_is_local_or_on_the_persons_key(desk: Desk) 
         return httpx.Response(200, json={"choices": [{"message": {"content": text}}]})
 
     boss = desk.app.state.desktop.judge
-    boss.client = httpx.AsyncClient(transport=httpx.MockTransport(models))
+    boss.client = boss.near = httpx.AsyncClient(transport=httpx.MockTransport(models))
     v = await desk.get("/supervisor")
     assert [(x["id"], x["running"], x["models"]) for x in v["local"]] == [
         ("ollama", True, ["small"]),

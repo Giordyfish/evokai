@@ -130,6 +130,8 @@ def kind_of(data: bytes) -> str:
                 if any(n.startswith(start) for n in names):
                     return kind
             if "mimetype" in names:
+                if z.getinfo("mimetype").compress_type != zipfile.ZIP_STORED:
+                    return "zip"  # its format wants it as it is, and a few bytes may hold a lot
                 said = z.open("mimetype").read(200).decode("ascii", "replace")
                 return _OPEN.get(re.split(r"[./]", said.strip())[-1], "zip")
     except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, EOFError, ValueError):

@@ -95,14 +95,14 @@ def test_a_file_that_does_not_parse_is_not_touched(claude: ClaudeCode, codex: Co
         assert tool.path.read_text() == before
 
 
-def test_a_link_stays_a_link_and_the_permissions_stay(claude: ClaudeCode, tmp_path: Path) -> None:
+def test_a_link_stays_a_link_and_the_key_is_private(claude: ClaudeCode, tmp_path: Path) -> None:
     real = tmp_path / "dotfiles.json"
     real.write_text("{}\n")
     real.chmod(0o640)
     claude.path.symlink_to(real)
     claude.connect(DOOR, tmp_path / "copies")
     assert claude.path.is_symlink() and "gw/anthropic" in real.read_text()
-    assert stat.S_IMODE(real.stat().st_mode) == 0o640
+    assert stat.S_IMODE(real.stat().st_mode) == 0o600
     copies = list((tmp_path / "copies").iterdir())
     assert len(copies) == 2, "the file as it was, and as it was before the last change"
     for copy in copies:
