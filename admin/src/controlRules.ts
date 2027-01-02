@@ -1,5 +1,5 @@
 /** What a gateway's rules hold for the controls of what AI tools read, do and say, and how one level changes them. */
-import type { GatewayRules, GatewaySupervisor } from '@client/core/types'
+import type { GatewayRules, GatewaySupervisor, SecurityMode } from '@client/core/types'
 
 import { t, type TextKey } from './i18n'
 
@@ -10,8 +10,9 @@ export interface Row {
   list?: ListKey
   number?: NumberKey
 }
+export type ControlGroupId = 'reads' | 'does' | 'says' | 'limits'
 /** By what they look at: what the model reads, what the tool does, what it answers, how much. */
-export const CONTROL_ROWS: Record<'reads' | 'does' | 'says' | 'limits', readonly Row[]> = {
+export const CONTROL_ROWS: Record<ControlGroupId, readonly Row[]> = {
   reads: [{ id: 'input.unread' }, { id: 'untrusted.injection' }, { id: 'input.encoding' }, { id: 'scope', list: 'topics' }],
   does: [{ id: 'tools.policy', list: 'commands' }, { id: 'tools.egress', list: 'hosts' }, { id: 'tools.loop' }],
   says: [{ id: 'output.secrets' }, { id: 'output.links', list: 'links' }],
@@ -20,6 +21,7 @@ export const CONTROL_ROWS: Record<'reads' | 'does' | 'says' | 'limits', readonly
     { id: 'abuse.rate', number: 'requests_per_minute' },
   ],
 }
+export const CONTROL_GROUPS = Object.keys(CONTROL_ROWS) as ControlGroupId[]
 export const CONTROL_IDS: readonly string[] = Object.values(CONTROL_ROWS).flatMap((rows) => rows.map((r) => r.id))
 export const controlName = (id: string): string => t(`gwc.${id}` as TextKey)
 
@@ -49,6 +51,13 @@ export function tidyRules<T extends GatewayRules>(r: T): T {
 export const ownCount = (r: GatewayRules | undefined): number => {
   const { controls, supervisor, ...rest } = tidyRules(r ?? {})
   return Object.keys(controls ?? {}).length + Object.keys(supervisor ?? {}).length + Object.keys(rest).length
+}
+
+/** How many controls of a group enforce, monitor and are off, for this tool: what its closed row says. */
+export function groupCount(group: ControlGroupId, { up, own }: Pick<RulesProps, 'up' | 'own'>): Record<SecurityMode, number> {
+  const n: Record<SecurityMode, number> = { enforce: 0, monitor: 0, off: 0 }
+  for (const { id } of CONTROL_ROWS[group]) n[own?.controls?.[id] ?? up.controls?.[id] ?? 'off'] += 1
+  return n
 }
 
 export const linesOf = (text: string): string[] => [...new Set(text.split('\n').map((x) => x.trim()).filter(Boolean))]

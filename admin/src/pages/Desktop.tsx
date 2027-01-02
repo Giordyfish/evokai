@@ -11,17 +11,17 @@ import type { AiBlocks, DesktopActivity, DesktopChoice, DesktopCompany, DesktopD
 import { newestOnly } from '../aiServices'
 import { consoleJson, describe } from '../api'
 import { ago, bytes, clock, copy, day as dayText, dayMark } from '../format'
-import { ownCount, ruler, supervising, type RulesProps } from '../controlRules'
+import { CONTROL_GROUPS, type ControlGroupId, groupCount, ownCount, ruler, supervising, type RulesProps } from '../controlRules'
 import { DOORS, PROVIDERS } from '../gateway'
 import { has, intlTag, num, rich, t, type TextKey, tn } from '../i18n'
 import { Empty, toast } from '../magic'
-import { Menu } from '../pop'
+import { Menu, Pick } from '../pop'
 import { setTitle, useConsole, useLoad } from '../state'
 import { proposes } from '../updates'
-import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tag, type Tone } from '../ui'
+import { Bar, Btn, Field, Hero, Icon, Modal, Panel, Seg, Switch, Tabs, Tag, type Tone } from '../ui'
 import { AiServices } from './AiServices'
 import { Loads } from './common'
-import { ControlRules, Instructions, Supervisor } from './ControlRules'
+import { ControlGroup, Instructions, Supervisor } from './ControlRules'
 import { DesktopModel } from './SupervisorModel'
 import { CompanyPanel, CompanyRules, deciding } from './DesktopCompany'
 import { YourAis } from './DesktopAis'
@@ -43,17 +43,23 @@ export const typeName = (id: string): string => (has(`dk.t.${id}`) ? t(`dk.t.${i
 const listed = (names: string[]): string => new Intl.ListFormat(intlTag(), { type: 'conjunction' }).format(names)
 const levelName = (l: DesktopLevel): string => (l === 'off' ? t('dk.level.off') : t(`sec.pii.level.${l}`))
 
-export function DesktopProtectionPage() {
+export function DesktopProtectionPage({ q }: { q: URLSearchParams }) {
   setTitle(t('page.protection'))
   const load = useLoad(() => consoleJson<DesktopProtection>('GET', `${PATH}/protection`), [])
   return (
     <Loads load={load} what={t('what.protection')}>
-      {(v) => <Protection v={v} set={load.set} />}
+      {(v) => <Protection v={v} set={load.set} tab={q.get('tab')} />}
     </Loads>
   )
 }
 
-function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtection) => void }) {
+const TABS = ['ais', 'hide', 'windows', 'controls'] as const
+type TabId = (typeof TABS)[number]
+const tabHref = (id: TabId): string => (id === 'ais' ? '#/protection' : `#/protection?tab=${id}`)
+
+function Protection({ v, set, tab }: { v: DesktopProtection; set: (v: DesktopProtection) => void; tab: string | null }) {
+  // The AI the rules are for holds on both pages that have rules.
+  const [chosen, setChosen] = useState('all')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const alive = useRef(true)
@@ -98,6 +104,20 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
   const title = v.paused ? t('dk.paused') : bare ? t('dk.bare') : !active ? t('dk.idle') : active < connected.length ? t('dk.part') : t('dk.on')
   const sub = v.paused ? (v.pausedUntil ? t('dk.pausedUntil', { time: clock(v.pausedUntil * 1000) }) : t('dk.pausedOpen')) : bare ? (c ? t('dk.co.bareSub', { company: c.name }) : t('dk.bareSub')) : active ? (c ? t('dk.co.onSub', { company: c.name }) : t('dk.onSub')) : t('dk.idleSub')
   const mayPause = !c || c.pause
+  // With a company its rules are read, not chosen: there are no controls to set here.
+  const tabs = c ? TABS.filter((x) => x !== 'controls') : TABS
+  const at = tabs.find((x) => x === tab) ?? 'ais'
+  const names: Record<string, string> = Object.fromEntries([['all', t('dk.rules.all')], ...[...v.tools.filter((x) => x.state !== 'absent'), ...(v.chats.on ? v.chats.tools : [])].map((x) => [x.id, x.name])])
+  const scope = chosen in names ? chosen : 'all'
+  const own = scope === 'all' ? null : (v.rules.tools[scope] ?? {})
+  const rules: RulesProps = {
+    up: v.rules.all,
+    own,
+    from: t('dk.rules.from'),
+    disabled: busy === 'rules',
+    onChange: (next) => void put(`/rules/${scope}`, next, 'rules'),
+  }
+  const pick = () => <Scope names={names} value={scope} n={ownCount(own ?? undefined)} onChange={setChosen} />
   const pause = (minutes: number | null) => void put('/pause', { paused: true, minutes }, 'pause')
   return (
     <>
@@ -156,60 +176,119 @@ function Protection({ v, set }: { v: DesktopProtection; set: (v: DesktopProtecti
           </span>
         </p>
       ) : null}
-      <div class="grid">
+      <Troubles v={v} by={!!c} at={at} all={scope === 'all'} />
+      <Tabs wrap label={t('page.protection')} current={at} items={tabs.map((id) => ({ key: id, label: t(`dk.tab.${id}`), href: tabHref(id) }))} />
+      {/* The other tabs stay in the page, out of sight: a text being written there is not lost. */}
+      <div class="grid dktab" hidden={at !== 'ais'}>
         <YourAis v={v} hiding={hiding} mayPause={mayPause} busy={busy} put={put} set={set} />
-        {c ? (
-          <>
-            <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
-            <DesktopSkills company={c.name} />
-          </>
-        ) : (
-          <RulesPanels v={v} busy={busy} put={put} />
-        )}
-        <PicturesPanel p={v.pictures} by={c?.name ?? null} busy={busy === 'pictures'} put={(on) => put('/pictures', { on }, 'pictures')} />
-        <WordsPanel words={v.words} yours={v.yours} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} leave={(on) => put('/words/yours', { on }, 'words')} />
-        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(when) => void put('/decide', { when }, 'decide')} set={(decide) => set({ ...v, decide })} />
-        <TryIt level={v.hide} words={v.words} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : undefined} rules={c?.hides} />
+        {c ? <DesktopSkills company={c.name} /> : null}
       </div>
+      <div class="grid dktab" hidden={at !== 'hide'}>
+        {c ? (
+          <CompanyRules c={c} tools={[...v.tools.filter((x) => x.state !== 'absent').map((x) => x.id), ...(v.chats.on ? v.chats.tools.map((x) => x.id) : [])]} />
+        ) : (
+          <Panel title={t('dk.data')}>
+            {pick()}
+            {rules.own ? <ToolHide key={scope} rules={rules} hide={v.hide} /> : <AllHide hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
+          </Panel>
+        )}
+        <TryIt level={v.hide} words={v.words} yours={v.yours.on} tool={c ? (connected.find((x) => hiding(x.id)) ?? connected[0])?.id : scope === 'all' ? undefined : scope} rules={c ? c.hides : v.rules.tools} />
+        <WordsPanel words={v.words} yours={v.yours} by={c?.name ?? null} busy={busy === 'words'} put={(body) => put('/words', body, 'words')} leave={(on) => put('/words/yours', { on }, 'words')} />
+        <PicturesPanel p={v.pictures} by={c?.name ?? null} busy={busy === 'pictures'} put={(on) => put('/pictures', { on }, 'pictures')} />
+      </div>
+      <div class="grid dktab" hidden={at !== 'windows'}>
+        <DecidePanel d={v.decide} by={c?.name ?? null} busy={busy === 'decide'} onChange={(when) => void put('/decide', { when }, 'decide')} set={(decide) => set({ ...v, decide })} />
+        {c ? null : <MarksPanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
+      </div>
+      {c ? null : (
+        <div class="dkfolds" hidden={at !== 'controls'}>
+          {pick()}
+          <Controls scope={scope} rules={rules} />
+        </div>
+      )}
     </>
   )
 }
 
-/** What holds for every tool, or for the one chosen: what is hidden, the other controls, the instructions. */
-function RulesPanels({ v, busy, put }: { v: DesktopProtection; busy: string | null; put: (path: string, body: unknown, what: string) => Promise<void> }) {
-  const [chosen, setScope] = useState('all')
-  const tools = [...v.tools.filter((x) => x.state !== 'absent'), ...(v.chats.on ? v.chats.tools : [])]
-  const names: Record<string, string> = Object.fromEntries([['all', t('dk.rules.all')], ...tools.map((x) => [x.id, x.name])])
-  const scope = chosen in names ? chosen : 'all'
-  const own = scope === 'all' ? null : (v.rules.tools[scope] ?? {})
-  const n = ownCount(own ?? undefined)
-  const rules: RulesProps = {
-    up: v.rules.all,
-    own,
-    from: t('dk.rules.from'),
-    disabled: busy === 'rules',
-    onChange: (next) => void put(`/rules/${scope}`, next, 'rules'),
+/** What did not download, told wherever its own panel is not in sight: until it is there, something the person chose to hide goes out. */
+function Troubles({ v, by, at, all }: { v: DesktopProtection; by: boolean; at: TabId; all: boolean }) {
+  const m = v.hide.model
+  const p = v.pictures
+  const said = [
+    !(at === 'hide' && all) && !by && v.hide.level === 'strong' && !m.ready && !m.downloading ? t('dk.model.failed', { why: m.error || '?' }) : null,
+    at !== 'hide' && p.on && !p.ready && !p.downloading ? t('dk.pictures.failed', { why: p.error || '?' }) : null,
+  ].filter((x) => x !== null)
+  return said.map((x) => (
+    <p key={x} class="callout warn">
+      <span>{x}</span>
+      {at === 'hide' ? null : (
+        <span class="x">
+          <a class="btn sm" href={tabHref('hide')}>
+            {t('dk.tab.hide')}
+          </a>
+        </span>
+      )}
+    </p>
+  ))
+}
+
+/** Which AI the rules below are for: all of them, or one that has its own. */
+function Scope({ names, value, n, onChange }: { names: Record<string, string>; value: string; n: number; onChange: (id: string) => void }) {
+  return (
+    <div class="dkscope">
+      <span class="lbl">{t('dk.rules.of')}</span>
+      <Pick label={t('dk.rules.of')} value={value} options={Object.entries(names).map(([id, label]) => ({ value: id, label }))} onChange={onChange} />
+      {n ? <Tag tone="gold">{tn('dk.rules.nHere', n)}</Tag> : null}
+      <p class="hint">{value === 'all' ? t('dk.rules.allSub') : t('dk.rules.toolSub', { name: names[value]! })}</p>
+    </div>
+  )
+}
+
+/** A panel that opens from its title, which says how things stand. */
+function Fold({ title, sub, now, children }: { title: string; sub: string; now: string; children: ComponentChildren }) {
+  return (
+    <details class="panel acc dkfold">
+      <summary>
+        <span>
+          <h3>{title}</h3>
+          <small>{sub}</small>
+        </span>
+        <small class="now">{now}</small>
+        <Icon name="down" />
+      </summary>
+      {children}
+    </details>
+  )
+}
+
+/** The controls of what an AI reads, does and answers, the instructions it gets, and the model that looks over it. */
+function Controls({ rules, scope }: { rules: RulesProps; scope: string }) {
+  const stand = (group: ControlGroupId): string => {
+    const n = groupCount(group, rules)
+    return (['enforce', 'monitor', 'off'] as const)
+      .filter((m) => n[m])
+      .map((m) => (m === 'off' ? t('dk.ctl.off', { n: num(n.off) }) : t('dk.ctl.on', { n: num(n[m]), mode: m })))
+      .join(', ')
   }
+  const notes = ruler(rules).get('instructions')
+  const sup = supervising(rules).now
   return (
     <>
-      <Panel title={t('dk.rules.of')} actions={n ? <Tag tone="gold">{tn('dk.rules.nHere', n)}</Tag> : null}>
-        <Seg options={Object.keys(names)} value={scope} label={t('dk.rules.of')} labels={names} onChange={setScope} />
-        <p class="hint" style="margin-top:10px">
-          {own ? t('dk.rules.toolSub', { name: names[scope]! }) : t('dk.rules.allSub')}
-        </p>
-      </Panel>
-      {own ? <ToolHide key={scope} rules={rules} hide={v.hide} /> : <HidePanel hide={v.hide} busy={busy === 'hide'} put={(body) => put('/hide', body, 'hide')} />}
-      <Panel title={t('gwc.title')}>
-        <p class="hint">{t('gwc.sub')}</p>
-        <ControlRules key={scope} {...rules} />
-      </Panel>
-      <Panel title={t('dk.rules.notes')}>
+      <p class="hint">{t('dk.ctl.sub')}</p>
+      {CONTROL_GROUPS.map((group) => (
+        <Fold key={group} title={t(`gwc.g.${group}`)} sub={t(`dk.ctl.${group}`)} now={stand(group)}>
+          <div class="ctls">
+            <ControlGroup key={scope} group={group} {...rules} />
+          </div>
+        </Fold>
+      ))}
+      <Fold title={t('dk.rules.notes')} sub={t('dk.ctl.notes')} now={notes ? t('dk.ctl.written') : t('dk.ctl.none')}>
         <Instructions key={scope} {...rules} />
-      </Panel>
-      <Panel title={t('gwc.sup')}>
+      </Fold>
+      <Fold title={t('gwc.sup')} sub={t('dk.ctl.sup')} now={sup.mode}>
         <p class="hint">{t('gwc.sup.sub')}</p>
-        <Supervisor key={scope} {...rules} model={(value, set) => <DesktopModel value={value} onChange={set} disabled={rules.disabled} supervisor={supervising(rules).now} />} />
-      </Panel>
+        <Supervisor key={scope} {...rules} model={(value, set) => <DesktopModel value={value} onChange={set} disabled={rules.disabled} supervisor={sup} />} />
+      </Fold>
     </>
   )
 }
@@ -220,22 +299,24 @@ function ToolHide({ rules, hide }: { rules: RulesProps; hide: Hide }) {
   const level = r.get('level') ?? 'off'
   const why = hide.model.ready ? undefined : { strong: t('dk.rules.strong') }
   return (
-    <Panel title={t('dk.hide')}>
-      <div class="inhs">
-        <InheritRow name={t('dk.level')} help={t(`dk.level.d.${level}`)} reason={why?.strong} {...r.row('level')}>
-          <Seg options={LEVELS} value={level} off={why} soft={rules.own?.level === undefined} disabled={rules.disabled} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(x) => r.set({ level: x })} />
-        </InheritRow>
-        <InheritRow name={t('dk.secrets')} help={t('dk.secretsHint')} {...r.row('secrets')}>
-          <Switch on={!!r.get('secrets')} disabled={rules.disabled} aria={t('dk.secrets')} onChange={(secrets) => r.set({ secrets })} />
-        </InheritRow>
-      </div>
-    </Panel>
+    <div class="inhs">
+      <InheritRow name={t('dk.level')} help={t(`dk.level.d.${level}`)} reason={why?.strong} {...r.row('level')}>
+        <Seg options={LEVELS} value={level} off={why} soft={rules.own?.level === undefined} disabled={rules.disabled} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(x) => r.set({ level: x })} />
+      </InheritRow>
+      <InheritRow name={t('dk.secrets')} help={t('dk.secretsHint')} {...r.row('secrets')}>
+        <Switch on={!!r.get('secrets')} disabled={rules.disabled} aria={t('dk.secrets')} onChange={(secrets) => r.set({ secrets })} />
+      </InheritRow>
+    </div>
   )
 }
 
-function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
+/** What `/hide` is sent, whole: each panel changes its own part. */
+const hideNow = (hide: Hide) => ({ level: hide.level, secrets: hide.secrets, types: hide.types, notice: hide.notice, locks: hide.locks })
+
+/** What every AI hides, unless it has rules of its own. */
+function AllHide({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
   const [types, setTypes] = useState(false)
-  const now = { level: hide.level, secrets: hide.secrets, types: hide.types, notice: hide.notice, locks: hide.locks }
+  const now = hideNow(hide)
   const save = (patch: Partial<typeof now> & { allow?: string[] }) => void put({ ...now, ...patch })
   const m = hide.model
   const shown = hide.available.filter((x) => hide.level === 'strong' || !x.strongOnly)
@@ -253,7 +334,7 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
   }
   const deep = hide.level === 'light' || hide.level === 'strong'
   return (
-    <Panel title={t('dk.hide')}>
+    <>
       <Field label={t('dk.level')} hint={t(`dk.level.d.${hide.level}`)}>
         <Seg options={LEVELS} value={hide.level} disabled={busy} label={t('dk.level')} labels={Object.fromEntries(LEVELS.map((l) => [l, levelName(l)]))} onChange={(level) => save({ level })} />
       </Field>
@@ -311,6 +392,15 @@ function HidePanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body:
           ) : null}
         </>
       ) : null}
+    </>
+  )
+}
+
+/** What shows in an answer that Evokai was there. */
+function MarksPanel({ hide, busy, put }: { hide: Hide; busy: boolean; put: (body: unknown) => Promise<void> }) {
+  const save = (patch: Partial<ReturnType<typeof hideNow>>) => void put({ ...hideNow(hide), ...patch })
+  return (
+    <Panel title={t('dk.marks')}>
       <div class="dkswitch">
         <Switch on={hide.notice === 'on'} disabled={busy} aria={t('dk.notice')} onChange={(on) => save({ notice: on ? 'on' : 'off' })} />
         <div>
@@ -425,12 +515,12 @@ interface Sampled {
   stopped?: boolean
 }
 
-function TryIt({ level, words, tool, rules }: { level: Hide; words: DesktopProtection['words']; tool?: string; rules?: DesktopCompany['hides'] }) {
+function TryIt({ level, words, yours, tool, rules }: { level: Hide; words: DesktopProtection['words']; yours: boolean; tool?: string; rules?: DesktopCompany['hides'] | DesktopProtection['rules']['tools'] }) {
   const [text, setText] = useState(() => t('dk.trySample'))
   const [out, setOut] = useState<Sampled | null>(null)
   const [error, setError] = useState<string | null>(null)
   const id = useId()
-  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${JSON.stringify(words)}/${tool ?? ''}/${JSON.stringify(rules ?? '')}`
+  const at = `${level.active}/${level.secrets}/${level.types?.join() ?? ''}/${JSON.stringify(words)}/${yours}/${tool ?? ''}/${JSON.stringify(rules ?? '')}`
   useEffect(() => {
     let last = true
     const wait = setTimeout(() => {

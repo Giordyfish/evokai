@@ -73,7 +73,7 @@ function Section(p: { id: string; heading: TextKey; sub?: TextKey; children: Com
   )
 }
 
-function SaveStatus() {
+function SaveStatus({ here }: { here: boolean }) {
   const s = useSaveState()
   if (s.s === 'saving') return <Tag>{t('prefs.saving')}</Tag>
   if (s.s === 'error')
@@ -90,7 +90,7 @@ function SaveStatus() {
   if (s.s === 'local') return <Tag>{t('prefs.local')}</Tag>
   return (
     <Tag tone="ok" dot title={s.at ? dateTime(s.at) : undefined}>
-      {t('prefs.saved')}
+      {t(here ? 'prefs.savedHere' : 'prefs.saved')}
     </Tag>
   )
 }
@@ -377,17 +377,18 @@ export function Preferences({ q }: { q: URLSearchParams }) {
     <>
       <Hero
         title={t('page.preferences')}
-        sub={t('prefs.sub')}
+        sub={t(desktop ? 'prefs.subHere' : 'prefs.sub')}
         actions={
           <>
-            <SaveStatus />
+            <SaveStatus here={!!desktop} />
             <Btn kind="ghost" onClick={() => void reset()}>
               {t('prefs.reset')}
             </Btn>
           </>
         }
       />
-      <div class="prefs">
+      <div class={desktop ? 'prefs one' : 'prefs'}>
+        {/* On one computer the column beside the page lists these sections, where there is room for it. */}
         <nav class="secnav" aria-label={t('prefs.sections')}>
           {sections.map(([k, l]) => (
             <a

@@ -15,6 +15,15 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
   they now go as they are, yours and nobody else's; a switch under *Your words* hides them again, and with a company its
   rules decide. See [Your words](docs/desktop.md#your-words).
 
+### Changed
+
+- **Evokai Desktop: a shorter Protection page.** Ten panels, one under the other, are now four tabs: *Your AIs*, *What to
+  hide*, *Windows and marks*, *Controls*. The controls open one group at a time, and a closed group says how many are on.
+  *Try it* follows the AI you chose the rules for. What the strong level or the pictures could not download is told on
+  every tab.
+- **Evokai Desktop: one place for the settings.** *Settings* is at the bottom of the menu, and holds updates and start
+  (*General*), appearance and language, the modules and the status, which were three entries in two places.
+
 ### Fixed
 
 - **Much of what programs write was taken for somebody's data.** Measured on real conversations of a coding tool, read again
