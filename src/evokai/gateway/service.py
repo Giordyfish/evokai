@@ -230,6 +230,8 @@ class GatewayService:
         self.blocked_servers: dict[str, frozenset[str]] = {}
         """For each tool, the MCP servers its company blocks (Evokai Desktop: a server does not
         know what a name stands for on each computer)."""
+        self.allowed_servers: dict[str, frozenset[str]] = {}
+        """The ones it does not, for when a settings file cannot be read (``actions.ANY``)."""
         self._owed = Owed(OWED_TTL)
         """A masking notice per person and tool whose answer had no text to carry it."""
         self._shown: TtlCache[str, str] = TtlCache(max_items=10_000, ttl_seconds=TURN_SECONDS)
@@ -1811,6 +1813,8 @@ class GatewayService:
             known=self.svc.guard.known_secrets,
             supervised=chosen is not None,
             servers=self.blocked_servers.get(tools.tool_of(provider, surface), frozenset()),
+            allowed=self.allowed_servers.get(tools.tool_of(provider, surface), frozenset()),
+            tool=tools.tool_of(provider, surface),
         )
         if chosen is not None and out.watch is not None:
             supervisor.Supervisor(

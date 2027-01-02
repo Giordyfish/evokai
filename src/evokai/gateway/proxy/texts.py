@@ -84,6 +84,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "force.link": "To send it anyway, open {link} and then send it again.",
         "stopped": ("🪄 Evokai · ✋ Action stopped ({tool}): {why}"),
         "stopped.tools.policy": "it matches the rule `{rule}`.",
+        "stopped.action_not_read": "what it does cannot be read.",
         "stopped.tools.egress": "the address {rule} is not among the allowed ones.",
         "stopped.tools.loop": "the same action was asked {rule} times in a row.",
         "stopped.supervisor": "the supervisor says: {rule}",
@@ -170,6 +171,7 @@ TEXTS: dict[str, dict[str, str]] = {
         "force.link": "Per inviarla lo stesso, apri {link} e poi mandala di nuovo.",
         "stopped": ("🪄 Evokai · ✋ Azione fermata ({tool}): {why}"),
         "stopped.tools.policy": "corrisponde alla regola `{rule}`.",
+        "stopped.action_not_read": "non si riesce a leggere che cosa fa.",
         "stopped.tools.egress": "l'indirizzo {rule} non è tra quelli ammessi.",
         "stopped.tools.loop": "la stessa azione è stata chiesta {rule} volte di fila.",
         "stopped.supervisor": "il supervisore dice: {rule}",
@@ -330,11 +332,8 @@ class Texts:
         Returns:
             The text.
         """
-        return self.get(
-            "stopped",
-            tool=tool,
-            why=self.get(f"stopped.{control if rule else 'silent'}", rule=rule),
-        )
+        why = "silent" if not rule else rule if rule == "action_not_read" else control
+        return self.get("stopped", tool=tool, why=self.get(f"stopped.{why}", rule=rule))
 
     def refusal(self, control: str, model: str = "") -> str:
         """The refusal of a control.
