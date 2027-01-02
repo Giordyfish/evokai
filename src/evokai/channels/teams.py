@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Iterable
 from fnmatch import fnmatchcase
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -23,7 +24,8 @@ import httpx
 import jwt
 
 from evokai.channels.config import TeamsConfig
-from evokai.connectors.base import secret
+from evokai.connectors.base import digest, secret
+from evokai.core import outbound
 from evokai.core.util import TtlCache
 
 log = logging.getLogger("evokai.channels")
@@ -31,6 +33,16 @@ log = logging.getLogger("evokai.channels")
 OPENID = "https://login.botframework.com/v1/.well-known/openidconfiguration"
 ISSUER = "https://api.botframework.com"
 BOT_SCOPE = "https://api.botframework.com/.default"
+BOT_HOSTS = (
+    "smba.trafficmanager.net",
+    "*.botframework.com",
+    "*.botframework.us",
+    "*.botframework.azure.us",
+    "smba.infra.gcc.teams.microsoft.com",
+    "smba.infra.gov.teams.microsoft.us",
+    "smba.infra.dod.teams.microsoft.us",
+)
+"""The Bot Connector's hosts (the public cloud and the United States government's)."""
 CARD = "application/vnd.microsoft.card.adaptive"
 
 
@@ -107,15 +119,28 @@ class Teams:
 
     @staticmethod
     def service_url_allowed(cfg: TeamsConfig, url: str) -> bool:
-        """Whether replies may be posted to a service URL.
+        """Whether replies, which carry the bot's token, may be posted to a service URL.
+
+        The channel's own list only narrows Microsoft's hosts: a channel is saved by whoever runs
+        one application (a development machine without the outbound check may name any).
 
         Returns:
             True for https on an allowed host.
         """
-        u = urlparse(url)
-        host = (u.hostname or "").lower()
-        return u.scheme == "https" and any(
-            fnmatchcase(host, h.lower()) for h in cfg.service_url_hosts
+        try:
+            u = urlparse(url)
+            host = (u.hostname or "").lower()
+            plain = u.port in (None, 443) and not u.username and not u.password
+        except ValueError:
+            return False
+
+        def among(hosts: Iterable[str]) -> bool:
+            return any(fnmatchcase(host, h.lower()) for h in hosts)
+
+        return (
+            u.scheme == "https"
+            and among(cfg.service_url_hosts)
+            and (outbound.policy().everything or (plain and among(BOT_HOSTS)))
         )
 
     async def token(self, cfg: TeamsConfig) -> str:
@@ -127,7 +152,9 @@ class Teams:
         Raises:
             ValueError: Entra refused the bot's credentials.
         """
-        key = f"{cfg.tenant_id}:{cfg.app_id}"
+        # The secret is part of the key: knowing two public ids gives nobody another bot's token.
+        password = secret(cfg.app_password_env, "Teams bot")
+        key = digest(str(cfg.tenant_id), cfg.app_id, password)
         hit = self._tokens.get(key)
         if hit and hit[0] > time.time() + 60:
             return hit[1]
@@ -137,7 +164,7 @@ class Teams:
             data={
                 "grant_type": "client_credentials",
                 "client_id": cfg.app_id,
-                "client_secret": secret(cfg.app_password_env, "Teams bot"),
+                "client_secret": password,
                 "scope": BOT_SCOPE,
             },
             timeout=15,
@@ -211,7 +238,7 @@ def reference_of(activity: dict[str, Any]) -> dict[str, Any]:
     """What a reply needs from an activity.
 
     Returns:
-        serviceUrl, conversationId, activityId, botId, tenantId.
+        serviceUrl, conversationId, activityId, botId, kind, tenantId.
     """
     conv = activity.get("conversation") or {}
     return {
@@ -219,6 +246,7 @@ def reference_of(activity: dict[str, Any]) -> dict[str, Any]:
         "conversationId": conv.get("id"),
         "activityId": activity.get("id"),
         "botId": (activity.get("recipient") or {}).get("id"),
+        "kind": conv.get("conversationType"),
         "tenantId": conv.get("tenantId")
         or ((activity.get("channelData") or {}).get("tenant") or {}).get("id"),
     }

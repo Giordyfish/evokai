@@ -160,13 +160,18 @@ class Budget:
 
         Raises:
             TooLarge: The part, or the archive, opens to more than it may.
-            InflateError: The part is broken, or locked with a password.
+            InflateError: The part is broken, locked with a password, or compressed with
+                something else than deflate.
             KeyError: There is no such part.
         """
         most = min(self.left, self.each)
         out = bytearray()
+        info = name if isinstance(name, zipfile.ZipInfo) else archive.getinfo(name)
+        if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            # zipfile opens the others without a limit for each read. Office writes none of them.
+            raise InflateError("a part of the file is compressed in a way that is not read")
         try:
-            with archive.open(name) as f:
+            with archive.open(info) as f:
                 stream: IO[bytes] = f
                 while part := stream.read(min(_STEP, most + 1 - len(out))):
                     out += part

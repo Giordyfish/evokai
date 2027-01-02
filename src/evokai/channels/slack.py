@@ -22,8 +22,29 @@ import httpx
 
 from evokai.channels.config import SlackConfig
 from evokai.connectors.base import secret
+from evokai.core import outbound
+from evokai.core.errors import BadRequest
 
 TOLERANCE = 300
+API_URLS = ("https://slack.com/api", "https://slack-gov.com/api")
+
+
+def api(cfg: SlackConfig) -> str:
+    """Slack's Web API, where the bot token goes and which says who a person is.
+
+    A channel is saved by whoever runs one application, so its ``api_url`` is taken only when it is
+    Slack's, or on a development machine without the outbound check.
+
+    Returns:
+        The address, without a final slash.
+
+    Raises:
+        BadRequest: Another address (``channel``).
+    """
+    url = cfg.api_url.rstrip("/")
+    if url not in API_URLS and not outbound.policy().everything:
+        raise BadRequest("api_url is Slack's own address: leave it out.", code="channel")
+    return url
 
 
 def verify(signing_secret: str, timestamp: str | None, signature: str | None, body: bytes) -> bool:
@@ -82,7 +103,7 @@ class Slack:
             ValueError: Slack answered ``ok: false`` or an error status.
         """
         r = await self.http.post(
-            f"{cfg.api_url.rstrip('/')}/{method}",
+            f"{api(cfg)}/{method}",
             content=json.dumps(body, ensure_ascii=False).encode(),
             headers={
                 "Authorization": f"Bearer {secret(cfg.bot_token_env, 'Slack bot token')}",
@@ -108,7 +129,7 @@ class Slack:
             ValueError: Slack refused.
         """
         r = await self.http.get(
-            f"{cfg.api_url.rstrip('/')}/users.info",
+            f"{api(cfg)}/users.info",
             params={"user": user_id},
             headers={"Authorization": f"Bearer {secret(cfg.bot_token_env, 'Slack bot token')}"},
             timeout=15,

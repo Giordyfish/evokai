@@ -4,8 +4,21 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import imaplib
 import re
+import ssl
 from typing import Any
+
+
+def open_imap(host: str, port: int, *, tls: bool, timeout: float) -> imaplib.IMAP4:
+    """Connect to a mail server, checking its certificate (``imaplib`` alone does not).
+
+    Returns:
+        The connection, before the login.
+    """
+    if not tls:
+        return imaplib.IMAP4(host, port, timeout=timeout)
+    return imaplib.IMAP4_SSL(host, port, ssl_context=ssl.create_default_context(), timeout=timeout)
 
 
 def quoted(text: str) -> str:

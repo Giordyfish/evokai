@@ -6,6 +6,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
+from evokai.channels.config import env_names
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
 from evokai.db.engine import Database
@@ -76,6 +77,20 @@ class ChannelRepository:
                 m.ChannelRecord.kind == kind, m.ChannelRecord.enabled.is_(True)
             )
             return list((await s.execute(q)).scalars().all())
+
+    async def named_elsewhere(self, application_id: str) -> frozenset[str]:
+        """The environment variables the other applications' channels and connectors name.
+
+        Returns:
+            Their names.
+        """
+        async with self.db.session() as s:
+            found: set[str] = set()
+            for model in (m.ChannelRecord, m.McpServerRecord):
+                q = sa.select(model.config).where(model.application_id != application_id)
+                for config in (await s.execute(q)).scalars():
+                    found.update(env_names(config))
+            return frozenset(found)
 
     async def put(
         self,

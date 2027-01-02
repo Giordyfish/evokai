@@ -522,7 +522,8 @@ class Settings(BaseSettings):
     """Largest document accepted (upload, address or connector), in megabytes."""
     connector_secret_envs: list[str] = Field(default_factory=list)
     """Environment variables connectors may read their secrets from: names, or patterns such as
-    ``CRM_*``. Variables reserved to the deployment (``EVOKAI_*``, ``AWS_*``, ``AZURE_*``, model
+    ``CRM_*``, each for one application (``NAME@application``) and one server (``NAME:host``) when
+    it says so. Channels need them for what they send to a server of their choice. Variables reserved to the deployment (``EVOKAI_*``, ``AWS_*``, ``AZURE_*``, model
     providers' keys...) are never given, whatever the list says. Empty: a configuration saved
     through the admin API may name none; one from a config file may name any variable that is not
     reserved (as before, with a warning)."""
