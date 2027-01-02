@@ -1665,6 +1665,7 @@ dependencies = [
     { name = "pypdfium2" },
     { name = "pyyaml" },
     { name = "redis" },
+    { name = "regex" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -1782,6 +1783,7 @@ requires-dist = [
     { name = "pypdfium2", specifier = ">=5.15.2" },
     { name = "pyyaml", specifier = ">=6.0.5" },
     { name = "redis", specifier = ">=8.2.1" },
+    { name = "regex", specifier = ">=2026.11.9" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.10" },
     { name = "tokenizers", marker = "extra == 'pii'", specifier = ">=0.22" },
     { name = "tokenizers", marker = "extra == 'prompt-guard'", specifier = ">=0.22" },
