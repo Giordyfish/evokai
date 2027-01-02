@@ -195,7 +195,10 @@ false while a value depends on a step still to run.
   `GET /v1/workflows/approvals?status=pending&group=backoffice`, and decides for one of its users with
   `POST /v1/workflows/approvals/{id}` and `{decision: "approve" | "reject", comment, by: {name, groups}}`. When the step
   names `approvers.groups`, the user must be in one of them (403 `not_approver`); the application vouches for the
-  groups as it vouches for its users.
+  groups as it vouches for its users. A console login decides only on the Approvals page, as itself (403 `server_key`
+  here).
+- Who may decide reads what they decide, whole. A console login that may not, and everybody once it is decided, reads the
+  question, the facts and the values as the application lets its console show content (`tracing_content`).
 - The same page and the same routes hold the tool calls that a rule
   [sends to a manager](security.md#a-managers-approval) from a conversation: `kind` is `tool` (`workflow` for a step),
   with `agent`, `tool`, `state`, `conversationId`, `runUntil` and `why`. Deciding one needs `by.subject`; the call and its

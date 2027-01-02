@@ -143,8 +143,9 @@ tools over MCP (streamable HTTP, JSON answers):
   call budget. Usage is attributed from the token, never from what the worker sends: the person, the agent
   (`worker:<agent>`), the tags, the conversation and the turn. Evokai uses a model the agent may use (allow-lists,
   grants), checks the caps first (a spent cap is 429 `limit` and the browsing stops), applies the no-provider-storage
-  policy and passes the text through the guard's output checks. A compromised worker can at most spend the running
-  turn's model calls as that turn's person.
+  policy and passes the text through the guard's output checks. Of the settings it sends, those an
+  agent may have count, tools the provider runs are left out, and an address of a picture or a document is not fetched: a
+  worker sends the content. A compromised worker can at most spend the running turn's model calls as that turn's person.
 - The images run as uid 1001 on a read-only root, port 8790. Measured locally on 18 November 2026 (linux/amd64,
   uncompressed): `kubernetes` 0.52 GB, `browser` 2.44 GB (Playwright's Chromium and its system libraries included, used by
   browser-use too).

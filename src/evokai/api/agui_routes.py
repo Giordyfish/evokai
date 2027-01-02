@@ -48,7 +48,7 @@ from evokai.core.errors import BadRequest
 from evokai.identity.models import SessionPrincipal
 from evokai.services import Services
 from evokai.sessions.threads import MAX_HISTORY_MESSAGES, HistoryMessage
-from evokai.sessions.turns import TurnInput
+from evokai.sessions.turns import MAX_QUESTION, TurnInput
 from evokai.tools.page_form import FORM, PageForm
 
 router = APIRouter(prefix="/v1/session", tags=["session"])
@@ -191,14 +191,15 @@ def turn_input(body: RunAgentInput, principal: SessionPrincipal) -> TurnInput:
         if r.interruptId.startswith("ask_"):
             answer = r.payload.get("answer") if isinstance(r.payload, dict) else r.payload
             if r.status == "resolved" and answer:
-                text = ", ".join(map(str, answer)) if isinstance(answer, list) else str(answer)
+                said = ", ".join(map(str, answer)) if isinstance(answer, list) else str(answer)
+                text = said[:MAX_QUESTION]
         else:
             approved = isinstance(r.payload, dict) and r.payload.get("approved") is True
             confirm = {"actionId": r.interruptId, "approve": r.status == "resolved" and approved}
     if confirm is None and text is None:
         if not convo or convo[-1][0] != "user":
             raise BadRequest("Send a user message or resume the open interrupt.", code="empty")
-        text = convo[-1][1][:8_000]
+        text = convo[-1][1][:MAX_QUESTION]
         convo = convo[:-1]
     if history is None:
         history = [HistoryMessage(role=role, content=[{"text": t}], text=t) for role, t in convo]  # ty: ignore[invalid-argument-type]

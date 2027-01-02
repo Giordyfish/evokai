@@ -102,7 +102,7 @@ class Event(BaseModel):
     id: str = Id
     at: AwareDatetime
     control: str = Field(max_length=40, pattern=r"^[a-z_]+(\.[a-z_]+)*$")
-    rule: str = Field(max_length=60)
+    rule: str = Field(max_length=60, pattern=r"^[^\x00-\x1f\x7f]*$")
     action: Literal["logged", "blocked", "redacted", "removed", "tokenized"]
     mode: Literal["off", "monitor", "enforce"] = "enforce"
     severity: Literal["low", "medium", "high"] = "medium"

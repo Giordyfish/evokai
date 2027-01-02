@@ -294,11 +294,14 @@ class RedTeamService:
             log.exception("redteam_failed", extra={"runId": run.id, "error_type": type(e).__name__})
             status = "failed"
         finally:
+            whole = len(attacks) >= len(select(None, None, assistant=bool(app.system)))
             summary = {"versions": {run.version: score(rows)}, "attacks": len(attacks)}
             with contextlib.suppress(Exception):
                 await asyncio.shield(store.evals.finish_run(run.id, status, summary))
             with contextlib.suppress(Exception):
-                await asyncio.shield(self._gate(app, run, summary["versions"][run.version], status))
+                await asyncio.shield(
+                    self._gate(app, run, summary["versions"][run.version], status, whole=whole)
+                )
             log.info(
                 "redteam_run",
                 extra={
@@ -471,9 +474,20 @@ class RedTeamService:
     # the gate
 
     async def _gate(
-        self, app: m.Application, run: m.EvalRun, summary: dict[str, Any], status: str
+        self,
+        app: m.Application,
+        run: m.EvalRun,
+        summary: dict[str, Any],
+        status: str,
+        *,
+        whole: bool,
     ) -> None:
-        """Publish a version the gate held, or block it, once its run has ended."""
+        """Publish a version the gate held, or block it, once its run has ended.
+
+        A run of some of the attacks says nothing of the others: it decides nothing.
+        """
+        if not whole:
+            return
         store = self.svc.store
         record = await store.agents.version(app.id, run.agent_name, run.version)
         if record is None or record.publish_state != "pending":

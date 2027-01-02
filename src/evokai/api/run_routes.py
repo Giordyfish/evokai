@@ -85,7 +85,8 @@ class RunUsage(BaseModel):
     """Input tokens read from the prompt cache (``prompt_cache``), billed at a tenth."""
     cacheWriteTokens: int = 0
     """Input tokens written to the prompt cache, billed at 1.25x (5 minutes) or 2x (1 hour)."""
-    costUsd: float
+    costUsd: float | None
+    """In USD; null for a console login, whose browser gets no amounts."""
     toolCalls: int
 
 
@@ -115,11 +116,17 @@ async def run_agent(name: str, body: RunRequest, svc: Svc, app: App) -> RunRespo
 
     Raises:
         NotFound: Unknown application.
+        NotGranted: ``store`` where conversations are kept by the application.
         BadRequest: An unknown locale, or a prompt module choice that is refused.
     """
     application = await svc.store.applications.get(app.application_id)
     if application is None:
         raise NotFound()
+    if body.store and (
+        application.storage_mode != "evokai"
+        or not (await grants_of(svc.store, application)).storage("evokai")
+    ):
+        raise NotGranted("storage_mode", "Evokai does not keep this application's conversations.")
     enter(body.environment)
     agent = await svc.agents.active(app.application_id, name)
     await _check_client_tools(svc, application, agent, body.clientTools)
@@ -166,7 +173,8 @@ async def run_agent(name: str, body: RunRequest, svc: Svc, app: App) -> RunRespo
             outputTokens=result.output_tokens,
             cacheReadTokens=result.cache_read_tokens,
             cacheWriteTokens=result.cache_write_tokens,
-            costUsd=result.cost_micro_usd / 1e6,
+            # A person's browser never gets an amount.
+            costUsd=None if app.console else result.cost_micro_usd / 1e6,
             toolCalls=result.tool_calls,
         ),
         conversationId=result.conversation_id,

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from evokai.agents.definitions import BUILTIN_KINDS, AgentDef
-from evokai.core.errors import AppError, BadRequest
+from evokai.core.errors import AppError, BadRequest, Conflict
 from evokai.llm.catalog import bare, normalize
 
 if TYPE_CHECKING:
@@ -254,6 +254,28 @@ def system_grants(level: Level | None = None) -> dict[str, Any]:
         "system": {item(k): v for k, v in level.values.items() if k.startswith(GRANT)},
         "locked": frozenset(item(k) for k in level.locked if k.startswith(GRANT)),
     }
+
+
+def keeps_its_lock(kind: str, name: str) -> None:
+    """Refuse another name for something the whole system has a permission on.
+
+    Args:
+        kind: The kind of the grant (``mcp``, ``skill``, ``module``, ``knowledge``).
+        name: The name it has.
+
+    Raises:
+        Conflict: The permission goes by this name (``system_permission``).
+    """
+    kept = system_grants()
+    of = {*kept["system"], *kept["locked"]}
+    if (kind, name) in of or (
+        kind == "mcp" and any(k == "tool" and n.startswith(f"{name}/") for k, n in of)
+    ):
+        raise Conflict(
+            f"The system settings have a permission for {name!r}, which goes by its name: whoever "
+            "owns the deployment changes that first.",
+            code="system_permission",
+        )
 
 
 def _rule_of(rules: Mapping[tuple[str, str], Any], kind: str, name: str) -> tuple[str, Any]:

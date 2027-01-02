@@ -30,6 +30,7 @@ import sqlalchemy as sa
 from evokai.core.errors import Conflict, NotFound
 from evokai.core.util import new_id, utcnow
 from evokai.db import models as m
+from evokai.grants import keeps_its_lock
 from evokai.naming import check_name
 
 
@@ -500,6 +501,7 @@ async def rename_mcp_server(svc: Any, application_id: str, ref: str, name: str, 
         out.references += await _new_workflow_versions(
             s, application_id, _workflow_refs("tool", "server", old, new, triggers=True), by
         )
+        keeps_its_lock("mcp", old)
         out.references += await _grants(s, application_id, "mcp", old, new)
         out.references += await _grants(s, application_id, "tool", old, new, prefix="/")
         b = m.KnowledgeBase
@@ -518,6 +520,15 @@ async def rename_mcp_server(svc: Any, application_id: str, ref: str, name: str, 
             if hit:
                 kb.sources = sources
                 out.references.append(f"knowledge base {kb.name}: sources")
+                # A sync finds its documents by the connector's name.
+                d = m.KnowledgeDocument
+                at = d.source.startswith(f"{old}:", autoescape=True)
+                await s.execute(
+                    sa
+                    .update(d)
+                    .where(d.kb_id == kb.id, d.source_kind == "connector", at)
+                    .values(source=sa.literal(f"{new}:") + sa.func.substr(d.source, len(old) + 2))
+                )
     svc.mcp.forget(application_id)
     return out
 
@@ -564,6 +575,7 @@ async def rename_skill(svc: Any, application_id: str, ref: str, name: str, by: s
             .values(skill_name=new)
         )
         out.references += await _new_agent_versions(s, application_id, _skills_change(old, new), by)
+        keeps_its_lock("skill", old)
         out.references += await _grants(s, application_id, "skill", old, new)
     return out
 
@@ -618,6 +630,7 @@ async def rename_prompt(svc: Any, application_id: str, ref: str, name: str, by: 
         await _free(s, "prompt", p.id, mine, p.name == new)
         await s.execute(sa.update(p).where(mine, p.name == old).values(name=new))
         out.references += await _new_agent_versions(s, application_id, _prompt_change(old, new), by)
+        keeps_its_lock("module", old)
         out.references += await _grants(s, application_id, "module", old, new)
         sess = m.Session
         q = sa.select(sess).where(
@@ -679,6 +692,7 @@ async def rename_knowledge_base(
             return hit
 
         out.references += await _new_agent_versions(s, application_id, change, by)
+        keeps_its_lock("knowledge", old)
         out.references += await _grants(s, application_id, "knowledge", old, new)
         c = m.ChannelRecord
         for channel in (

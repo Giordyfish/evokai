@@ -557,12 +557,15 @@ def confirm_card(
     """The confirmation card of a tool call (``describe_call`` with the agent's labels).
 
     Returns:
-        ``label``, and ``details`` and ``spoken`` when the label leaves something out.
+        ``label``, and ``details`` and ``spoken`` when the label leaves something out. The
+        console's assistant acts with the rights of whoever reads the card: its cards name the
+        tool and its arguments, whatever labels its agent has.
     """
+    own = [] if getattr(app, "system", False) else agent.confirm_labels.get(tool) or []
     return describe_call(
         tool,
         args,
-        _templates(agent.confirm_labels.get(tool) or []),
+        _templates(own),
         agent.confirm_values,
         render=_render if agent.template_syntax == "legacy" else render_handlebars_label,
         app=app,

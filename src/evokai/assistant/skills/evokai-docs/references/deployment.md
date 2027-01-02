@@ -94,7 +94,7 @@ xdg-open "$base/admin/#/login?code=$code"     # `open` on macOS
 ```
 
 `POST /v1/console/login-code` takes an admin key of an application or the operator key, exactly like the sign-in form
-(the same per-address limit on failed attempts), and answers `{"code": "...", "expiresIn": 60}`. The code is random,
+(failed attempts of one address are limited, a right key never is), and answers `{"code": "...", "expiresIn": 60}`. The code is random,
 valid for 60 seconds and works once: the console sends it to `POST /v1/console/login` as `{"code": "..."}`, gets the
 usual HttpOnly cookie, removes the code from the address bar and opens the applications. An unknown, expired or
 already used code is a 401 (`login_code`) and counts as a failed attempt; the console then shows the normal sign-in

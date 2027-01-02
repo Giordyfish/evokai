@@ -96,7 +96,7 @@ from evokai.sandbox.tool import (
 )
 from evokai.sandbox.tool import TOOL_NAME as CODE_TOOL
 from evokai.sandbox.tool import tool_def as code_tool
-from evokai.sessions.limits import cap_state, limit_message
+from evokai.sessions.limits import REMOVED_TEXT, cap_state, limit_message
 from evokai.sessions.live import LiveStep
 from evokai.tools import custom
 from evokai.tools.client_tools import SKILL_LOAD
@@ -660,7 +660,13 @@ class AgentRunner:
             ModelRequest(
                 parts=[
                     SystemPromptPart(content=system_text),
-                    *await self._input(guard, text, messages, attachments),
+                    *await self._input(
+                        guard,
+                        text,
+                        messages,
+                        attachments,
+                        GuardStopped(message(app, "turn.guard")),
+                    ),
                 ]
             )
         ]
@@ -1283,17 +1289,35 @@ class AgentRunner:
         text: str | None,
         messages: list[dict[str, Any]] | None,
         attachments: list[Attachment],
+        refused: GuardStopped | None = None,
     ) -> list[UserPromptPart]:
         """The run's input as the model's first user message.
 
         The input of a server run usually comes from outside (an e-mail, a ticket): unless the
         policy says it is trusted, it is scanned for hidden instructions, its identifiers are
-        protected and it is marked as data. Attachments always are.
+        protected and it is marked as data. Attachments always are. What a person writes with
+        their own session gets the checks of the chat: a refused last message ends the run, an
+        earlier one is left out, as in a history the client sends.
+
+        Args:
+            guard: The run's.
+            text: The input.
+            messages: Or a conversation.
+            attachments: Files, as text.
+            refused: What ends a run whose message the policy refuses.
 
         Returns:
             The user prompt part.
         """
         untrusted = guard.untrusted_input()
+
+        async def theirs(body: str, *, last: bool) -> str:
+            decision = await guard.check_input(body)
+            if not decision.blocked:
+                return await guard.protect(decision.text)
+            if last:
+                raise refused or GuardStopped("Refused by the security policy.")
+            return REMOVED_TEXT
 
         async def data(body: str, source: str, *, always: bool = False) -> str:
             if not (untrusted or always):
@@ -1301,14 +1325,22 @@ class AgentRunner:
             body = await guard.untrusted(body, source)
             return guard.mark(await guard.protect(body), source)
 
-        # A role is one of two words, never text of whoever wrote the message.
-        parts: list[str] = [
-            f"{'assistant' if x.get('role') == 'assistant' else 'user'}: "
-            f"{await data(str(x.get('text') or ''), 'input')}"
-            for x in messages or []
-        ]
+        async def said(body: str, role: str, *, last: bool) -> str:
+            if guard.channel != "browser" or untrusted:
+                return await data(body, "input")
+            if role == "user":
+                return await theirs(body, last=last)
+            # Written by the client too, whatever it says of itself.
+            return await guard.protect(await guard.untrusted(body, role))
+
+        parts: list[str] = []
+        for i, x in enumerate(messages or []):
+            # A role is one of two words, never text of whoever wrote the message.
+            role = "assistant" if x.get("role") == "assistant" else "user"
+            last = not text and i == len(messages or []) - 1
+            parts.append(f"{role}: {await said(str(x.get('text') or ''), role, last=last)}")
         if text:
-            parts.append(await data(text, "input"))
+            parts.append(await said(text, "user", last=True))
         for a in attachments:
             # Whoever sent the file chose its name and type: data like its text, on one line.
             name = " ".join("".join(c if c.isprintable() else " " for c in a.name).split())

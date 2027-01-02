@@ -14,9 +14,10 @@ from pydantic import BaseModel, Field
 
 from evokai import audit
 from evokai.agents.definitions import AgentDef
+from evokai.api import owned
 from evokai.api.admin_routes import save_agent
 from evokai.api.deps import admin_app, services
-from evokai.core.errors import BadRequest, Conflict, NotFound
+from evokai.core.errors import BadRequest, Conflict, Forbidden, NotFound
 from evokai.db import models as m
 from evokai.environments import PRODUCTION, TEST
 from evokai.evals import runner
@@ -165,10 +166,17 @@ async def set_test(
 
     Raises:
         BadRequest: Not a version of this agent (``unknown_version``).
+        Forbidden: A version with another security policy than the one in production, by somebody
+            who does not own the application: tools act for real in test too.
     """
     app, live, test = await _found(svc, a, agent)
-    if await svc.store.agents.version(app.id, live.name, body.version) is None:
+    stored = await svc.store.agents.version(app.id, live.name, body.version)
+    if stored is None:
         raise BadRequest(f"Unknown version {body.version}.", code="unknown_version")
+    was, now = live.definition, stored.definition
+    if not owned.owner(a) and (was.get("security") or None) != (now.get("security") or None):
+        raise Forbidden("That version has another security policy: owners only.", code="role")
+    owned.rules_stay(a, was, now.get("ask_rules") or [])
     await svc.store.agents.set_test(app.id, live.name, body.version, a.actor or a.key_id)
     svc.agents.invalidate(app.id, live.name)
     await audit.record(

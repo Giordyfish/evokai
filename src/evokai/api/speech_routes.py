@@ -46,7 +46,7 @@ from evokai.audio.speech.markup import markup_of
 from evokai.audio.speech.numbers import spell_numbers
 from evokai.audio.speech.speakable import speakable
 from evokai.core.errors import AppError, BadRequest, NotFound
-from evokai.core.util import utcnow
+from evokai.core.util import new_id, utcnow
 from evokai.grants import grants_of
 from evokai.guard import identifiers
 from evokai.i18n import locale_of, pack_language, speech_language, speech_redaction, speech_rules
@@ -54,7 +54,7 @@ from evokai.identity.models import SessionPrincipal
 from evokai.inheritance import defaults_of, voice_of
 from evokai.observability import telemetry
 from evokai.services import Services
-from evokai.sessions.limits import cap_state, limit_message
+from evokai.sessions.limits import HOLD_TTL, cap_state, limit_message
 
 log = logging.getLogger("evokai.speech")
 
@@ -131,11 +131,25 @@ async def _context(svc: Services, s: SessionPrincipal) -> tuple[Any, Any, Any, A
     return app, sess, grants, agent
 
 
-async def _cap(svc: Services, app: Any, s: SessionPrincipal, sess: Any, usd: float) -> None:
+async def _cap(
+    svc: Services, app: Any, s: SessionPrincipal, sess: Any, usd: float, seconds: float = HOLD_TTL
+) -> str:
+    """Hold what a speech request may cost, so that requests sent together see each other.
+
+    Returns:
+        The hold, to give back once the usage is recorded (``svc.engine.holds.give``).
+
+    Raises:
+        AppError: A cap is reached, or would be (429 ``limit``).
+    """
+    held = f"speech:{new_id()}"
+    others = await svc.engine.holds.take(s.who, held, usd, seconds)
     state = await cap_state(svc.store, app, s.who, utcnow(), s.claims.limits)
-    hit = state.hit(usd)
+    hit = state.with_held(*others).hit(usd)
     if hit is not None:
+        await svc.engine.holds.give(s.who, held)
         raise AppError(limit_message(app, hit, session=sess), code="limit", status=429)
+    return held
 
 
 async def _record(
@@ -273,7 +287,7 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
     said = tagged if caps.speech_tags and tagged else spoken
     # As it is written too: a number in words is not found by who looks for it.
     await svc.models.check(app, f"tts:{engine}", [text, said, before, next_text, *around])
-    await _cap(svc, app, s, sess, speech_usd(f"tts:{engine}", characters=len(said)))
+    held = await _cap(svc, app, s, sess, speech_usd(f"tts:{engine}", characters=len(said)))
     language = body.language or pack_tag(speech_language(app, sess))
     # The engine's references of the speech just before, newest last, while they are remembered
     # and were made by the same engine, voice and model (a reference serves no other).
@@ -286,6 +300,13 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
         refs.insert(0, x.ref)
     before, next_text = before.strip()[-CONTEXT_CHARS:], next_text.strip()[:CONTEXT_CHARS]
     memory.remember(key, speech_id, None, spoken, made_by)
+
+    async def held_stream() -> AsyncIterator[bytes]:
+        try:
+            async for part in stream():
+                yield part
+        finally:
+            await asyncio.shield(svc.engine.holds.give(s.who, held))
 
     async def stream() -> AsyncIterator[bytes]:
         from evokai.audio.voice.oneshot import (
@@ -405,7 +426,7 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
         )
 
     return StreamingResponse(
-        stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
+        held_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
     )
 
 
@@ -480,13 +501,17 @@ async def transcribe(
     if not pcm:
         raise BadRequest("The audio is empty.", code="audio_invalid")
     usd = speech_usd(f"stt:{engine}", audio_ms=ms)
-    await _cap(svc, app, s, sess, usd)
-    lang = language or pack_tag(speech_language(app, sess))
-    extra = {"hint": hint.strip()} if hint and hint.strip() else {}
-    await svc.models.check(app, f"stt:{engine}", [*extra.values()], unread=True)
-    service = make_stt(engine, language=lang, sample_rate=16_000, **extra)
-    heard = await run(service, pcm, sample_rate=16_000, segmented=stt_caps(engine).segmented)
-    await _record(svc, s, sess, agent, "stt", engine, audio_ms=ms, cost_micro_usd=round(usd * 1e6))
+    held = await _cap(svc, app, s, sess, usd)
+    try:
+        lang = language or pack_tag(speech_language(app, sess))
+        extra = {"hint": hint.strip()} if hint and hint.strip() else {}
+        await svc.models.check(app, f"stt:{engine}", [*extra.values()], unread=True)
+        service = make_stt(engine, language=lang, sample_rate=16_000, **extra)
+        heard = await run(service, pcm, sample_rate=16_000, segmented=stt_caps(engine).segmented)
+        cost = round(usd * 1e6)
+        await _record(svc, s, sess, agent, "stt", engine, audio_ms=ms, cost_micro_usd=cost)
+    finally:
+        await svc.engine.holds.give(s.who, held)
     if heard.error and not heard.finals:
         raise AppError("The speech-to-text engine failed.", code="stt_failed", status=502)
     if _filters(app):
@@ -682,8 +707,8 @@ async def _stream(
     streaming = caps.realtime or engine
     extra = {"hint": hint.strip()} if hint and hint.strip() else {}
     try:
-        await _cap(svc, app, s, sess, usd_per_ms * cap_ms)
         await svc.models.check(app, f"stt:{engine}", [*extra.values()], unread=True)
+        held = await _cap(svc, app, s, sess, usd_per_ms * cap_ms, cap_ms / 1000 + HOLD_TTL)
         service = make_stt(streaming, language=language, sample_rate=rate, **extra)
     except AppError as e:
         await ws.send_json({"type": "error", "code": e.code, "message": e.message})
@@ -747,8 +772,8 @@ async def _stream(
     idle_at = loop.time() + st.transcribe_stream_idle_seconds
     user = s.claims.console_user
     check_at = loop.time() + USER_CHECK_SECONDS
-    await ws.send_json({"type": "ready", "engine": engine})
     try:
+        await ws.send_json({"type": "ready", "engine": engine})
         while True:
             now = loop.time()
             if now >= deadline:
@@ -759,7 +784,7 @@ async def _stream(
                 break
             if user and now >= check_at:
                 check_at = now + USER_CHECK_SECONDS
-                if not await svc.auth.user_active(user):
+                if not await svc.auth.console_alive(user):
                     ended = "expired"
                     break
             try:
@@ -803,6 +828,7 @@ async def _stream(
                 _record(svc, s, sess, agent, "stt", engine, audio_ms=ms,
                         cost_micro_usd=round(usd_per_ms * ms * 1e6))
             )  # fmt: skip
+        await asyncio.shield(svc.engine.holds.give(s.who, held))
     with contextlib.suppress(Exception):
         if ended is not None:
             code, message = _ENDS[ended]
