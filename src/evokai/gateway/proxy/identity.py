@@ -71,6 +71,8 @@ log = logging.getLogger("evokai.gateway.proxy")
 
 BINDING_DAYS = 30
 """A binding expires this many days after it was last used."""
+ORG_DAYS = 14
+"""Days an organisation counts after the provider last named it, whatever use is made of the key."""
 TOUCH_SECONDS = 600
 """A binding's ``last_seen`` is written at most this often."""
 RECENT_SECONDS = 900
@@ -646,6 +648,7 @@ class IdentityBook:
                         email=email,
                         account_id=account_id,
                         org_id=org_id,
+                        org_at=now if org_id is not None else None,
                         first_seen=now,
                         last_seen=now,
                         expires_at=now + timedelta(days=BINDING_DAYS),
@@ -654,10 +657,11 @@ class IdentityBook:
             else:
                 row.email = email or row.email
                 row.account_id = account_id or row.account_id
-                row.org_id = org_id if org_id is not None else row.org_id
+                if org_id is not None:
+                    row.org_id, row.org_at = org_id, now
                 row.last_seen = now
                 row.expires_at = now + timedelta(days=BINDING_DAYS)
-                b = Binding(digest, provider, row.email, row.account_id, row.org_id)
+                b = Binding(digest, provider, row.email, row.account_id, _member(row))
         self._hits.set(digest, b)
         self._misses.pop(digest)
         self._touched.set(digest, True)
@@ -679,7 +683,7 @@ class IdentityBook:
             row = await s.get(m.ProxyIdentity, digest)
             found = None
             if row is not None and _aware(row.expires_at) > utcnow():
-                found = Binding(digest, row.provider, row.email, row.account_id, row.org_id)
+                found = Binding(digest, row.provider, row.email, row.account_id, _member(row))
         if found is None:
             self._misses.set(digest, True)
             return None
@@ -828,6 +832,17 @@ class IdentityBook:
                 sa.delete(m.ProxyIdentity).where(m.ProxyIdentity.expires_at < (now or utcnow()))
             )
             return int(getattr(r, "rowcount", 0) or 0)
+
+
+def _member(row: m.ProxyIdentity) -> str | None:
+    """The organisation of a binding, while the provider named it lately.
+
+    Returns:
+        It, or None once nobody knows whether the account is still there.
+    """
+    if row.org_at is None or utcnow() - _aware(row.org_at) > timedelta(days=ORG_DAYS):
+        return None
+    return row.org_id
 
 
 def _aware(t: datetime) -> datetime:

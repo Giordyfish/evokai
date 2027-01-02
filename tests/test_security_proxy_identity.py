@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,8 @@ import pytest
 import websockets
 from starlette.responses import JSONResponse
 
+from evokai.core.util import utcnow
+from evokai.db import models as m
 from evokai.gateway.proxy import identity
 from evokai.gateway.proxy.adapters import Answer
 from evokai.gateway.proxy.identity import IdentityBook, Key
@@ -241,3 +244,20 @@ async def test_a_binding_of_nothing_new_keeps_what_was_known(env: Env) -> None:
     await book.bind(key, None, "1", "a")
     assert (await book.bind(key, fx.EMAIL, None, None)).org_id == "a"
     assert (await book.bind(key, None, None, "")).org_id == ""
+
+
+async def test_an_organisation_counts_only_while_the_provider_names_it(env: Env) -> None:
+    key = Key("github", "token", "x")
+    await IdentityBook(env.svc.db).bind(key, fx.EMAIL, "1", "a")
+    async with env.svc.db.session() as s:
+        row = await s.get(m.ProxyIdentity, key.digest)
+        assert row is not None
+        row.org_at = utcnow() - timedelta(days=identity.ORG_DAYS + 1)
+    book = IdentityBook(env.svc.db)
+    found = await book.lookup(key)
+    assert found is not None and (found.email, found.org_id) == (fx.EMAIL, None)
+    # An answer that says nothing of organisations does not make it younger; one that names it does.
+    assert (await book.bind(key, fx.EMAIL, None, None)).org_id is None
+    assert (await book.bind(key, fx.EMAIL, None, "a")).org_id == "a"
+    found = await IdentityBook(env.svc.db).lookup(key)
+    assert found is not None and found.org_id == "a"

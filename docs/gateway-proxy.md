@@ -231,7 +231,7 @@ own: a person cannot claim a colleague's account by writing the colleague's id.
   request names it.
 
 Only a digest of each key is stored (`evokai_gateway_proxy_identities`) with the e-mail, account and organisation,
-and an expiry 30 days after its last use. The e-mail maps to a gateway person: give each person their work e-mail
+and an expiry 30 days after its last use (its organisation counts for 14 days after the provider last named it, whatever the use). The e-mail maps to a gateway person: give each person their work e-mail
 (`POST /v1/admin/gateways/{id}/people` with `{label, email}`; one live key per e-mail across every gateway). A person
 whose label is their e-mail is found too. A person just added is recognised within 30 seconds.
 
