@@ -36,6 +36,7 @@ from evokai.gateway import ending
 from evokai.identity import directory, made_keys, sso
 from evokai.identity.directory_store import user_of
 from evokai.privacy import Who, revoke_sessions
+from evokai.shared_pages import policy as pages
 
 log = logging.getLogger("evokai.directory")
 
@@ -120,6 +121,35 @@ def verified_email(claims: dict[str, Any]) -> str | None:
     if claims.get("email_verified") is not True or not isinstance(email, str):
         return None
     return email.strip().lower()[:320] or None
+
+
+async def vouched_email(svc: Any, user: m.ConsoleUser | None) -> str | None:
+    """The address of a console user as somebody vouches for it.
+
+    Returns:
+        The one the provider verified, the one the company's directory has for them, or the one
+        the provider gave when the deployment says it trusts those; None for an address anybody
+        could have written.
+    """
+    if user is None:
+        return None
+    if user.verified_email:
+        return user.verified_email
+    row = await svc.store.directory.user(user.directory_id) if user.directory_id else None
+    if row is not None and row.email:
+        return row.email
+    cfg, _ = await sso.configured(svc.store, svc.settings, svc.keyring)
+    return user.email or None if cfg is not None and cfg.unverified_email else None
+
+
+async def console_ids(svc: Any, user: m.ConsoleUser) -> frozenset[str]:
+    """Who a console user is, to compare with who asked (``evokai.guard.approvers``).
+
+    Returns:
+        Their ids, hashed. An address nobody vouches for is an id like any other: it can show
+        that two people are the same one, never that they are not.
+    """
+    return svc.approvals.identities.of(user.sub, user.email, email=await vouched_email(svc, user))
 
 
 # Signing in
@@ -239,6 +269,23 @@ async def entry(svc: Any, user: m.ConsoleUser) -> tuple[str, bool]:
     return "open", kept
 
 
+async def roles_gone(svc: Any, claims: dict[str, Any]) -> None:
+    """Somebody the provider vouches for signed in and has no role any more.
+
+    The roles of their last sign-in also hold where they are not there to sign in: what they
+    share, what they approve from a channel. The last way into the console keeps its own.
+
+    Args:
+        svc: Services.
+        claims: The verified ID token's.
+    """
+    user = await svc.store.console_users.by_subject(str(claims["iss"]), str(claims["sub"]))
+    if user is None or not user.roles or (_owns(user) and not await _way_in(svc, {user.id})):
+        return
+    await svc.store.console_users.no_roles(user.id)
+    await svc.auth.forget_user(user.id)
+
+
 async def signed_in(svc: Any, user: m.ConsoleUser, row: m.DirectoryUser | None) -> None:
     """Remember which person of the directory a console user is, once they signed in."""
     if row is not None and user.directory_id != row.id:
@@ -288,9 +335,24 @@ async def follow(svc: Any, row: m.DirectoryUser) -> dict[str, Any]:
         for user in users:
             await end_console(svc, user.id)
     out |= _noted((await made_keys.of(store, sorted(mine))).values())
+    await _off_pages(svc, row)
     out["keysRevoked"] = sum([await ending.revoke(svc, k) for k in keys])
     await svc.auth.forget_cached_keys()  # also what each instance knew of their e-mail
     return out
+
+
+async def _off_pages(svc: Any, row: m.DirectoryUser) -> None:
+    """End a person's visits to the pages shared with who signs in.
+
+    A deleted person's addresses are gone: their visits end with their cookie, within hours.
+    """
+    emails = sorted(user_of(row).addresses()) if row.deleted_at is None else []
+    for page in await svc.store.shared_pages.with_sign_in() if emails else ():
+        for email in emails:
+            visitor = pages.subject(page.id, email)
+            who = Who(page.application_id, visitor)
+            await revoke_sessions(svc.store, who, svc.keyring.hash_key)
+            await svc.auth.forget_revocation(page.application_id, visitor)
 
 
 def _noted(made: Iterable[made_keys.Made]) -> dict[str, Any]:
@@ -309,7 +371,7 @@ async def _keys(svc: Any, row: m.DirectoryUser) -> list[m.ApiKey]:
     """
     found = {k.id: k for k in await svc.store.directory.keys_of(row.id)}
     for email in sorted(user_of(row).addresses()) if row.deleted_at is None else ():
-        for key in await svc.store.applications.gateway_keys_by_email(email):
+        for key in await svc.store.applications.gateway_keys_at(email):
             if key.directory_id is None:
                 await svc.store.directory.link_key(key.id, row.id)
                 found[key.id] = key
@@ -335,7 +397,17 @@ async def end_console(svc: Any, user_id: str) -> None:
     """End a console user's logins, and the conversations and turns that run with them."""
     await svc.auth.forget_user(user_id)
     tried = json.loads(await svc.shared.get(_opened_at(user_id)) or "[]")
-    subject = delegation.login_subject("sso", user_id, None)
+    await end_login(svc, delegation.login_subject("sso", user_id, None), tried)
+
+
+async def end_login(svc: Any, subject: str, tried: list[str] | None = None) -> None:
+    """End what a console login began in the assistant: its sessions and the running turns.
+
+    Args:
+        svc: Services.
+        subject: The login's (``delegation.login_subject``).
+        tried: Other conversations it opened, to stop too.
+    """
     s = m.Session
     async with svc.store.db.session() as db:
         q = sa.select(s.id, s.application_id).where(s.subject == subject)
@@ -343,7 +415,7 @@ async def end_console(svc: Any, user_id: str) -> None:
     for app_id in {r.application_id for r in rows}:
         await revoke_sessions(svc.store, Who(app_id, subject), svc.keyring.hash_key)
         await svc.auth.forget_revocation(app_id, subject)
-    await svc.turns.stop([*(r.id for r in rows), *tried], "revoked")
+    await svc.turns.stop([*(r.id for r in rows), *(tried or [])], "revoked")
 
 
 async def settle(svc: Any) -> None:
@@ -357,6 +429,57 @@ async def settle(svc: Any) -> None:
 
 
 # Gateway people
+
+
+async def free(svc: Any, email: str | None, but: str | None = None) -> None:
+    """Refuse an address that is another live gateway key's, as its e-mail or as its label.
+
+    Args:
+        svc: Services.
+        email: The address (``address_of``).
+        but: The key that is changed.
+
+    Raises:
+        Conflict: Somebody has it, on this gateway or another (``email_taken``).
+    """
+    if email and any(k.id != but for k in await svc.store.applications.gateway_keys_at(email)):
+        raise Conflict(
+            "This e-mail already has a live gateway key: a person belongs to one gateway.",
+            code="email_taken",
+        )
+
+
+async def still_free(svc: Any, key_id: str, email: str | None) -> None:
+    """After a key was stored with an address: of two stored together, only the first stays.
+
+    The other one is revoked, and refused as ``free`` does.
+    """
+    if not email:
+        return
+    first = next(iter(await svc.store.applications.gateway_keys_at(email)), None)
+    if first is None or first.id == key_id:
+        return
+    if (key := await svc.store.applications.key(key_id)) is not None:
+        await ending.revoke(svc, key)
+    await free(svc, email, key_id)
+
+
+async def may_move(svc: Any, key: m.ApiKey, email: str | None) -> None:
+    """Refuse to hand the key of somebody the directory knows to somebody it does not.
+
+    Who had it still holds its secret, and the directory would no longer say when they leave.
+
+    Raises:
+        Conflict: The new address is nobody's in the directory (``other_person``).
+    """
+    if key.directory_id is None or not email:
+        return
+    if await svc.store.directory.known((), email, svc.keyring.hash_key) is None:
+        raise Conflict(
+            "This key belongs to a person of the company's directory, and the directory does not "
+            "know the new e-mail. Make a new key for who has it.",
+            code="other_person",
+        )
 
 
 async def may_join(svc: Any, email: str | None) -> None:
@@ -390,6 +513,9 @@ async def joined(svc: Any, key_id: str, email: str | None) -> None:
         if (key := await svc.store.applications.key(key_id)) is not None:
             await ending.revoke(svc, key)
         raise Conflict("The company's directory deactivated this person.", code="left")
+    key = await svc.store.applications.key(key_id)
+    if key is not None and key.directory and key.directory_id != (row.id if row else None):
+        await svc.store.applications.place_key(key_id, None)  # the groups of who had it before
     await svc.store.directory.link_key(key_id, row.id if row is not None else None)
     if row is not None:
         await share_groups(svc, user_ids=[row.id])
@@ -438,9 +564,16 @@ async def _groups_now(svc: Any, key: m.ApiKey) -> list[str] | None:
         Them; None when the gateway is not there any more.
     """
     gw = await svc.store.applications.get(key.application_id)
-    if gw is None:
-        return None
-    rows = await svc.store.directory.groups_of(key.directory_id)
+    return None if gw is None else await groups_for(svc, gw, key.directory_id)
+
+
+async def groups_for(svc: Any, gw: m.Application, user_id: str | None) -> list[str]:
+    """The groups of a person of the directory that count on a gateway (``_groups_now``).
+
+    Returns:
+        Them.
+    """
+    rows = await svc.store.directory.groups_of(user_id)
     taken = await svc.store.directory.ids_like([r.name for r in rows])
     names = []
     for r in rows:

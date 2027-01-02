@@ -117,7 +117,7 @@ tool that only reads, or a call with certain arguments, wait for the person like
 or refuses it:
 
 ```yaml
-- action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*)
+- action: crm_get_customer      # the tool: a whole-value pattern, * any characters, ? one (crm_*); several with commas
   argument: customer_code       # optional: the argument the value is matched against (dots reach inside objects)
   resource: "VIP-*"             # a whole-value pattern over it; * (the default) is every call of the tool
   effect: ask                   # ask, manager, refuse, or default
@@ -352,9 +352,9 @@ of each tool is approved at a time. A list of tools is reused for up to five min
 - **Spotlighting** (`content.py`): delimiting with a boundary that is a keyed hash of the conversation (stable, so the
   history and its prompt cache do not change between steps; unknown to an attacker); marker-like text inside the
   content is defused. Datamarking (rewriting every space) is not used: it degrades the reading of JSON tool output.
-- **Personal data** (`pii.py`): codice fiscale (check letter, omocodia), partita IVA (checksum), IBAN (mod 97, any
+- **Personal data** (`pii.py`): codice fiscale (check letter, omocodia), partita IVA (checksum, and the tax office that gave it or a word that says so), IBAN (mod 97, any
   country), e-mail, phones (Italian mobile, landline with a
-  separator, international; not the end of a date or of a time, nor the number of a run or a process), payment cards (Luhn and an issuer prefix), and the application's
+  separator, international; not the end of a date or of a time, nor the number of a run, a size, a cell among numbers or a piece of a path), payment cards (Luhn, an issuer prefix and its length), and the application's
   [own identifiers](#application-identifiers). Tokens are `[CODICE_FISCALE_3f9a1c]`: a keyed hash of the value per
   conversation, stable across turns. Masks are `[CODICE_FISCALE]`. Identifiers and secrets are read as the text reads
   (`written.py`): after an escaped line end, tab or `\uXXXX` in JSON, or in JSON inside JSON, a value is found like
@@ -818,6 +818,8 @@ In a gateway the first two follow `input.unread`, in every message of the reques
 - **What is painted is gone**: a painted copy is a new file, without the metadata, the comments, the colour profile or the
   points beneath. A picture with see-through points is sent on white, as it was read. A phone's photo with more pictures
   behind it (MPO: a depth map, a second lens) is sent as a new file with the first one only.
+- **What a picture says of itself does not go**: one with nothing to cover keeps its points, and loses the place, the
+  camera, the author, the comments and the small copy inside its file. A photo taken sideways is sent upright.
 - **Codes are covered by their shape**: one letter read wrong breaks the check digits of an IBAN or a tax code, so in a
   picture what looks like one is covered even when it does not add up.
 - **What is remembered** is where the findings are, not the text, in the memory of the process, so a picture is read once in a

@@ -154,6 +154,7 @@ class Seen:
     path: str
     headers: dict[str, str]
     body: bytes
+    query: str = ""
 
 
 @dataclass
@@ -191,6 +192,7 @@ class FakeUpstream:
                     request.url.path,
                     dict(request.headers),
                     body,
+                    request.url.query,
                 )
             )
             return body

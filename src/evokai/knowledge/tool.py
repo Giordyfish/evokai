@@ -71,25 +71,37 @@ def _defuse(text: str) -> str:
     return re.sub(r"(?m)^@@", " @@", text)
 
 
+def passage_text(f: Found) -> str:
+    """A passage with its document's title and its place above it.
+
+    Whoever wrote the document wrote those too: they are scanned and marked with the passage.
+
+    Returns:
+        The text.
+    """
+    from evokai.knowledge.service import location_label
+
+    where = location_label(f.location())
+    title = f.document.title or f.document.source
+    head = " ".join((title + (f" ({where})" if where else "")).split())
+    return f"{head}\n\n{f.chunk.text}"
+
+
 def format_results(query: str, found: Sequence[tuple[int, Found, str]]) -> str:
     """The tool result: numbered passages, each in its source block.
 
     Args:
         query: The question searched.
-        found: (number, passage, its text as scanned by the guard).
+        found: (number, passage, its ``passage_text`` as scanned by the guard).
 
     Returns:
         The text for the model.
     """
     if not found:
         return f'No passage of the knowledge bases matches "{query}". Say so; do not guess.'
-    from evokai.knowledge.service import location_label
-
     out = [f'Passages for "{query}". Cite each one you use with its number, like [{found[0][0]}].']
     for n, f, text in found:
-        where = location_label(f.location())
-        title = f.document.title or f.document.source
-        out.append(f"[{n}] {title}" + (f" ({where})" if where else ""))
+        out.append(f"[{n}]")
         out.append(f"@@source {f.source}\n{_defuse(text)}\n@@end")
     return "\n".join(out)
 
@@ -126,8 +138,11 @@ def mark_sources(text: str, mark: Callable[[str, str], str]) -> str:
         mark: (passage, source) to the text the model gets (spotlighted, or as is).
 
     Returns:
-        The result without its block lines.
+        The result without its block lines; one without blocks is marked whole (another tool may
+        have this one's name).
     """
+    if not _BLOCK.search(text):
+        return mark(text, f"tool:{TOOL_NAME}") if text else text
     return _BLOCK.sub(lambda mt: mark(mt.group(2), mt.group(1)), text)
 
 

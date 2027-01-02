@@ -52,6 +52,10 @@ IDLE = 300.0
 LAG = timedelta(seconds=10)
 """Events newer than this are left for the next look: they may still be being written."""
 LEASE = timedelta(seconds=90)
+AT_ONCE = 8
+"""Alerts sent at the same time."""
+SEND_SECONDS = 20.0
+"""What one alert may take, from the connection to the end of the answer."""
 RETRIES = (1, 5, 15, 60, 180, 360, 720)
 """Minutes to wait after each failed delivery; after the last one it is given up."""
 KEEP = timedelta(days=90)
@@ -360,8 +364,17 @@ class SecurityAlerts:
             for i, at, lease in rows
             if _aware(at) <= now and (lease is None or _aware(lease) <= now)
         ]
-        for ident in due:
-            await self._deliver(ident, now)
+        # One slow or broken address keeps nobody else's alerts waiting.
+        places = asyncio.Semaphore(AT_ONCE)
+
+        async def one(ident: str) -> None:
+            async with places:
+                try:
+                    await self._deliver(ident, now)
+                except Exception as e:
+                    log.warning("security_alert_failed", extra={"error": type(e).__name__})
+
+        await asyncio.gather(*(one(ident) for ident in due))
         return bool(rows)
 
     async def _deliver(self, ident: str, now: datetime) -> None:
@@ -384,7 +397,12 @@ class SecurityAlerts:
             app = await s.get(m.Application, alert.application_id) if alert is not None else None
         if row is None or alert is None or app is None:
             return
-        result = await self.send(app, row.kind, row.place, self.payload(app, alert), alert)
+        result: dict[str, Any]
+        try:
+            async with asyncio.timeout(SEND_SECONDS):
+                result = await self.send(app, row.kind, row.place, self.payload(app, alert), alert)
+        except Exception as e:
+            result = {"ok": False, "status": type(e).__name__, "final": False}
         values: dict[str, Any] = {"lease_until": None, "last_status": result["status"][:120]}
         if result["ok"]:
             values |= {"state": "sent", "sent_at": now}

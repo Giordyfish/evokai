@@ -26,7 +26,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
-from evokai.gateway import drawn, masking, wire
+from evokai.gateway import drawn, marks, masking, wire
 
 CLAUDE_PATH = re.compile(r"^/claudeai-rpc/[^/]+/(\w+)$")
 GEMINI_HOST = "geminiweb-pa.clients6.google.com"
@@ -76,7 +76,7 @@ class Message:
         def visit(where: str, text: str) -> str:
             return text if where.startswith(self.skipped) else change(text)
 
-        reader = wire.Reader(visit)
+        reader = wire.Reader(visit, request=True)
         self._new = reader.body(self._data, "application/proto")
         return reader
 
@@ -170,8 +170,12 @@ def claude_refusal(body: bytes, text: str) -> bytes:
     message = inside(body, 2) or b""
     # The numbers, the text, the model, its settings, the time zone and the language; 5 and 53 are
     # the numbers of the messages before it, 18, 54 and 59 say what the page did (an edit).
-    message = keep(message, frozenset({1, 2, 3, 5, 7, 8, 12, 13, 18, 53, 54, 59}))
-    return put(put(body, (2,), message), (2, 3), text.encode())
+    message = keep(message, frozenset({1, 2, 5, 7, 8, 12, 13, 18, 53, 54, 59}))
+    said = text.encode()
+    message += wire._write_varint(3 << 3 | 2) + wire._write_varint(len(said)) + said
+    # A field written twice is read as its last one, or as both together: there is one of each.
+    others = b"".join(body[s:e] for n, s, _, e in wire.fields(body) or () if n != 2)
+    return others + wire._write_varint(2 << 3 | 2) + wire._write_varint(len(message)) + message
 
 
 class GeminiForm:
@@ -245,17 +249,19 @@ class Shown(wire.Reader):
     and the first text has the mark.
     """
 
-    def __init__(self, values: Any, due: str = "") -> None:
+    def __init__(self, values: Any, due: str = "", said: Any = None) -> None:
         """Start an answer.
 
         Args:
             values: Placeholder to value, with what else is remembered (``desktop.chats.Values``).
             due: Where the mark of the next answer waits, when the message did not name it.
+            said: What the policy takes out of an answer (``actions.Said``), if anything.
         """
         super().__init__(lambda _where, text: self._other(text))
         self.values = values
         self.due = due
-        self.ch = masking.Channels(values, lock=values.lock)
+        self.said = said
+        self.ch = masking.Channels(values, said, lock=values.lock)
         self._roles: dict[str, int] = {}
         self._groups: dict[str, str] = {}
         self._texts: dict[str, str] = {}
@@ -267,12 +273,18 @@ class Shown(wire.Reader):
         self._ended = True
 
     def _other(self, text: str) -> str:
+        locks = marks.Locks()
         if self._drawing:  # code, the name of a language, a link
-            return masking.restore(text if self._ended else text[: masking.held(text)], self.values)
+            text = self._clean(text)
+            text = text if self._ended else text[: masking.held(text)]
+            return masking.restore_said(text, self.values, locks, lock=False)
         if self.values.own(text, escape=False) != text:
             return self.mine(text)
         sent = self.values.wrote(text)
-        return masking.restore(text, self.values) if sent is None else sent
+        return masking.restore_said(text, self.values, locks, lock=False) if sent is None else sent
+
+    def _clean(self, text: str) -> str:
+        return text if self.said is None else self.said.whole(text)
 
     # The person's own words, and the answers
 
@@ -297,8 +309,12 @@ class Shown(wire.Reader):
             What the page shows.
         """
         self.ch.lock = self.values.lock  # the page may have opened this answer long before
-        cut = len(text) if ended else masking.held(text)
+        if self.said is not None:
+            self.said.forget(part)
         self.ch.flush(part)
+        if self.said is not None:  # what is added later goes on from here (``_added``)
+            text = self.said.push(part, text) + (self.said.flush(part) if ended else "")
+        cut = len(text) if ended else masking.held(text)
         new = self.ch.whole(part, text[:cut])
         if cut < len(text):
             self.ch._held[part] = text[cut:]
@@ -318,7 +334,9 @@ class Shown(wire.Reader):
 
     def _message(self, data: bytes, where: str, depth: int) -> bytes | None:
         if self._drawing and where.endswith(".2"):
-            said = drawn.message(data, self.values, lock=self.values.lock, ended=self._ended)
+            said = drawn.message(
+                data, self.values, lock=self.values.lock, ended=self._ended, clean=self._clean
+            )
             if said is not None:
                 return said
         found = wire.fields(data)
@@ -436,7 +454,7 @@ class Shown(wire.Reader):
             The same object when nothing in it changed.
         """
         if self._drawing and where.endswith("/1"):
-            said = drawn.listed(value, self.values, lock=self.values.lock)
+            said = drawn.listed(value, self.values, lock=self.values.lock, clean=self._clean)
             if said is not None:
                 return said
         match value:
@@ -479,6 +497,7 @@ class _Direct:
         self.reader = reader
 
     def push(self, data: bytes, read: Callable[[wire.Reader, bytes], bytes]) -> list[bytes]:
+        self.reader.renew()
         try:
             return [read(self.reader, data)]
         except wire.Unreadable:

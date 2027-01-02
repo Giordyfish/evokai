@@ -7,10 +7,11 @@ configuration with a secret in clear is refused.
 from __future__ import annotations
 
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from evokai.connectors.base import plaintext_secrets
+from evokai.connectors.base import env_refusal, granted_to, plaintext_secrets
 from evokai.core.errors import BadRequest
 from evokai.environments import Environment
 from evokai.mailbox.smtp import SmtpOutbound
@@ -204,7 +205,7 @@ class TeamsConfig(_Channel):
     service_url_hosts: list[str] = Field(
         default_factory=lambda: ["smba.trafficmanager.net", "*.botframework.com"], max_length=20
     )
-    """Hosts replies may be posted to (the activity's serviceUrl must be one of them)."""
+    """Hosts replies may be posted to, among the Bot Connector's (``evokai.channels.teams``)."""
     approvals: TeamsPlace | None = None
     """Where the calls a rule sends to a manager are decided (None: only in the console and through
     the API)."""
@@ -222,7 +223,7 @@ class SlackConfig(_Channel):
     team_id: str | None = Field(default=None, max_length=40)
     """The workspace allowed to write (None: any workspace the app is installed in)."""
     api_url: str = Field(default="https://slack.com/api", max_length=200)
-    """Slack's Web API (changed only for tests)."""
+    """Slack's Web API (another address is refused, but on a development machine)."""
     approvals: str | None = Field(default=None, pattern=r"^[CG][A-Z0-9]{5,20}$")
     """The id of the Slack channel where the calls a rule sends to a manager are decided (None:
     only in the console and through the API). The app needs ``users:read.email`` to know who
@@ -262,6 +263,70 @@ def validate(kind: str, config: dict[str, Any] | None) -> Any:
         raise BadRequest(
             f"The {kind} channel's configuration is not valid: {problems}.", code="channel"
         ) from e
+
+
+def destinations(cfg: Any) -> set[tuple[str, str | None]]:
+    """Where a channel sends the value of each environment variable it names, or what it signs.
+
+    Returns:
+        (variable, host): None for a variable that stays here or only goes to the provider
+        itself (Slack, Microsoft), whose address no configuration chooses.
+    """
+    out: set[tuple[str, str | None]] = {(n, None) for n in env_names(cfg)}
+    for server in (getattr(cfg, "imap", None), getattr(cfg, "smtp", None)):
+        if server is not None:
+            out |= {(n, server.host.lower()) for n in env_names(server)}
+    if cfg.mapping.webhook_secret_env and cfg.mapping.webhook_url:
+        host = (urlsplit(cfg.mapping.webhook_url).hostname or "").lower()
+        out.add((cfg.mapping.webhook_secret_env, host))
+    sent = {n for n, host in out if host is not None}
+    return {(n, host) for n, host in out if host is not None or n not in sent}
+
+
+def check_secrets(
+    cfg: Any,
+    allow: list[str],
+    application: str,
+    *,
+    before: Any = None,
+    elsewhere: frozenset[str] = frozenset(),
+    saving: bool = False,
+) -> None:
+    """Refuse a channel that would use an environment variable for something it is not for.
+
+    The value of a variable that goes to a server the configuration chooses (a mail server, the
+    mapping webhook) must be one the deployment's operator listed. One that only goes to Slack or
+    Microsoft may be any that is not reserved, as long as no other application uses it, or the
+    operator listed it for this one. What a stored channel already sends somewhere stays.
+
+    Args:
+        cfg: The channel's configuration.
+        allow: ``EVOKAI_CONNECTOR_SECRET_ENVS``.
+        application: The application's slug.
+        before: The configuration stored now, when it is being changed.
+        elsewhere: The variables other applications' configurations name.
+        saving: Whether it comes from the admin API (a stored one is only held to the list).
+
+    Raises:
+        BadRequest: With every refused name and why (``connector_env``).
+    """
+    known = destinations(before) if before is not None else set()
+    problems = []
+    for name, host in sorted(destinations(cfg), key=str):
+        new = saving and (name, host) not in known
+        why = env_refusal(
+            name, allow, listed_only=new and host is not None, application=application, host=host
+        )
+        if why is None and new and name in elsewhere and not granted_to(name, allow, application):
+            why = f"{name} is not listed for this application"
+        if why:
+            problems.append(why)
+    if problems:
+        raise BadRequest(
+            "; ".join(problems) + ". The operator lists the variables channels may send in "
+            f"EVOKAI_CONNECTOR_SECRET_ENVS, such as NAME@{application}.",
+            code="connector_env",
+        )
 
 
 def env_names(config: Any) -> list[str]:

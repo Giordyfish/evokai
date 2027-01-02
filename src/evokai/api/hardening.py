@@ -11,6 +11,10 @@ One pure ASGI middleware (it never buffers a streamed answer):
   allows, never with cookies (no ``Access-Control-Allow-Credentials``: session tokens travel in
   ``Authorization``); each application's own origin list is still checked on every request
   (``api.deps.session``);
+- **an unknown sender's body**: a route reads and parses its body before it checks the key, so a
+  body grows past ``OPEN_LIMIT`` only once the request's key, token or console sign-in was found
+  good (``api.vouch``), and has ``OPEN_SECONDS`` to arrive until then. The routes that check
+  first and read after (``CHECKS_FIRST``) take theirs as they are, within a total for all of them;
 - **body size**: requests larger than the limit get 413 before the route reads them, from
   ``Content-Length`` and while a chunked body is read (the session API takes less than the server
   API, whose runs carry attachments). A chat message may carry the files a person attaches
@@ -23,9 +27,12 @@ One pure ASGI middleware (it never buffers a streamed answer):
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -50,6 +57,20 @@ DOOR_LIMIT = 1_000_000
 """Bytes: a call of a shared tool (its arguments take at most 100,000 characters)."""
 GATEWAY_LIMIT = 32_000_000
 """Bytes: a request through a gateway (the Anthropic Messages API takes up to 32 MB)."""
+PROVIDERS = re.compile(r"/gw/(anthropic|openai|mistral|google)/")
+"""The gateway's own addresses for the AI providers: the key is checked before the body is read."""
+COMPUTER_LIMIT = 1_000_000
+"""Bytes: what a person's computer sends to its gateway (activity, its MCP servers, a text)."""
+OPEN_LIMIT = 256_000
+"""Bytes: a request whose sender nobody vouched for yet."""
+OPEN_SECONDS = 60
+"""How long such a body may take to arrive."""
+OPEN_TOTAL = 64_000_000
+"""Bytes past ``OPEN_LIMIT`` that the requests of ``CHECKS_FIRST`` may hold together."""
+CHECKS_FIRST = re.compile(r"/scim/|/v1/(channels|workflow-hooks)/|/mcp/")
+"""Routes that read their body themselves, and where the sender is not known by one of the keys of
+``api.vouch``: a provider's signature, a directory's token, a door's own sign-in."""
+DOCUMENTS = re.compile(r"/v1/admin/knowledge/[^/]+/documents")
 UPLOAD_LIMIT = 200_000_000
 """Bytes: a knowledge document upload (the service applies ``EVOKAI_KNOWLEDGE_MAX_FILE_MB``)."""
 CORS_HEADERS = "authorization, content-type, accept, last-event-id, x-correlation-id"
@@ -59,6 +80,25 @@ CORS_METHODS = "GET, POST, PATCH, DELETE, OPTIONS"
 OriginsFn = Callable[[], Awaitable[set[str]]]
 TakesFilesFn = Callable[[str | None], Awaitable[bool]]
 """Whether a chat request may carry attachments, from its ``Authorization`` header."""
+VouchedFn = Callable[[dict[str, str]], Awaitable[bool]]
+"""Whether a request's key, token or sign-in is a live one, from its headers."""
+
+
+@dataclass
+class _Body:
+    """What is known of a request's body while it arrives."""
+
+    limit: int
+    known: bool
+    """Its sender was vouched for, or the route checks the key before it reads."""
+    until: float
+    size: int = 0
+    held: int = 0
+    whole: bool = False
+    refused: tuple[int, str, str] | None = None
+    """The status, the code and the words of the refusal."""
+    started: bool = False
+    answered: bool = False
 
 
 class Hardening:
@@ -73,6 +113,7 @@ class Hardening:
         attachments_mb: int = 0,
         takes_files: TakesFilesFn | None = None,
         transcribe_bytes: int = 0,
+        vouched: VouchedFn | None = None,
     ) -> None:
         """Wrap the application.
 
@@ -88,6 +129,8 @@ class Hardening:
                 (``session_routes.takes_attachments``); without it a chat keeps the session limit.
             transcribe_bytes: The largest recording ``POST /v1/session/transcribe`` takes
                 (``EVOKAI_TRANSCRIBE_MAX_BYTES``); the route checks it again as it reads.
+            vouched: Whether a request's sender is known (``api.vouch.vouched``); without it
+                nobody is, and no body grows past ``OPEN_LIMIT``.
         """
         self.app = app
         self.chat_limit = max(SESSION_BODY_LIMIT, attachments_mb * 1_000_000 * 4 // 3 + CHAT_EXTRA)
@@ -95,6 +138,8 @@ class Hardening:
         self.origins = origins
         self.takes_files = takes_files
         self.transcribe_limit = max(SESSION_BODY_LIMIT, transcribe_bytes)
+        self.vouched = vouched
+        self.held = 0
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Handle a request."""
@@ -125,37 +170,64 @@ class Hardening:
             limit = self.transcribe_limit
         elif path in {f"{self.base}{p}" for p in SMALL_BODY_PATHS}:
             limit = SMALL_BODY_LIMIT
-        if path.startswith(f"{self.base}/v1/admin/knowledge/") and path.endswith("/documents"):
+        own = path.removeprefix(self.base)
+        if scope.get("method") == "POST" and DOCUMENTS.fullmatch(own):
             limit = UPLOAD_LIMIT
         elif path == f"{self.base}/mcp/data":
             limit = DOOR_LIMIT
         elif path.startswith((f"{self.base}/oauth/", f"{self.base}/data/")):
             limit = SMALL_BODY_LIMIT
         elif path.startswith(f"{self.base}/gw/"):
-            limit = GATEWAY_LIMIT
+            limit = GATEWAY_LIMIT if PROVIDERS.match(own) else COMPUTER_LIMIT
         if length and length.isdigit() and int(length) > limit:
-            await _too_large(send, https)
+            await _refuse(send, https, 413, "too_large", "Request too large.")
             return
-        received = {"n": 0, "over": False, "answered": False}
+        checks_first = CHECKS_FIRST.match(own) is not None
+        body = _Body(
+            limit=limit,
+            # The providers' addresses check the key before they read.
+            known=PROVIDERS.match(own) is not None,
+            until=time.monotonic() + OPEN_SECONDS,
+        )
+        end: Message = {"type": "http.request", "body": b"", "more_body": False}
 
         async def counted() -> Message:
-            if received["over"]:
-                return {"type": "http.request", "body": b"", "more_body": False}
-            message = await receive()
+            if body.refused is not None:
+                return end
+            if body.whole or body.known:
+                message = await receive()
+            else:
+                try:
+                    message = await asyncio.wait_for(receive(), body.until - time.monotonic())
+                except TimeoutError:
+                    body.refused = 408, "timeout", "The request took too long to arrive."
+                    return end
             if message["type"] == "http.request":
-                received["n"] += len(message.get("body", b""))
-                if received["n"] > limit:
-                    # End the body here: whatever the route answers, the client gets 413.
-                    received["over"] = True
-                    return {"type": "http.request", "body": b"", "more_body": False}
-            return message
+                size = len(message.get("body", b""))
+                body.size += size
+                body.whole = not message.get("more_body", False)
+                if body.size > body.limit:
+                    body.refused = 413, "too_large", "Request too large."
+                elif body.size > OPEN_LIMIT and not body.known:
+                    if checks_first:
+                        body.held += size
+                        self.held += size
+                        if self.held > OPEN_TOTAL:
+                            body.refused = 503, "busy", "Too many large requests. Try again."
+                    elif self.vouched is not None and await self.vouched(headers):
+                        body.known = True
+                    else:
+                        body.refused = 413, "too_large", "Request too large."
+            # End a refused body here: whatever the route answers, the client gets the refusal.
+            return message if body.refused is None else end
 
         async def send_hardened(message: Message) -> None:
-            if received["over"]:
-                if not received["answered"]:
-                    received["answered"] = True
-                    await _too_large(send, https)
+            if body.refused is not None and not body.started:
+                if not body.answered:
+                    body.answered = True
+                    await _refuse(send, https, *body.refused)
                 return
+            body.started = True
             if message["type"] == "http.response.start":
                 h = list(message.get("headers", []))
                 names = {k.lower() for k, _ in h}
@@ -167,7 +239,10 @@ class Hardening:
                 message["headers"] = h
             await send(message)
 
-        await self.app(scope, counted, send_hardened)
+        try:
+            await self.app(scope, counted, send_hardened)
+        finally:
+            self.held -= body.held
 
     async def _chat_limit(self, authorization: str | None) -> int:
         """The body limit of a chat message larger than the session limit, or of unknown length.
@@ -224,14 +299,14 @@ def _security_headers(
     return out
 
 
-async def _too_large(send: Send, https: bool) -> None:
-    body = json.dumps({"error": "too_large", "message": "Request too large."}).encode()
+async def _refuse(send: Send, https: bool, status: int, code: str, said: str) -> None:
+    body = json.dumps({"error": code, "message": said}).encode()
     headers = [
         (b"content-type", b"application/json"),
         (b"content-length", str(len(body)).encode()),
         *_security_headers(False, https, None),
     ]
-    await send({"type": "http.response.start", "status": 413, "headers": headers})
+    await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})
 
 
@@ -266,9 +341,10 @@ class OwnHost:
     in ``Host``. It is refused whatever it asks.
     """
 
-    def __init__(self, app: ASGIApp, *, port: int) -> None:
+    def __init__(self, app: ASGIApp, *, port: int, vouched: VouchedFn) -> None:
         """Wrap the application."""
         self.app = app
+        self.vouched = vouched
         self.hosts = {f"{h}:{port}".encode() for h in ("127.0.0.1", "localhost")}
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -283,10 +359,13 @@ class OwnHost:
                 await send({"type": "http.response.start", "status": 421, "headers": headers})
                 await send({"type": "http.response.body", "body": b"Not this computer."})
                 return
-            # When a tool was last served: an update waits for a quiet moment.
+            # When a tool was last served: an update waits for a quiet moment. Anybody can call
+            # this address: only a request with a key or a session of its own says it is not.
             own = ("/v1/console", "/v1/desktop", "/admin")
             if "app" in scope and not any(p in scope["path"] for p in own):
-                scope["app"].state.used_at = time.monotonic()
+                headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope["headers"]}
+                if await self.vouched(headers):
+                    scope["app"].state.used_at = time.monotonic()
         await self.app(scope, receive, send)
 
 

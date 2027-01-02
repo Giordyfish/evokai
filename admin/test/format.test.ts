@@ -40,3 +40,11 @@ test('times without an offset are UTC', async () => {
   expect(toDate('2026-11-14T10:00:00').toISOString()).toBe('2026-11-14T10:00:00.000Z')
   expect(toDate('2026-11-14T10:00:00+00:00').toISOString()).toBe('2026-11-14T10:00:00.000Z')
 })
+
+test('a text somebody else wrote is no formula in the exported file', () => {
+  const out = csv([['=HYPERLINK("https://e.example")', '+1+1', '-2+3', '@SUM(A1)', '\tx'], [-5, '-5', '+39', 'a=b', '2027-01-02']])
+  const [first = '', second = ''] = out.split('\n')
+  expect(first.startsWith(`"'=HYPERLINK`)).toBe(true)
+  expect(first).toContain(`,'+1+1,'-2+3,'@SUM(A1),'\t`)
+  expect(second).toBe('-5,-5,+39,a=b,2027-01-02')
+})

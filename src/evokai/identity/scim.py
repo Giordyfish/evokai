@@ -34,6 +34,8 @@ PAGE = 100
 MAX_TEXT = 300
 MAX_OPERATIONS = 1_000
 MAX_MEMBERS = 20_000
+MAX_CHANGES = 100_000
+"""Members a group change may name in all its operations."""
 
 
 class ScimError(Exception):
@@ -421,12 +423,15 @@ def _group_step(out: GroupChange, s: Operation) -> None:
             out.remove -= set(ids)
             out.add = list(dict.fromkeys([*out.add, *ids]))
         elif s.op == "remove" and (s.filter or s.value is not None):  # an empty list: nobody
-            out.remove |= set(ids)
-            out.add = [i for i in out.add if i not in ids]
+            gone = set(ids)
+            out.remove |= gone
+            out.add = [i for i in out.add if i not in gone]
         elif s.op == "replace" and s.filter:
             raise ScimError(400, "Members are added, removed or replaced whole.", "invalidPath")
         else:  # everybody goes, or everybody is replaced
             out.replaced, out.add, out.remove = True, ids, set()
+        if len(out.add) + len(out.remove) > MAX_CHANGES:
+            raise ScimError(400, f"At most {MAX_CHANGES} members in a request.", "tooMany")
 
 
 # Filters

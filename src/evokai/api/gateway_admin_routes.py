@@ -13,7 +13,7 @@ too, through the same path. See ``docs/gateway.md``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Annotated, Any, Literal, get_args
 
@@ -512,22 +512,27 @@ class NewPerson(BaseModel):
 async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict[str, Any]:
     """Give a person their personal gateway key (operators). The key is shown only now.
 
+    What an owner set for a person goes with them: a new key at the same address has the rules
+    and the profiles of their last one. Where owners set rules for single people, a key without an
+    address could be anybody's, so an owner makes it. An e-mail (or a label that is one) that has
+    a live key already, on this gateway or another, is refused (409, ``email_taken``).
+
     Returns:
         id, label, email, key.
 
     Raises:
-        Conflict: The e-mail already has a live key, on this gateway or another.
+        BadRequest: An operator gives no address on a gateway with rules for single people.
     """
     email = body.email.strip().lower() if body.email else None
-    if email and any(
-        k.email == email for k in await svc.store.applications.gateway_keys_by_email(email)
-    ):
-        raise Conflict(
-            "This e-mail already has a live gateway key: a person belongs to one gateway.",
-            code="email_taken",
-        )
     address = provisioning.address_of(body.label, email)
+    await provisioning.free(svc, address)
     await provisioning.may_join(svc, address)
+    if address is None and a.role != "owner" and await _rules_people(svc, a.gateway):
+        raise BadRequest(
+            "This gateway has rules for single people: give this person's work e-mail.",
+            code="email_needed",
+        )
+    last = await _last_key(svc, a.gateway.id, address) if address else None
     key = generate_gateway_key()
     key_id = await svc.store.applications.add_key(
         a.gateway.id,
@@ -538,6 +543,9 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
         email,
         author=made_keys.author_of(a.login),
     )
+    await provisioning.still_free(svc, key_id, address)
+    if last is not None:
+        await _same_rules(svc, a, last, key_id)
     await audit.record(
         request,
         a.login,
@@ -549,6 +557,60 @@ async def add_person(body: NewPerson, svc: Svc, a: Gw, request: Request) -> dict
     if address:
         await provisioning.joined(svc, key_id, address)
     return {"id": key_id, "label": body.label.strip(), "email": email, "key": key.value}
+
+
+async def _rules_people(svc: Services, gw: m.Application) -> bool:
+    """Whether owners set something for single people of a gateway.
+
+    Returns:
+        True with rules of a person's own, or a profile given by hand.
+    """
+    if any(p.people for p in profiles.of(gw.gateway)):
+        return True
+    return any(k.rules for k in await _people(svc, gw.id))
+
+
+async def _last_key(svc: Services, gateway_id: str, address: str) -> m.ApiKey | None:
+    """The key a person had here last.
+
+    Returns:
+        It, or None when they had none.
+    """
+    found = await svc.store.applications.gateway_keys_at(address, gateway_id=gateway_id, live=False)
+    return found[-1] if found else None
+
+
+async def _same_rules(svc: Services, a: Access, last: m.ApiKey, key_id: str) -> None:
+    """Give a person's new key what an owner set for their last one."""
+    if last.rules:
+        await svc.store.applications.rule_key(key_id, last.rules)
+    gw = await svc.store.applications.get(a.gateway.id) or a.gateway
+    if any(last.id in p.people for p in profiles.of(gw.gateway)):
+        settings = dict(gw.gateway or {})
+        settings[profiles.SETTING] = [
+            {**r, "people": [*r["people"], key_id]}
+            if isinstance(r, dict) and last.id in (r.get("people") or [])
+            else r
+            for r in settings[profiles.SETTING]
+        ]
+        await svc.store.applications.update(gw.id, by=a.login.actor, gateway=settings)
+        svc.gateway.forget(gw.id)
+    await svc.auth.forget_cached_keys()
+
+
+async def _other_profiles(svc: Services, gw: m.Application, key: m.ApiKey, address: str) -> bool:
+    """Whether the company's directory would give a key other profiles at another address.
+
+    Returns:
+        True when it would.
+    """
+    row = await svc.store.directory.known((), address, svc.keyring.hash_key)
+    if row is None or row.id == key.directory_id:
+        return False
+    who = GatewayPerson.of(key)
+    groups = await provisioning.groups_for(svc, gw, row.id)
+    now = [p.id for p in profiles.mine(gw.gateway, who)]
+    return now != [p.id for p in profiles.mine(gw.gateway, replace(who, groups=tuple(groups)))]
 
 
 class PersonChange(BaseModel):
@@ -570,15 +632,17 @@ async def change_person(
 ) -> dict[str, Any]:
     """Change a person's name, work e-mail or rules; their key stays the same.
 
-    Operators change the name and the e-mail, owners the rules (a part of the policy).
+    Operators change the name and the e-mail, owners the rules (a part of the policy), and an
+    address that would give the key other profiles (``role``). Refused with 409: an e-mail (or a
+    label that is one) with another live key, on this gateway or another (``email_taken``), and one
+    the company's directory does not know on the key of somebody it knows (``other_person``).
 
     Returns:
         id, label, email, rules.
 
     Raises:
         NotFound: Unknown or revoked key.
-        Conflict: The e-mail already has another live key, on this gateway or another.
-        Forbidden: An operator changing the rules.
+        Forbidden: An operator changing the rules, or the profiles by the address.
     """
     if body.rules is not None and a.role != "owner":
         raise Forbidden("Only the gateway's owners change its rules.", code="role")
@@ -594,17 +658,18 @@ async def change_person(
     email = row.email
     if body.email is not None:
         email = body.email.strip().lower() or None
-    if email and email != row.email:
-        taken = await svc.store.applications.gateway_keys_by_email(email)
-        if any(k.id != row.id and k.email == email for k in taken):
-            raise Conflict(
-                "This e-mail already has a live gateway key: a person belongs to one gateway.",
-                code="email_taken",
-            )
     address = provisioning.address_of(label, email)
     moved = address != provisioning.address_of(row.label, row.email)
     if moved:
+        await provisioning.free(svc, address, row.id)
         await provisioning.may_join(svc, address)
+        await provisioning.may_move(svc, row, address)
+        if address and a.role != "owner" and await _other_profiles(svc, a.gateway, row, address):
+            raise Forbidden(
+                "With this e-mail the key would get other profiles: only the gateway's owners "
+                "change them.",
+                code="role",
+            )
     await svc.store.applications.update_key(row.id, label=label, email=email)
     if moved and address:  # without an address they stay who they were: their leaving still counts
         await provisioning.joined(svc, row.id, address)
@@ -737,7 +802,7 @@ async def _person(svc: Services, a: Access, body: PersonRequest) -> gateway_priv
     ids = svc.approvals.identities
     p.totals = {
         *(ids.of_person(None, k) for k in p.key_ids),
-        *(ids.of_person(email, "") for email in p.emails),
+        *(ids.of_person(email, "") for email in (p.emails if p.whole else ())),
     }
     return p
 

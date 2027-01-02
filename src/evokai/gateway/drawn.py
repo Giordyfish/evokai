@@ -13,7 +13,7 @@ style ``{1: {5: 1 italic, 2 bold, 3 code}}`` or ``{2: link}``, and places count 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from typing import Any
 
 from evokai.gateway import marks, masking, wire
@@ -74,6 +74,11 @@ def restored(
             continue
         start = _units(text[: m.start()])
         locks.see(text[at : m.start()])
+        if locks.sends():  # the address of another site: a click would take the value there
+            locks.see(m[0])
+            out.append(text[at : m.end()])
+            at = m.end()
+            continue
         locked = lock and not any(a <= start < b for a, b in bare)
         new = (locks.before() if locked else "") + value
         locks.see(marks.JOIN)
@@ -126,7 +131,14 @@ def _emphasis(style: bytes) -> bool:
     ) in _EMPHASIS
 
 
-def message(data: bytes, values: Mapping[str, str], *, lock: bool, ended: bool) -> bytes | None:
+def message(
+    data: bytes,
+    values: Mapping[str, str],
+    *,
+    lock: bool,
+    ended: bool,
+    clean: Callable[[str], str] = str,
+) -> bytes | None:
     """A paragraph with the values back.
 
     Args:
@@ -134,6 +146,7 @@ def message(data: bytes, values: Mapping[str, str], *, lock: bool, ended: bool) 
         values: Placeholder to value.
         lock: Whether they have a lock.
         ended: Whether nothing is added to it.
+        clean: What the policy takes out of a text.
 
     Returns:
         Its bytes, or None when it is not a paragraph.
@@ -146,6 +159,15 @@ def message(data: bytes, values: Mapping[str, str], *, lock: bool, ended: bool) 
         old = texts[0].decode("utf-8")
     except UnicodeDecodeError:
         return None
+    spans: list[str] = []
+    reader = wire.Reader(lambda _where, text: spans.append(text) or text)
+    for name, _, value, end in found:
+        if name == 4:
+            reader.body(data[value:end], "application/proto")
+    if (left := clean(old)) != old or any(clean(t) != t for t in spans):
+        # Something goes: the styles go with it, as their places and their links no longer hold.
+        new = restored(left, [], values, lock=lock, ended=ended)[0].encode("utf-8", "surrogatepass")
+        return b"".join(_field(3, new) if n == 3 else data[s:e] for n, s, _, e in found if n != 4)
     bare = []
     for name, _, value, end in found:
         if name == 4:
@@ -198,7 +220,16 @@ def _place(value: Any) -> bool:
     return value is None or (isinstance(value, int) and not isinstance(value, bool))
 
 
-def listed(value: Any, values: Mapping[str, str], *, lock: bool) -> Any:
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    for one in value if isinstance(value, list) else ():
+        yield from _strings(one)
+
+
+def listed(
+    value: Any, values: Mapping[str, str], *, lock: bool, clean: Callable[[str], str] = str
+) -> Any:
     """:func:`message` for a paragraph in JSON.
 
     Returns:
@@ -212,6 +243,8 @@ def listed(value: Any, values: Mapping[str, str], *, lock: bool) -> Any:
     spans = more[0] if more and isinstance(more[0], list) else []
     if not all(isinstance(s, list) and len(s) > 1 and _place(s[0]) and _place(s[1]) for s in spans):
         return None
+    if (left := clean(old)) != old or any(clean(t) != t for t in _strings(spans)):
+        return [first, level, restored(left, [], values, lock=lock, ended=True)[0]]
     bare = [(s[0] or 0, s[1] or 0) for s in spans if not _listed_emphasis(s)]
     new, moved = restored(old, bare, values, lock=lock, ended=True)
     if new == old:

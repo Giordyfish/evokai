@@ -60,11 +60,30 @@ _PLACE = frozenset(
 
 _HEADER = re.compile(
     r"(?im)^([^\S\n]*(?:(?:proxy-)?authorization|(?:set-)?cookie|x-[\w-]*(?:key|token|secret))\s*:\s*)"
-    r"\S.*$"
+    r"(\S.*)$"
 )
-_QUOTED_HEADER = re.compile(_HEADER.pattern.replace(r"\S.*$", r"[^\s\"][^\"\r\n]*"))
+_QUOTED_HEADER = re.compile(_HEADER.pattern.replace(r"(\S.*)$", r"([^\s\"][^\"\r\n]*)"))
 """The same in a string: its value ends where the string does."""
-_QUERY = re.compile(r"([?&;]([\w.-]+)=)[^&#\s\"']+")
+_QUERY = re.compile(r"([?&;]([\w.-]+)=)[^&#\s\"'$`();|<>{}]+")
+"""A value ends where a shell would begin something else: that part is for the person to read."""
+_PAIR = r"[^\s=;,|<>()$`]+(?:=(?:\"[^\"\r\n$`]*\"|(?!\")[^\s;,|<>()$`]*))?"
+_PLAIN = re.compile(
+    rf"(?:[A-Za-z][\w-]{{0,30}}[ \t]+)?{_PAIR}(?:[ \t]*[;,][ \t]*{_PAIR})*[ \t]*;?\s*"
+)
+"""What a header holds: a scheme and a token, or pairs (a cookie's, a digest's)."""
+_TOKENLIKE = re.compile(r"(?<![\w/.:-])(?=[\w.~+=%-]*\d)(?=[\w.~+=%-]*[A-Za-z])[\w.~+=%-]{16,}")
+
+
+def _header(value: str, mark: str) -> str:
+    """The value of a header on a card.
+
+    Anything can be written after ``Cookie:``, a command too: what does not read as a header's value
+    is shown, without the words that look like a key, or whoever approves would not see it.
+
+    Returns:
+        The mark, or the text with its keys taken out.
+    """
+    return mark if _PLAIN.fullmatch(value) else _TOKENLIKE.sub(mark, value)
 
 
 def _words(name: str) -> list[str]:
@@ -137,18 +156,24 @@ def hide(
         A copy.
     """
     if isinstance(value, dict):
-        named = next(
-            (value[k] for k in ("name", "key", "header", "field") if isinstance(value.get(k), str)),
-            "",
-        )
+        named = [
+            value[k] for k in ("name", "key", "header", "field") if isinstance(value.get(k), str)
+        ]
+        again: dict[str, int] = {}
         out: dict[str, Any] = {}
         for key, v in value.items():
             name = str(key)
             shown = text(name) if text else name
-            while shown in out:
-                shown += "'"
+            if shown in out:
+                first = shown
+                while shown in out:
+                    again[first] = again.get(first, 1) + 1
+                    shown = f"{first} ({again[first]})"
             secret = is_credential(name, inside) or (
-                name in ("value", "values", "content") and is_credential(named, inside)
+                name in ("value", "values", "content")
+                and any(is_credential(n, inside) for n in named)
+                # A file may be called «access token»: its text is shown, a single word is not.
+                and not (name == "content" and isinstance(v, str) and len(v.split()) > 1)
             )
             if secret and not (_is_plural(name) and _is_number(v)):
                 out[shown] = _blank(v, mark)
@@ -176,7 +201,7 @@ def _blank(value: Any, mark: str) -> Any:
 
 def _headers(text: str) -> tuple[list[Span], list[Span]]:
     found = _QUOTED_HEADER.finditer(text)
-    return [Span(m.end(1), m.end(), "header", "") for m in found], []
+    return [Span(m.end(1), m.end(), "header", "") for m in found if _PLAIN.fullmatch(m[2])], []
 
 
 def _hide_text(
@@ -193,6 +218,6 @@ def _hide_text(
                 value = json.dumps(clean, ensure_ascii=False)
     if ways := escaped(value):
         value = pii.replace(value, gather(value, ways, _headers)[0], lambda _span: mark)
-    value = _HEADER.sub(lambda m: m[1] + mark, value)
+    value = _HEADER.sub(lambda m: m[1] + _header(m[2], mark), value)
     value = _QUERY.sub(lambda m: m[1] + mark if is_credential(m[2]) else m[0], value)
     return text(value).replace(MARK, mark) if text else value

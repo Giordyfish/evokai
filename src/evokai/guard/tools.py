@@ -14,17 +14,32 @@ import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
 
-from evokai.core import schemas
+from evokai.core import schemas, webhost
 from evokai.guard.config import ToolSettings
 from evokai.guard.content import host_allowed
 
 log = logging.getLogger("evokai.guard")
 
-_URL = re.compile(r"^(?:https?|ftp|wss?)://", re.I)
-_HOSTLIKE = re.compile(r"^(?:www\.[^\s/]+|(?:[a-z0-9-]+\.)+[a-z]{2,24}(?::\d+)?/)", re.I)
-"""A host without a scheme: www.example.com, or example.com/path (not a file name)."""
+_ADDRESS = re.compile(
+    r"(?:https?|wss?|ftp):[^\s\"'<>)\]]+|\b[a-z][a-z0-9+.-]{1,20}://[^\s\"'<>)\]]+", re.I
+)
+"""An address with its scheme, wherever it is in a text."""
+_HOSTLIKE = re.compile(
+    r"(?:www\.[^\s/]+|[\\/]{2}[^\s/\\]+"
+    r"|(?:[\w-]+\.)+[a-z]{2,24}\.?(?::\d+(?![\w.])|[/?#\\])"
+    r"|(?:\d{1,3}\.){3}\d{1,3}(?![\w.])|\[[0-9a-f:.]{2,45}\]|localhost\b)",
+    re.I,
+)
+"""A value that is a host without a scheme: ``www.example.com``, ``example.com/path``,
+``example.com:8080``, ``//example.com``, an IP address (not a file name)."""
+_A_HOST = re.compile(r"(?=[^\s/@]+\Z).+?\..")
+_NAMES_A_HOST = re.compile(
+    r"(?:^|_)(?:url|uri|href|link|host|hostname|domain|endpoint|server|site|webhook|proxy|origin"
+    r"|base_url|callback)s?(?:$|_)"
+)
+"""Arguments whose value is an address even when it reads as a file's name."""
+_CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
 def matches(name: str, patterns: list[str] | None) -> bool:
@@ -44,6 +59,8 @@ class ToolDecision:
     rule: str = ""
     reason: str = ""
     """English text for the model (and the event)."""
+    about: str = ""
+    """The reason without the call's values, for the event; empty when ``reason`` has none."""
 
 
 ALLOW = ToolDecision(True)
@@ -87,12 +104,20 @@ def check_args(args: dict[str, Any], schema: dict[str, Any] | None) -> ToolDecis
         return ALLOW
     if not errors:
         return ALLOW
-    detail = "; ".join(f"{'/'.join(map(str, e.path)) or '(root)'}: {e.message}" for e in errors[:5])
-    return ToolDecision(False, "invalid_args", f"invalid arguments ({detail[:400]})")
+    places = [("/".join(map(str, e.path)) or "(root)", e) for e in errors[:5]]
+    detail = "; ".join(f"{at}: {e.message}" for at, e in places)
+    about = "; ".join(f"{at}: {e.validator}" for at, e in places)
+    return ToolDecision(
+        False, "invalid_args", f"invalid arguments ({detail[:400]})", about=about[:400]
+    )
 
 
-def addresses(value: Any) -> list[str]:
-    """Every string in the arguments that is a network address.
+def addresses(value: Any, name: str = "") -> list[str]:
+    """Every network address in the arguments, those inside a longer text too.
+
+    Args:
+        value: The arguments, or one of them.
+        name: The argument it is the value of.
 
     Returns:
         The addresses.
@@ -100,19 +125,29 @@ def addresses(value: Any) -> list[str]:
     out: list[str] = []
     if isinstance(value, str):
         v = value.strip()
-        if _URL.match(v) or _HOSTLIKE.match(v):
+        found = [m[0] for m in _ADDRESS.finditer(v)]
+        if not (found and v.startswith(found[0])) and (
+            _HOSTLIKE.match(v)
+            or (
+                _A_HOST.match(v)
+                and _NAMES_A_HOST.search(_CAMEL.sub("_", name).lower().replace("-", "_"))
+            )
+        ):
             out.append(v)
+        out += found
     elif isinstance(value, list):
         for x in value:
-            out += addresses(x)
+            out += addresses(x, name)
     elif isinstance(value, dict):
-        for x in value.values():
-            out += addresses(x)
+        for k, x in value.items():
+            out += addresses(x, str(k))
     return out
 
 
 def check_egress(name: str, args: dict[str, Any], settings: ToolSettings) -> ToolDecision:
     """Addresses in a call's arguments must be in the egress allow-list (when one is set).
+
+    An address that two programs would read differently is refused like a host not in the list.
 
     Returns:
         The decision.
@@ -121,7 +156,7 @@ def check_egress(name: str, args: dict[str, Any], settings: ToolSettings) -> Too
     if allow is None or not matches(name, settings.egress_tools or ["*"]):
         return ALLOW
     for addr in addresses(args):
-        host = urlsplit(addr if "://" in addr else f"https://{addr}").hostname or ""
+        host = "" if webhost.odd(addr) else webhost.host_of(addr)
         if not host_allowed(host, allow):
             return ToolDecision(False, "egress", f"the address {host or addr[:60]} is not allowed")
     return ALLOW

@@ -41,7 +41,7 @@ from evokai.desktop.pictures import Pictures
 from evokai.desktop.tools import Door, ToolError, tools
 from evokai.desktop.unblock import Unblocking
 from evokai.desktop.window import Window, call_soon
-from evokai.desktop.words import Own
+from evokai.desktop.words import YOURS, Own
 from evokai.gateway import ai_services, force, rules, supervisor
 from evokai.gateway.actions import AGENT_CONTROLS
 from evokai.gateway.ai_services import AiBlocks, Blocks
@@ -142,6 +142,7 @@ class Desktop:
     """What the chats hid, from one start to the next."""
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     _resume: asyncio.Task[None] | None = None
+    _reading: asyncio.Task[None] | None = None
     _pac: str = NOTHING
     _run: str = field(default_factory=lambda: secrets.token_hex(8))
     _networked: bool = False
@@ -197,6 +198,7 @@ class Desktop:
         if until is not None and until != 0 and until <= time.time():
             await self._save(paused_until=None)
         await self.apply()
+        self._reading = asyncio.create_task(self.words.follow())
 
     async def look(self, chosen: preferences.Preferences) -> None:
         """Follow what the person has just chosen in the console: the language and the theme."""
@@ -211,6 +213,8 @@ class Desktop:
         """Put the tools back as they were; what cannot be put back is logged."""
         if self._resume is not None:
             self._resume.cancel()
+        if self._reading is not None:
+            self._reading.cancel()
         await self.company.stop()
         await self.judge.stop()
         self.fetching.stop = True
@@ -736,6 +740,24 @@ class Desktop:
             values = self.chats.proxy.values
             await asyncio.to_thread(self.kept.rewrite, dict(values), list(values.mine))
 
+    async def leave_mine(self, *, on: bool) -> None:
+        """Leave the person's own e-mail and name as they are in Claude Code, or hide them.
+
+        Args:
+            on: Leave them: Claude Code's provider has them already.
+        """
+        self.company.deciding()
+        await self._save(**{YOURS: on})
+        await self.words.hold(await self._gateway())
+
+    async def chosen(self, name: str) -> Any:
+        """One of the person's choices.
+
+        Returns:
+            It, or None when they never made it.
+        """
+        return (await self._chosen()).get(name)
+
     def pac(self) -> str:
         """The PAC file the apps of this computer read.
 
@@ -1235,8 +1257,8 @@ class Desktop:
         Returns:
             paused, pausedUntil, tools (id, name, choice, state, problem), chats (on, running,
             problem, keeps, onedrive, tools), ais (the AI services blocked: ``Others.view``), hide,
-            rules, words (hide, never), pictures, decide, company (who decides instead of the
-            person, if any).
+            rules, words (hide, never), yours (on, values), pictures, decide, company (who decides
+            instead of the person, if any).
         """
         state = await self._state()
         until = state.get("paused_until")
@@ -1299,6 +1321,7 @@ class Desktop:
             "hide": hide,
             "rules": await self.ruled(),
             "words": self.words.view(),
+            "yours": await self.words.own(),
             "pictures": await self.pictures.view(),
             "decide": decide,
             "company": await self.company.view(await self._gateway()),

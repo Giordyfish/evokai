@@ -52,6 +52,7 @@ class Tokens:
         Returns:
             The ids, and one (start, end) per id: an empty one for a special token.
         """
+        text = _whole(text)
         enc = self._tokenizer.encode(text)
         if not self._compiled:
             return enc.ids, enc.offsets
@@ -72,6 +73,7 @@ class Tokens:
         Returns:
             The windows, in order; at least one.
         """
+        text = _whole(text)
         ids = self._tokenizer.encode(text).ids
         bare = self._tokenizer.encode(text, add_special_tokens=False).ids
         before, after = _around(ids, bare)
@@ -82,6 +84,18 @@ class Tokens:
             if at + room >= len(bare):
                 break
         return out
+
+
+_HALF = re.compile(r"[\ud800-\udfff]")
+
+
+def _whole(text: str) -> str:
+    """A text without halves of characters, which no tokenizer takes: the positions stay.
+
+    Returns:
+        The text.
+    """
+    return text if text.isascii() else _HALF.sub("\ufffd", text)
 
 
 def _around(ids: list[int], bare: list[int]) -> tuple[list[int], list[int]]:

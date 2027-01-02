@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from functools import cache
 
 import re2
+import regex
 
 from evokai.guard import pii, source
 from evokai.guard import secrets as guard_secrets
@@ -42,12 +43,15 @@ def _compile(pattern: str | bytes) -> re2._Regexp:
     return re2.compile(pattern.encode() if isinstance(pattern, str) else pattern, _OPTIONS)
 
 
-# Secrets: the guard's rules. Only the AWS secret key's lookahead needs another spelling.
+# Secrets: the guard's rules. What looks around a match needs another spelling.
 
 _SECRET_SPELLING = {
-    "aws_secret_key": (
-        r"(?i)aws.{0,20}?(?:secret|private).{0,20}?[:=]\s*['\"]?[A-Za-z0-9/+=]{40}"
-        r"(?:[^A-Za-z0-9/+=]|$)"
+    "aws_secret_key": dict(guard_secrets.RULES)["aws_secret_key"].pattern.replace(
+        "(?![A-Za-z0-9/+=])", "(?:[^A-Za-z0-9/+=]|$)"
+    ),
+    "jwt": r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    guard_secrets.ASSIGNED: dict(guard_secrets.RULES)[guard_secrets.ASSIGNED].pattern.replace(
+        "(?<![A-Za-z0-9])(?:", "(?:^|[^A-Za-z0-9])(", 1
     ),
 }
 SECRET_RULES: tuple[tuple[str, re2._Regexp], ...] = tuple(
@@ -94,8 +98,9 @@ def _secret(rule: str, pattern: re2._Regexp, data: bytes) -> Iterator[tuple[int,
         return
     pos = 0
     while m := pattern.search(data, pos):
-        start, end = m.span()
-        value = m.start(1)
+        # RE2 cannot look back: the character before the name is in the match, not in its group.
+        start, end = m.start(1), m.end()
+        value = m.start(2)
         # What tells is ASCII and close by: a character for each byte keeps the positions.
         near = max(0, value - source.LONGEST)
         around = data[near : value + 2 * source.LONGEST + 2].decode("latin-1")
@@ -142,41 +147,42 @@ class _Detector:
     """Separators a match may be cut back at when its end fails (what backtracking would try)."""
     valid: Callable[[bytes], bool] | None = None
     """The checksum, or the shape a match must also have."""
-    whole: Callable[[bytes], int] | None = None
-    """How much of a match is the value (0: none), when the words after it can join it."""
+    whole: Callable[[bytes, int, int], int] | None = None
+    """How much of a match is the value (0: none), when what comes after it can join it."""
     refused: Callable[[bytes, int, int], bool] | None = None
     """Whether what comes before a match makes it something else."""
 
 
+def _a_sign(data: bytes, at: int) -> bool:
+    """Whether the character at a byte beyond ASCII is no letter (an emoji, a dash, a quote).
+
+    Returns:
+        True when nothing is joined to it.
+    """
+    if data[at] < 0x80:
+        return False
+    start = at
+    while start > max(0, at - 3) and data[start] & 0xC0 == 0x80:
+        start -= 1
+    said = data[start : start + 4].decode("utf-8", "ignore")[:1]
+    return bool(said) and not said.isalnum()
+
+
 def _not_next(chars: frozenset[int]) -> Callable[[bytes, int], bool]:
     def ok(data: bytes, end: int) -> bool:
-        return end >= len(data) or data[end] not in chars
+        return end >= len(data) or data[end] not in chars or _a_sign(data, end)
 
     return ok
 
 
 def _digits_end(data: bytes, end: int) -> bool:
-    # (?![\w/-]|[.,]\d)
+    # (?![\w/-]|\.\d)
     if end >= len(data):
         return True
     c = data[end]
-    if c in _WORD or c in b"/-":
+    if c in b"/-" or (c in _WORD and not _a_sign(data, end)):
         return False
-    return not (c in b".," and end + 1 < len(data) and data[end + 1 : end + 2].isdigit())
-
-
-def _digits_valid(value: bytes) -> bool:
-    raw = value.decode()
-    digits = "".join(ch for ch in raw if ch.isdigit())
-    if len(digits) == 11 and pii.luhn_ok(digits):
-        return True
-    prefixed = raw[:2].upper() == "IT"
-    return bool(
-        13 <= len(digits) <= 19
-        and not prefixed
-        and pii.luhn_ok(digits)
-        and pii._CARD_PREFIX.match(digits)
-    )
+    return not (c in b"." and end + 1 < len(data) and data[end + 1 : end + 2].isdigit())
 
 
 def _digits_type(value: bytes) -> str:
@@ -190,15 +196,39 @@ _NOT_A_PHONE = re.compile(pii.NOT_A_PHONE.encode())
 def _not_a_phone(data: bytes, start: int, end: int) -> bool:
     if not _NOT_A_PHONE.match(data, start):
         return True
-    before = data[max(0, start - 24) : start].decode("latin-1")
-    return pii.run_number(before, data[start:end].decode("latin-1"))
+    before, after = _around(data, start, end)
+    return pii.of_a_program(before, data[start:end].decode("latin-1"), after)
 
 
-def _landline_valid(value: bytes) -> bool:
-    return pii._landline_ok(value.decode())
+def _around(data: bytes, start: int, end: int) -> tuple[str, str]:
+    """The text on each side of a match, as much as the guard looks at.
+
+    Returns:
+        What is before it and what is after it.
+    """
+    before = data[max(0, start - 4 * pii.AROUND) : start].decode("utf-8", "replace")
+    after = data[end : end + 4 * pii.AROUND].decode("utf-8", "replace")
+    return before[-pii.AROUND :], after[: pii.AROUND]
 
 
-def _iban(value: bytes) -> int:
+def _not_of_somebody(data: bytes, start: int, end: int) -> bool:
+    raw = data[start:end]
+    # A long row of numbers is read again at each of its spaces: count first, check after.
+    digits = len(raw) - raw.count(b" ") - raw.count(b"-") - 2 * (raw[0] in b"Ii")
+    if digits != pii.VAT_DIGITS:
+        if digits < pii.CARD_DIGITS or raw[:1].decode("latin-1") in pii.NO_CARD:
+            return True
+        return not pii.card_number(raw.decode("latin-1"))
+    value = raw.decode("latin-1")
+    before, after = _around(data, start, end)
+    return not pii.vat_number(before, value, after)
+
+
+def _landline(data: bytes, start: int, end: int) -> int:
+    return pii.landline_length(data[start:end].decode(), data[end : end + 2].decode("latin-1"))
+
+
+def _iban(data: bytes, start: int, end: int) -> int:
     """The guard's IBAN check: the match, or the longest valid IBAN it starts with.
 
     A following word can join the match (spaces are allowed inside), so it is cut back at each
@@ -207,7 +237,7 @@ def _iban(value: bytes) -> int:
     Returns:
         How long the IBAN is (0: there is none).
     """
-    v = value.decode()
+    v = data[start:end].decode()
     while True:
         if pii.iban_ok(v):
             return len(v)
@@ -238,25 +268,21 @@ DETECTORS: tuple[_Detector, ...] = (
     ),
     _Detector(
         "email",
-        _compile(r"[\w.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}"),
-        _WORD | frozenset(b".+-"),
+        _compile(r"[\pL\pN\pM_.+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}"),
+        # Right after a letter of another script an address may begin: it has 64 at most.
+        _ALNUM | frozenset(b"_.+-"),
         lambda _d, _e: True,
         valid=lambda v: not pii.nobody(v.decode("utf-8", "replace")),
     ),
     _Detector(
         "digits",
-        _compile(r"(?i)(?:IT ?)?\d(?:[ -]?\d){10,18}"),
-        _WORD | frozenset(b".,/-"),
+        _compile(r"(?i)(?:IT ?)?\d(?:[ -]?\d){10,}"),
+        _WORD | frozenset(b"./-"),
         _digits_end,
-        cuts=b" ",
-        valid=_digits_valid,
     ),
     _Detector(
         "phone",
-        _compile(
-            r"(?:(?:\+|00)\d{1,3}[ .-]?\(?\d{1,4}\)?(?:[ .-]?\d){5,11}"
-            r"|3\d{2}[ .-]?\d{3}[ .-]?\d{3,4})"
-        ),
+        _compile(rf"(?:{pii.PHONE_BODY})"),
         _WORD | frozenset(b"+"),
         _not_next(_WORD),
         cuts=b" .-",
@@ -268,7 +294,7 @@ DETECTORS: tuple[_Detector, ...] = (
         _WORD | frozenset(b"+"),
         _not_next(_WORD),
         cuts=b" .-",
-        valid=_landline_valid,
+        whole=_landline,
         refused=_not_a_phone,
     ),
 )
@@ -302,12 +328,45 @@ class _Starts:
         return len(self.data) + 1 if j < 0 else j + 1
 
 
+_DOMAIN = _compile(r"@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
+_MAILBOX = regex.compile(r"[\pL\pN\pM_.+-]{1,65}\Z")
+LOCAL = 64
+"""Characters before the ``@`` of an address."""
+
+
+def _addresses(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
+    """The e-mail addresses, each looked for from its ``@``: a text has few, and many letters.
+
+    Yields:
+        (start, end) byte offsets.
+    """
+    pos, at = 0, data.find(b"@")
+    while at >= 0:
+        near = max(pos, at - 4 * (LOCAL + 1))
+        said = _MAILBOX.search(data[near:at].decode("utf-8", "ignore"))
+        m = _DOMAIN.match(data, at) if said else None
+        if said and m:
+            name = said[0]
+            if len(name) > LOCAL:
+                # Right after a letter of another script one may begin; inside an ASCII name, no.
+                name = name[1:]
+                while name and ord(said[0][-len(name) - 1]) in d.not_before:
+                    name = name[1:]
+            start, pos = at - len(name.encode()), m.end()
+            if name and (d.valid is None or d.valid(data[start:pos])):
+                yield start, pos
+        at = data.find(b"@", max(pos, at + 1))
+
+
 def _matches(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
     """Every match of a detector, with its boundaries and checksum checked, in a linear scan.
 
     Yields:
         (start, end) byte offsets.
     """
+    if d.type == "email":
+        yield from _addresses(d, data)
+        return
     pos, n = 0, len(data)
     starts = _Starts(data, d.not_before)
     while pos <= n:
@@ -315,25 +374,27 @@ def _matches(d: _Detector, data: bytes) -> Iterator[tuple[int, int]]:
         if m is None:
             return
         start, end = m.span()
-        if start > 0 and data[start - 1] in d.not_before:
+        if start > 0 and data[start - 1] in d.not_before and not _a_sign(data, start - 1):
             # No match starts inside the same run: skip to where one could.
             pos = starts.after(start)
             continue
         # The longest end the guard's lookahead allows (what backtracking would settle on).
         hit = next(
-            (e for e in _ends(d, data, start, end) if _ends_ok(d, data, start, end, e)), None
+            (e for e in _ends(d, data, start, end) if _ends_ok(d, data, start, end, e)),
+            None,
         )
         if hit is None:
             pos = starts.after(start)
             continue
+        if d.whole is not None:
+            if not (size := d.whole(data, start, hit)):
+                # «FT23 IT60...»: what comes after may be one. A match is short: still linear.
+                pos = starts.after(start)
+                continue
+            hit = start + size
         if d.refused is not None and d.refused(data, start, hit):
             pos = starts.after(start)
             continue
-        if d.whole is not None:
-            if not (size := d.whole(data[start:hit])):
-                pos = max(hit, start + 1)
-                continue
-            hit = start + size
         if d.valid is None or d.valid(data[start:hit]):
             yield start, hit
         # As ``finditer`` does, the next match starts after this one, valid or not.
@@ -418,11 +479,23 @@ def _pii_spans(
     Returns:
         (start, end, type) byte spans (an allowed value is left out before the limit counts).
     """
+    if (
+        not data.isascii()
+        and (plain := pii.spaced(text := data.decode("utf-8", "surrogatepass"))) != text
+    ):
+        # A no-break space between the digits of a card is a space: found in the plain text, put
+        # back where it is in this one.
+        other = plain.encode("utf-8", "surrogatepass")
+        found = _pii_spans(other, types, limit, allow)
+        chars = _offsets(other, [x for a, b, _ in found for x in (a, b)])
+        back = _offsets(text, list(chars.values()))
+        return [(back[chars[a]], back[chars[b]], kind) for a, b, kind in found]
     allowed = {
         _alike(a.strip().lower().encode("utf-8", "surrogatepass")) for a in allow if a.strip()
     }
     want = set(types) if types is not None else set(pii.PII_TYPES)
     ranked: list[tuple[int, int, int, str]] = []
+    in_uuid = _Ids(data)
     for d in DETECTORS:
         if d.type == "digits":
             if not want & {"partita_iva", "card"}:
@@ -433,39 +506,132 @@ def _pii_spans(
         elif d.type not in want:
             continue
         n = 0
-        for start, end in _matches(d, data):
+        for start, end in _digits(data) if d.type == "digits" else _matches(d, data):
             if allowed and _alike(data[start:end].lower()) in allowed:
                 continue
-            n += 1
             kind = {"digits": _digits_type(data[start:end]), "landline": "phone"}.get(
                 d.type, d.type
             )
-            if kind in want:
-                ranked.append((start, end, 3 if kind == "phone" else 1, kind))
+            if kind not in want or (kind == "phone" and in_uuid(start, end)):
+                continue
+            n += 1
+            ranked.append((start, end, 3 if kind == "phone" else 1, kind))
             if limit is not None and n >= limit:
                 break
-    phones = [r for r in ranked if r[3] == "phone"]
-    if phones:
-        # UUIDs never overlap each other: the one that starts last before a phone is the only one
-        # that could hold it.
-        upto = max(r[1] for r in phones)
-        ids = list(_matches(_UUID, data[: upto + 40]))
-        starts = [a for a, _ in ids]
-
-        def in_uuid(r: tuple[int, int, int, str]) -> bool:
-            i = bisect.bisect_right(starts, r[0]) - 1
-            return i >= 0 and r[1] <= ids[i][1]
-
-        ranked = [r for r in ranked if r[3] != "phone" or not in_uuid(r)]
     ranked.sort(key=lambda r: (r[0], -(r[1] - r[0]), r[2]))
+    return _apart(data, [(a, b, kind) for a, b, _, kind in ranked])
+
+
+_JOINS = b" .-"
+_CHECKED = frozenset({"card", "iban", "partita_iva"})
+
+
+def _apart(data: bytes, found: list[tuple[int, int, str]]) -> list[tuple[int, int, str]]:
+    """Spans without overlaps, in text order, as the guard parts them (``pii._resolve``).
+
+    What runs over the end of the one before it gives its remaining piece.
+
+    Returns:
+        (start, end, type) byte spans.
+    """
     out: list[tuple[int, int, str]] = []
-    last_end = -1
-    for start, end, _, kind in ranked:
-        if start < last_end:
-            continue
+    for start, end, kind in found:
+        if out and start < (upto := out[-1][1]):
+            if end <= upto:
+                continue
+            a, _, before = out[-1]
+            if before == "phone" and kind in _CHECKED:
+                out.pop()
+                if (b := a + len(data[a:start].rstrip(_JOINS))) > a:
+                    out.append((a, b, before))
+            else:
+                start = end - len(data[upto:end].lstrip(_JOINS))
+                while start < end and data[start] & 0xC0 == 0x80:
+                    start += 1
+                if start >= end:
+                    continue
         out.append((start, end, kind))
-        last_end = end
     return out
+
+
+_NUMBERS = next(d.pattern for d in DETECTORS if d.type == "digits")
+_ODD = bytes(2 * (c - 48) % 10 + 2 * (c - 48) // 10 if 48 <= c <= 57 else 0 for c in range(256))
+_ONES = bytes(c - 48 if 48 <= c <= 57 else 0 for c in range(256))
+
+
+def _luhn(digits: bytes) -> bool:
+    return (sum(digits[-1::-2].translate(_ONES)) + sum(digits[-2::-2].translate(_ODD))) % 10 == 0
+
+
+def _digits(data: bytes) -> Iterator[tuple[int, int]]:
+    """The VAT numbers and the cards, in one pass over each row of digits however long it is.
+
+    A value may begin after each space and end before another. The checksum rules out nearly every
+    place at once: what passes is read as the guard reads it.
+
+    Yields:
+        (start, end) byte offsets.
+    """
+    for first, last in _iter(_NUMBERS, data):
+        at = first + (len(row := data[first:last]) - len(row.lstrip(b"ITit ")))
+        parts = [(at + m.start(), at + m.end()) for m in _PART.finditer(data[at:last])]
+        digits = data[at:last].translate(None, b" -")
+        count, upto = [0], first
+        for a, b in parts:
+            count.append(count[-1] + b - a - data.count(b"-", a, b))
+        ends = {n: e for n, (_, e) in zip(count[1:], parts, strict=True)}
+        for n, (start, _) in enumerate(parts):
+            here = count[n]
+            lengths = (VAT,) if digits[here : here + 1] in _NO_CARD else _LENGTHS
+            fit = [x for x in lengths if here + x in ends and _luhn(digits[here : here + x])]
+            if not fit or start < upto:
+                continue
+            if not n and not _before_ok(data, first):
+                if start == first or not _before_ok(data, start):
+                    continue
+            elif not n:
+                start = first  # with its «IT»
+            for x in fit:
+                end = ends[here + x]
+                if _digits_end(data, end) and not _not_of_somebody(data, start, end):
+                    yield start, end
+                    upto = end
+                    break
+
+
+VAT = pii.VAT_DIGITS
+_LENGTHS = (*range(19, pii.CARD_DIGITS - 1, -1), VAT)
+_PART = re.compile(rb"[^ ]+")
+_NO_CARD = frozenset(c.encode() for c in pii.NO_CARD)
+_NOT_BEFORE_DIGITS = _WORD | frozenset(b"./-")
+
+
+def _before_ok(data: bytes, start: int) -> bool:
+    before = data[start - 1 : start]
+    return not before or before[0] not in _NOT_BEFORE_DIGITS or _a_sign(data, start - 1)
+
+
+class _Ids:
+    """The UUIDs of a text, looked for at the first phone."""
+
+    def __init__(self, data: bytes) -> None:
+        """Hold the text."""
+        self.data = data
+        self._ends: list[int] | None = None
+        self._starts: list[int] = []
+
+    def __call__(self, start: int, end: int) -> bool:
+        """Whether a stretch is inside one.
+
+        Returns:
+            True when it is.
+        """
+        if self._ends is None:
+            ids = list(_matches(_UUID, self.data))
+            self._starts, self._ends = [a for a, _ in ids], [b for _, b in ids]
+        # UUIDs never overlap: the one that starts last before it is the only one that could.
+        i = bisect.bisect_right(self._starts, start) - 1
+        return i >= 0 and end <= self._ends[i]
 
 
 _SIGN = re.compile(r"[^\w\x00-\x7f]")
@@ -605,14 +771,7 @@ def _spans(
     if pii_types:
         found += _pii_spans(data, pii_types, None, allow)
     found.sort(key=lambda r: (r[0], -(r[1] - r[0])))
-    out: list[tuple[int, int, str]] = []
-    pos = 0
-    for start, end, rule in found:
-        if start < pos:
-            continue
-        out.append((start, end, rule))
-        pos = end
-    return out
+    return _apart(data, found)
 
 
 def mask(
@@ -670,7 +829,9 @@ def topic(word: str) -> re2._Regexp:
             return _compile("(?i)" + word)
         except re2.error:
             pass
-    return _compile(r"(?i)\b" + re2.escape(word.strip()) + r"\b")
+    # \b of RE2 knows only the ASCII letters.
+    edge = r"(?:%s|[^\pL\pM\pN_])"
+    return _compile("(?i)" + edge % "^" + re2.escape(word.strip()) + edge % "$")
 
 
 def denied_topic(text: str, deny: list[str]) -> str | None:
@@ -681,5 +842,8 @@ def denied_topic(text: str, deny: list[str]) -> str | None:
     """
     if not deny:
         return None
-    data = text.encode("utf-8", "surrogatepass")
-    return next((d for d in deny if d.strip() and topic(d).search(data) is not None), None)
+    ways = [view.text for view, _ in escaped(text, as_is=True)] or [text]
+    every = [t.encode("utf-8", "surrogatepass") for t in ways]
+    return next(
+        (d for d in deny if d.strip() and any(topic(d).search(t) is not None for t in every)), None
+    )

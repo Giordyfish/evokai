@@ -880,6 +880,8 @@ class ProxyIdentity(Base):
     """Lower case."""
     account_id: Mapped[str | None] = mapped_column(sa.String(80))
     org_id: Mapped[str | None] = mapped_column(sa.String(80))
+    org_at: Mapped[datetime | None] = mapped_column(TS)
+    """When the provider last named the organisation: use does not move it."""
     first_seen: Mapped[datetime] = mapped_column(TS, default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(TS, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(TS)

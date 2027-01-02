@@ -74,6 +74,16 @@ def writes(tool_def: ToolDefinition) -> bool:
     return not (isinstance(annotations, dict) and annotations.get("readOnlyHint") is True)
 
 
+def may_wait(st: RunState, tool_def: ToolDefinition) -> bool:
+    """Whether a call of a capability's tool may wait for the person's confirmation.
+
+    Returns:
+        True when it writes, or the tool policy or an ask rule may ask for it.
+    """
+    name = tool_def.name
+    return writes(tool_def) or st.guard.forced_confirmation(name) or st.guard.askable(name)
+
+
 @dataclass
 class _GuardedCapabilityTools(WrapperToolset[RunState]):
     """The agent's toolset, with Evokai's rules on the tools of harness capabilities."""
@@ -82,7 +92,8 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
         """What the tool policy allows of the capabilities' tools; Evokai's own as they are.
 
         A capability's tool is never read-only for Code Mode (``evokai_read_only`` false): it is a
-        normal call, with its confirmation when it writes or an ask rule may ask for it.
+        normal call, with its confirmation when it writes or an ask rule may ask for it. Where
+        nobody can be asked (``RunState.can_confirm``) such a tool is left out.
 
         Returns:
             Name to tool.
@@ -93,7 +104,7 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
         for n, tool in tools.items():
             if not is_capability_tool(st, n):
                 out[n] = tool
-            elif st.guard.offered(n):
+            elif st.guard.offered(n) and (st.can_confirm or not may_wait(st, tool.tool_def)):
                 meta = {**(tool.tool_def.metadata or {}), READ_ONLY: False}
                 out[n] = replace(tool, tool_def=replace(tool.tool_def, metadata=meta))
         return out
@@ -171,8 +182,8 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
             elif (
                 writes(tool.tool_def) or guard.forced_confirmation(name) or asked is not None
             ) and not approved:
-                if st.nested:
-                    # Inside a program nobody can confirm.
+                if st.nested or not st.can_confirm:
+                    # Inside a program, or without the grant, nobody can confirm.
                     ts.set(outcome="blocked", rule=asked.rule if asked else "confirm")
                     out = NEEDS_CONFIRM_TEXT
                 else:
@@ -205,7 +216,8 @@ class _GuardedCapabilityTools(WrapperToolset[RunState]):
                     if ok and st.approvals is not None:
                         await st.approvals.ended(cid, True)
                 if isinstance(out, str):
-                    out = clip(await guard.tool_result(name, out), st.settings.tool_result_chars)
+                    chars = st.settings.tool_result_chars
+                    out = clip(await guard.tool_result(name, out, chars), chars)
                 ts.set(outcome="ok")
             tr.put(ts, result=out if isinstance(out, str) else str(out))
         except ApprovalRequired:

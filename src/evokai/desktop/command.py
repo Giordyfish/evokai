@@ -16,17 +16,20 @@ One instance per person: a lock on a file of the data folder, freed by the syste
 from __future__ import annotations
 
 import argparse
+import asyncio
 import contextlib
 import hmac
 import json
 import logging
 import os
 import secrets
+import socket
 import sys
 import threading
 import time
 import urllib.request
 import webbrowser
+from collections.abc import Callable
 from pathlib import Path
 from typing import IO, Any
 
@@ -162,6 +165,22 @@ def _ready(home: Path, wait: float) -> str | None:
     return None
 
 
+def _tools_back(home: Path) -> list[str]:
+    """Put the tools' settings back as they were.
+
+    Returns:
+        The tools changed.
+    """
+    from evokai.desktop.tools import ToolError, tools
+
+    done = []
+    for tool in tools().values():
+        with contextlib.suppress(ToolError, OSError):
+            if tool.disconnect(home / "backups"):
+                done.append(tool.id)
+    return done
+
+
 def restore(home: Path) -> list[str]:
     """Put the tools' settings, and the computer's network settings, back as they were.
 
@@ -170,13 +189,8 @@ def restore(home: Path) -> list[str]:
     """
     from evokai.desktop.company_skills import Skills
     from evokai.desktop.mcp_servers import Keeper
-    from evokai.desktop.tools import ToolError, tools
 
-    done = []
-    for tool in tools().values():
-        with contextlib.suppress(ToolError, OSError):
-            if tool.disconnect(home / "backups"):
-                done.append(tool.id)
+    done = _tools_back(home)
     Keeper(home).restore()
     with contextlib.suppress(OSError):
         Skills(home).restore()
@@ -185,15 +199,21 @@ def restore(home: Path) -> list[str]:
     return done
 
 
-def _straight(home: Path) -> None:
-    """Let the sessions still open reach their providers with Evokai closed."""
+def _straight(home: Path, hold: socket.socket | None = None) -> Callable[[], None] | None:
+    """Let the sessions still open reach their providers with Evokai closed.
+
+    Returns:
+        What says that ``hold`` is answered no more (``straight.begin``), when one starts now.
+    """
     known = profile.read(home)
     port = known.get("port")
     if not isinstance(port, int):
-        return  # it never ran here
+        return None  # it never ran here
+    if hold is None and straight.at_work(home) == port:
+        return None  # one that left the port to another would leave it to anybody
     upstreams = profile.settings(home, port)
     tunnels = [p for k in ("chats_port", "blocked_port") if isinstance(p := known.get(k), int)]
-    straight.begin(
+    return straight.begin(
         home,
         port,
         {
@@ -201,6 +221,7 @@ def _straight(home: Path) -> None:
             for x in ("anthropic", "openai", "chatgpt", "google", "mistral")
         },
         tunnels,
+        hold,
     )
 
 
@@ -230,14 +251,18 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
         sys.stderr.write("Evokai Desktop is already running.\n")
         window.say("failed", reason="running")
         return 3
+    _tools_back(home)  # left by a power cut: what answers at their address is not known
     leaving = threading.Event()
+    sock: socket.socket | None = None
+    away: list[Callable[[], None]] = []
 
     def leave() -> None:
-        """Have somebody ready to take this port the moment it is free."""
+        """Have somebody ready to answer on this port the moment this service does no more."""
         if not leaving.is_set():
-            leaving.set()
             try:
-                _straight(home)
+                if said := _straight(home, sock if sock and sock.fileno() >= 0 else None):
+                    leaving.set()  # not before: one that stood in until now may still be there
+                    away.append(said)
             except Exception:
                 logging.getLogger("evokai.desktop").exception("sessions_left_without_a_way")
 
@@ -249,7 +274,7 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
         from evokai.observability.logging import setup_logging
 
         # Whoever stands in keeps the open sessions going until this service is about to answer.
-        port, sock = straight.at_work(home), None
+        port = straight.at_work(home)
         if port is None:
             straight.end(home)
             sock = profile.listen(home)
@@ -261,7 +286,21 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
         _migrate(settings)
         app = create_app(settings)
         app.state.window = window
-        server = uvicorn.Server(
+
+        class Server(uvicorn.Server):
+            """One that leaves its port to who comes after it, never free."""
+
+            async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
+                # A session that starts now finds the person's own settings.
+                await asyncio.to_thread(_tools_back, home)
+                await asyncio.to_thread(leave)
+                for one in (*self.servers, *(sockets or [])):
+                    one.close()
+                while away:
+                    away.pop()()
+                await super().shutdown(sockets)
+
+        server = Server(
             uvicorn.Config(
                 app,
                 log_config=None,
@@ -304,16 +343,16 @@ def _serve(home: Path, *, browser: bool, window: Window) -> int:
             # Its own reader: the interpreter's, still waiting at exit, would stop the exit.
             window.listen(open(0, encoding="utf-8", closefd=False), hear, stop)
         threading.Thread(target=announce, daemon=True).start()
-        if sock is None:
+        if sock is None and (sock := straight.take(home, port)) is None:
             straight.end(home)
             sock = profile.bind(port)
         server.run(sockets=[sock])
-        if server.started:
-            leave()
+        leave()
         return 0 if server.started else 1
     except Exception as e:
         logging.getLogger("evokai.desktop").exception("not_started")
         window.say("failed", reason=f"{type(e).__name__}: {e}"[:300])
+        leave()
         if not window.there:
             raise
         return 1

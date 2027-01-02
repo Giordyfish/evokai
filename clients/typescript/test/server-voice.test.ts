@@ -106,6 +106,34 @@ describe('ServerVoiceEngine', () => {
     await engine.stop()
   })
 
+  test('a long call goes on with the refreshed token', async () => {
+    vi.useFakeTimers()
+    try {
+      const { modules } = fakePipecat()
+      const sent: unknown[] = []
+      const Base = modules.PipecatClient
+      modules.PipecatClient = class extends Base {
+        override sendClientMessage(type: string, data?: unknown) {
+          sent.push([type, data])
+        }
+      }
+      let n = 0
+      const getToken = async () => ({ token: `tok${++n}`, expiresAt: Date.now() / 1000 + 300 })
+      const session = new EvokaiSession({ baseUrl: 'https://a.test/agent', getToken, fetch: mockFetch({}).fetch })
+      const engine = new ServerVoiceEngine({ session, loadPipecat: async () => modules, micSound: 'none' })
+      await engine.start()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(sent).toEqual([])
+      await vi.advanceTimersByTimeAsync(240_000)
+      expect(sent).toEqual([['evokai-token', { token: 'tok2' }]])
+      await engine.stop()
+      await vi.advanceTimersByTimeAsync(600_000)
+      expect(sent).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('a failed connection is an error state', async () => {
     const { modules } = fakePipecat()
     modules.PipecatClient = class {

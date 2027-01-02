@@ -65,6 +65,8 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("evokai.knowledge")
 
+MAX_ATTEMPTS = 5
+"""How many times a document that stopped the service while it was read is tried again."""
 INGEST_SUBJECT = "system:knowledge"
 DOC_CONNECTORS = ("google_drive", "microsoft_files")
 SNIPPET_CHARS = 280
@@ -156,6 +158,25 @@ def location_label(loc: dict[str, Any]) -> str:
     return ", ".join(parts)
 
 
+def _groups(src: dict[str, Any], doc: m.KnowledgeDocument) -> list[str] | None:
+    """The access groups a sync gives a document it knows, from its source's.
+
+    A document still with the groups the source gave it (``applied``, noted at the last sync)
+    follows the source. Somebody gave the others their own, which stay, but a source that became
+    narrower restricts what was open to everyone, or to more groups than it now names.
+
+    Returns:
+        The new groups, or None to leave them.
+    """
+    now, has = list(src.get("access") or []), list(doc.access or [])
+    applied = src.get("applied")
+    if now == has or applied == now:
+        return None
+    if applied is not None and has == applied:
+        return now
+    return now if now and (not has or set(now) < set(has)) else None
+
+
 def checksum(data: bytes) -> str:
     """The SHA-256 of a file.
 
@@ -203,8 +224,14 @@ class KnowledgeService:
         Returns:
             How many were queued again.
         """
-        pending = await self.repo.pending()
-        for doc in pending:
+        pending = []
+        for doc in await self.repo.pending():
+            if (doc.attempts or 0) >= MAX_ATTEMPTS:
+                await self.repo.set_status(
+                    doc.id, "failed", "reading it was interrupted too many times"
+                )
+                continue
+            pending.append(doc)
             self.enqueue(doc.id)
         if pending:
             log.info("knowledge_resumed", extra={"documents": len(pending)})
@@ -303,17 +330,19 @@ class KnowledgeService:
             dup.extra = {"documentId": same.id}  # ty: ignore[missing-attribute]
             raise dup
         if existing is not None and existing.checksum == digest and existing.status == "ready":
-            changed = False
+            changed: dict[str, Any] = {}
             if title is not None and title != existing.title:
-                existing.title, changed = title[:300], True
+                changed["title"] = title[:300]
             if access is not None and access != existing.access:
-                existing.access, changed = access, True
+                changed["access"] = access
             if meta is not None and meta != existing.meta:
-                existing.meta, changed = meta, True
+                changed["meta"] = meta
             if modified and modified != existing.modified:
-                existing.modified, changed = modified, True
+                changed["modified"] = modified
             if changed:
-                await self.repo.save_document(existing)
+                await self.repo.update_document(existing.id, **changed)
+                for k, v in changed.items():
+                    setattr(existing, k, v)
             return existing, "unchanged"
         doc = existing or m.KnowledgeDocument(
             id=new_id(),
@@ -328,19 +357,26 @@ class KnowledgeService:
             meta={},
             access=[],
         )
-        doc.source_kind = source_kind
-        doc.title = (title or doc.title or "")[:300]
-        doc.mime = (mime or MIME_OF.get(kind) or "")[:120]
-        doc.checksum = digest
-        doc.size = len(data)
-        doc.status, doc.reason, doc.attempts = "queued", None, 0
+        fields: dict[str, Any] = {
+            "source_kind": source_kind,
+            "title": (title or doc.title or "")[:300],
+            "mime": (mime or MIME_OF.get(kind) or "")[:120],
+            "checksum": digest,
+            "size": len(data),
+            "status": "queued",
+            "reason": None,
+            "attempts": 0,
+        }
         if access is not None:
-            doc.access = access
+            fields["access"] = access
         if meta is not None:
-            doc.meta = meta
+            fields["meta"] = meta
         if modified is not None:
-            doc.modified = modified
-        await self.repo.save_document(doc, data)
+            fields["modified"] = modified
+        for k, v in fields.items():
+            setattr(doc, k, v)
+        if existing is None or not await self.repo.update_document(doc.id, data, **fields):
+            await self.repo.save_document(doc, data)
         self.enqueue(doc.id)
         return doc, "updated" if existing else "created"
 
@@ -400,24 +436,31 @@ class KnowledgeService:
         """Bring the base up to date with its sources (addresses and connectors).
 
         New and changed files are queued, unchanged ones skipped, files gone from a connector
-        deleted.
+        deleted. A source's access groups reach the documents it brought (``_groups``).
 
         Returns:
             queued, unchanged, removed, failed.
         """
         out = {"queued": 0, "unchanged": 0, "removed": 0, "failed": 0}
         docs = await self.repo.documents(kb.id, limit=100_000)
-        for src in kb.sources or []:
+        sources = [dict(x) for x in kb.sources or []]
+        for src in sources:
             kind = src.get("kind")
             if kind == "url":
+                known = next((d for d in docs if d.source == str(src["url"]).strip()[:500]), None)
+                new = list(src.get("access") or []) if known is None else _groups(src, known)
                 try:
+                    if known is not None and new is not None:
+                        # Before the file is fetched: a page that is down keeps nobody in.
+                        await self.repo.update_document(known.id, access=new)
                     _, what = await self.add_url(
-                        kb, str(src["url"]), title=src.get("title"), access=src.get("access")
+                        kb, str(src["url"]), title=src.get("title"), access=new
                     )
                 except (FetchRefused, BadRequest, Conflict) as e:
                     out["failed"] += 1
                     log.info("knowledge_sync_url_failed", extra={"kb": kb.name, "error": e.code})
                     continue
+                src["applied"] = list(src.get("access") or [])
                 out["unchanged" if what == "unchanged" else "queued"] += 1
             elif kind == "connector":
                 server = str(src.get("server") or "")
@@ -436,32 +479,38 @@ class KnowledgeService:
                     source = f"{server}:{f['id']}"[:500]
                     seen.add(source)
                     doc = next((d for d in docs if d.source == source), None)
-                    if (
-                        doc is not None
-                        and doc.modified == f.get("modified")
-                        and doc.status == "ready"
-                    ):
-                        out["unchanged"] += 1
+                    if doc is not None:
+                        fields: dict[str, Any] = {}
+                        if (groups := _groups(src, doc)) is not None:
+                            fields["access"] = groups
+                        same = doc.modified == f.get("modified") and doc.status == "ready"
+                        if not same:
+                            fields |= {"status": "queued", "reason": None, "attempts": 0}
+                            fields["modified"] = f.get("modified")
+                        if fields:
+                            await self.repo.update_document(doc.id, **fields)
+                        if not same:
+                            self.enqueue(doc.id)
+                        out["unchanged" if same else "queued"] += 1
                         continue
-                    if doc is None:
-                        doc = m.KnowledgeDocument(
-                            id=new_id(),
-                            application_id=kb.application_id,
-                            kb_id=kb.id,
-                            source=source,
-                            source_kind="connector",
-                            title=str(f.get("name") or "")[:300],
-                            mime=str(f.get("mime") or "")[:120],
-                            meta={"url": f["url"]} if f.get("url") else {},
-                            access=list(src.get("access") or []),
-                            version=0,
-                            chunks=0,
-                            tokens=0,
-                            attempts=0,
-                            created_at=utcnow(),
-                        )
-                    doc.status, doc.reason = "queued", None
-                    doc.modified = f.get("modified")
+                    doc = m.KnowledgeDocument(
+                        id=new_id(),
+                        application_id=kb.application_id,
+                        kb_id=kb.id,
+                        source=source,
+                        source_kind="connector",
+                        title=str(f.get("name") or "")[:300],
+                        mime=str(f.get("mime") or "")[:120],
+                        meta={"url": f["url"]} if f.get("url") else {},
+                        access=list(src.get("access") or []),
+                        status="queued",
+                        modified=f.get("modified"),
+                        version=0,
+                        chunks=0,
+                        tokens=0,
+                        attempts=0,
+                        created_at=utcnow(),
+                    )
                     await self.repo.save_document(doc)
                     self.enqueue(doc.id)
                     out["queued"] += 1
@@ -470,6 +519,9 @@ class KnowledgeService:
                         if d.source not in seen:
                             await self.repo.delete_document(d)
                             out["removed"] += 1
+                src["applied"] = list(src.get("access") or [])
+        if sources != (kb.sources or []):
+            await self.repo.note_applied(kb.id, sources)
         return out
 
     # ── ingestion ────────────────────────────────────────────────────────────────────────────────
@@ -496,6 +548,7 @@ class KnowledgeService:
         if doc.source_kind == "connector":
             server, _, ref = doc.source.partition(":")
             conn = await self.connector(doc.application_id, server)
+            conn.max_file_bytes = self.max_bytes
             try:
                 name, mime, data = await conn.download(ref)
             finally:
@@ -529,7 +582,8 @@ class KnowledgeService:
             Unreadable: Neither can read it (the reason says why).
         """
         try:
-            return extract(name, mime, data)
+            # In a thread, with the limits of ``extract``: nobody else waits for a long document.
+            return await asyncio.to_thread(extract, name, mime, data)
         except NoTextLayer:
             if self.reader is None:
                 raise
@@ -573,14 +627,16 @@ class KnowledgeService:
             name, mime, data = await self._content(doc)
             if doc.source_kind == "connector":
                 # The downloaded file is kept, for links and for ingesting it again.
-                await self.repo.save_document(
-                    _with(
-                        doc, checksum=checksum(data), size=len(data), mime=(mime or doc.mime)[:120]
-                    ),
-                    data,
-                )
+                fields = {
+                    "checksum": checksum(data),
+                    "size": len(data),
+                    "mime": (mime or doc.mime)[:120],
+                }
+                if not await self.repo.update_document(doc.id, data, **fields):
+                    return  # deleted while it was downloaded
             extracted = await self._extract(app, name, mime, data)
-            parts = chunk(extracted, ChunkSettings.model_validate(kb.chunking or {}))
+            settings = ChunkSettings.model_validate(kb.chunking or {})
+            parts = await asyncio.to_thread(chunk, extracted, settings)
             if not parts:
                 raise Unreadable("the document has no text")
             title = doc.title or extracted.title or name
@@ -897,9 +953,3 @@ class KnowledgeService:
             "snippet": snippet(found.body()),
             "url": self.link(found),
         }
-
-
-def _with(doc: m.KnowledgeDocument, **fields: Any) -> m.KnowledgeDocument:
-    for k, v in fields.items():
-        setattr(doc, k, v)
-    return doc

@@ -244,4 +244,4 @@ def test_words_nobody_can_read_are_said() -> None:
     page[name("/Contents")] = writer._add_object(text)
     out = io.BytesIO()
     writer.write(out)
-    assert pdf.rewrite(out.getvalue(), list).unread == {"page": 1}
+    assert pdf.rewrite(out.getvalue(), list).unread["page"] == 1

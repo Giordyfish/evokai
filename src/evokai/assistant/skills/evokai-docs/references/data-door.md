@@ -43,7 +43,9 @@ What the application itself does not allow stays closed: a tool its [grants](sec
 a tool that changes data is left out when the application may not ask for confirmations.
 
 A source stops, and the page says why, when who shared it no longer owns the application, when the application is
-disabled or deleted, or when the `applications` [module](modules.md) is off.
+disabled or deleted, when they lost their role or left the [company directory](directory.md), or when the `applications`
+[module](modules.md) is off. It also stops when the server's address, configuration or sign-in changed after it was shared:
+an owner of the application looks at it and shares it again.
 
 **Never shared**, whoever asks: capability workers, servers that take the end user's own token (`forward_user`),
 connectors that read a person's own account, databases whose rows are limited person by person, and Evokai's own
@@ -109,13 +111,19 @@ them pasting the key is refused. Everyone else pastes their gateway key.
     controls the person's own signed-in browser could still press the button: for the tools that matter let a manager
     confirm.
 
+    The same holds for an app that connects with the key: whoever holds it holds the person's sign-in here.
+
+A key that the [company directory](directory.md) knows opens for that person only: an account of the provider that the directory does not know
+is refused, whatever its e-mail says. Wrong keys are limited by network (a whole /64 for IPv6), and a right one always opens.
+Behind a proxy set `FORWARDED_ALLOW_IPS`, or every person has the proxy's address.
+
 ## Confirmations
 
 The server enforces them, whatever the app does. A call that needs one does not run. It becomes a request with the exact tool,
 the exact values, the person and the app, and the AI receives a request id and the address of the confirmation page.
 
 - The address alone confirms nothing. The page wants a signed-in person, and the button sends a signed form
-  that only that page of that person carries.
+  that only that page of that person carries. A box has to be ticked first, so one stray click gives no yes.
 - The page shows the tool, the server and every value in full, without a box to scroll. Characters that do not show
   are written as codes, texts are in quotes as in JSON (`"7"` is a text, `7` a number), a long value says how many
   characters and lines it has, and a long run of empty lines or spaces becomes its count. The console shows a manager
@@ -123,12 +131,14 @@ the exact values, the person and the app, and the AI receives a request id and t
 - When Evokai cannot recognise the app, the page says that the name is the one the app gave itself, and where it
   signed in from.
 - The values cannot change afterwards. The request runs once, and expires after 15 minutes.
-- When the confirmation comes, everything is checked again: the person's key, the gateway, what is shared.
+- When the confirmation comes, everything is checked again: the person's key, the gateway, what is shared, and the rules
+  and the approvers as they are then.
 - A call that waits for the person can be confirmed only by them. One that waits for a manager can be confirmed only
   in the console, by a signed-in operator or owner: an API key cannot. A rule that
   [sends the call to a manager](security.md#a-managers-approval) makes it wait for one whatever the sharing owner chose,
-  and the manager must be one that rule accepts, surely not the person who asked: a key without an address has nobody to
-  compare, so its call is refused.
+  and the manager must be one that rule accepts, surely not the person who asked. That takes two addresses somebody vouches for:
+  the one on the key, and the manager's, which the identity provider says is verified, or the company directory has.
+  Without them nobody can tell, and the call is refused. The same when the key's address changed while the call waited.
 - The AI reads the outcome with the tool `check_request`. The result is handed over once and kept 15 minutes at most.
 
 ## What the rules do to an answer
@@ -138,7 +148,8 @@ request: with `mask` secrets and personal data become placeholders; with `refuse
 told why. All of an answer is read as text, also one that says it is a file (`data:...;base64,`). The person's own
 rules and the rules for one tool apply too.
 
-Evokai recognises an app only by the address its sign-in goes back to: `claude.ai`, `claude.com` and `chatgpt.com`.
+Evokai recognises an app only by the address its sign-in goes back to: `claude.ai`, `claude.com` and `chatgpt.com`. That says where
+the code goes, not which program started the sign-in.
 Such an app has the rules written for it. Every other one, with a key or with a sign-in, can only say its name (its
 `User-Agent`, or the name it registered), and Evokai does not rely on it:
 
@@ -174,8 +185,13 @@ tokens last 15 minutes and are valid only for this address. Refresh tokens chang
 ends the connection; a connection not used for 30 days ends. The database has hashes only. Revoking a person's key ends
 all their connections at the next request.
 
-The document of an app that has one is fetched only when it asks a person to let it in, at most 20 a minute for one
-address and 300 for everyone. A connected app needs it no more.
+The document of an app that has one is fetched only when it asks a signed-in person to let it in, at most 20 a minute for one
+person and 300 for everyone; past that, the last good copy of the day is used. A connected app needs it no more. Apps that register
+and never connect are kept up to 5,000, then the oldest go.
+
+A sign-in goes back to an HTTPS address, to the person's own computer, or to a program's own scheme: its domain turned around
+(`com.example.app`), as RFC 8252 asks, or one of the AI programs Evokai knows (`cursor`, `vscode`...). Any other word may be a
+browser's, which would open the address after it, and is refused.
 
 **Sign out** on a person's page ends that sign-in at once, also for a copy of its cookie. With more than one instance
 this needs the shared state (`EVOKAI_REDIS_URL`), like the limits.

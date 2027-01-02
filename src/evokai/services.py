@@ -207,7 +207,11 @@ def build_services(
         store=store,
         keyring=keyring,
         auth=Authenticator(
-            store, keyring, shared, revocation_ttl=settings.session_token_max_ttl + 300
+            store,
+            keyring,
+            shared,
+            revocation_ttl=settings.session_token_max_ttl + 300,
+            settings=settings,
         ),
         http=http,
         agents=agents,

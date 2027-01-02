@@ -24,6 +24,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import imaplib
+import smtplib
+import ssl
 import time
 from email.message import EmailMessage
 from typing import Any
@@ -31,8 +33,9 @@ from typing import Any
 import httpx
 
 from evokai.channels.config import EmailConfig, ImapInbound
-from evokai.connectors.base import secret
-from evokai.mailbox.imap import fetch_new, quoted
+from evokai.connectors.base import digest, secret
+from evokai.core import outbound
+from evokai.mailbox.imap import fetch_new, open_imap, quoted
 from evokai.mailbox.message import (
     OWN_HEADER,
     Inbound,
@@ -89,10 +92,9 @@ def imap_connect(cfg: ImapInbound) -> Any:
     Returns:
         The connection (``imaplib.IMAP4``).
     """
-    cls = imaplib.IMAP4_SSL if cfg.ssl else imaplib.IMAP4
-    conn = cls(cfg.host, cfg.port, timeout=cfg.timeout_seconds)
-    user = cfg.username or secret(cfg.username_env, "IMAP")
-    conn.login(user, secret(cfg.password_env, "IMAP"))
+    conn = open_imap(cfg.host, cfg.port, tls=cfg.ssl, timeout=cfg.timeout_seconds)
+    user = cfg.username or secret(cfg.username_env, "IMAP", host=cfg.host.lower())
+    conn.login(user, secret(cfg.password_env, "IMAP", host=cfg.host.lower()))
     return conn
 
 
@@ -129,8 +131,12 @@ class Mailer:
         if cfg.transport == "graph":
             await self._graph(cfg, msg, draft=cfg.reply == "draft")
         elif cfg.reply == "draft":
+            assert cfg.imap is not None  # ruff: ignore[assert] (validated with the configuration)
+            await outbound.check_host(cfg.imap.host, cfg.imap.port, "The channel's IMAP server")
             await asyncio.to_thread(self._append_draft, cfg, msg)
         else:
+            assert cfg.smtp is not None  # ruff: ignore[assert] (validated with the configuration)
+            await outbound.check_host(cfg.smtp.host, cfg.smtp.port, "The channel's SMTP server")
             await asyncio.to_thread(self.smtp, cfg.smtp, msg)
         return "drafted" if cfg.reply == "draft" else "sent"
 
@@ -155,7 +161,9 @@ class Mailer:
     async def _graph_token(self, cfg: EmailConfig) -> str:
         g = cfg.graph
         assert g is not None  # ruff: ignore[assert] (validated with the configuration)
-        key = f"{g.tenant_id}:{g.client_id}"
+        # The secret is part of the key: knowing two public ids gives nobody another's token.
+        password = secret(g.client_secret_env, "Graph mail")
+        key = digest(g.tenant_id, g.client_id, password)
         hit = self._graph_tokens.get(key)
         if hit and hit[0] > time.time() + 60:
             return hit[1]
@@ -164,7 +172,7 @@ class Mailer:
             data={
                 "grant_type": "client_credentials",
                 "client_id": g.client_id,
-                "client_secret": secret(g.client_secret_env, "Graph mail"),
+                "client_secret": password,
                 "scope": "https://graph.microsoft.com/.default",
             },
             timeout=15,
@@ -223,6 +231,8 @@ class Mailer:
                         except Exception:  # ruff: ignore[try-except-pass] (closing anyway)
                             pass
 
+                assert cfg.imap is not None  # ruff: ignore[assert] (checked above)
+                await outbound.check_host(cfg.imap.host, cfg.imap.port, "The channel's IMAP server")
                 return await asyncio.to_thread(work)
 
             await run("imap", imap)
@@ -238,6 +248,7 @@ class Mailer:
             smtp_cfg = cfg.smtp
 
             async def smtp_check() -> str:
+                await outbound.check_host(smtp_cfg.host, smtp_cfg.port, "The channel's SMTP server")
                 await asyncio.to_thread(self.smtp_check, smtp_cfg)
                 return f"{smtp_cfg.host}:{smtp_cfg.port} accepted the login"
 
@@ -273,6 +284,27 @@ class Mailer:
                 pass
 
 
+_TROUBLE: tuple[tuple[type[BaseException] | tuple[type[BaseException], ...], str], ...] = (
+    (ssl.SSLCertVerificationError, "the server's certificate is not valid for this host"),
+    (ssl.SSLError, "no TLS connection: check the port and the ssl setting"),
+    (
+        (smtplib.SMTPAuthenticationError, imaplib.IMAP4.error),
+        "the server refused the login, or is not a mail server",
+    ),
+    ((smtplib.SMTPException, OSError, EOFError), "the server could not be reached, or refused"),
+)
+"""What the test says of a failure: never the server's own words, which would read for whoever
+saved the channel what answers on an address."""
+
+
 def _reason(e: BaseException) -> str:
+    """A failure of the test, in words that quote no server.
+
+    Returns:
+        The text.
+    """
+    for kinds, text in _TROUBLE:
+        if isinstance(e, kinds):
+            return text
     text = getattr(e, "message", None) or str(e) or type(e).__name__
     return f"{type(e).__name__}: {text}"[:300]

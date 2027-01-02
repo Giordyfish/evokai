@@ -60,7 +60,8 @@ service:
   harness skills, the working directory, stale files, the screen) work on the run's workspace: an agent must name a remote sandbox in their settings
   (`config: {sandbox: e2b_sandbox}`) and enable that sandbox too; otherwise saving is refused and they are never built.
 - **`remote`** capabilities are the sandboxes that supply that workspace from outside (E2B, Modal, Daytona,
-  Kubernetes, Render, Sprites, OpenSandbox, Boxd, ssh to another machine; ssh to `localhost` is refused).
+  Kubernetes, Render, Sprites, OpenSandbox, Boxd, ssh to another machine; ssh to this machine, whatever its name, is
+  refused, and options of `ssh` belong in the service's own ssh configuration, never in an agent's settings).
 - Every run with a workspace capability also gets `NoLocalWorkspace`, which refuses the run before it starts if its
   workspace is the local machine, whatever supplied it.
 
@@ -142,8 +143,9 @@ tools over MCP (streamable HTTP, JSON answers):
   call budget. Usage is attributed from the token, never from what the worker sends: the person, the agent
   (`worker:<agent>`), the tags, the conversation and the turn. Evokai uses a model the agent may use (allow-lists,
   grants), checks the caps first (a spent cap is 429 `limit` and the browsing stops), applies the no-provider-storage
-  policy and passes the text through the guard's output checks. A compromised worker can at most spend the running
-  turn's model calls as that turn's person.
+  policy and passes the text through the guard's output checks. Of the settings it sends, those an
+  agent may have count, tools the provider runs are left out, and an address of a picture or a document is not fetched: a
+  worker sends the content. A compromised worker can at most spend the running turn's model calls as that turn's person.
 - The images run as uid 1001 on a read-only root, port 8790. Measured locally on 18 November 2026 (linux/amd64,
   uncompressed): `kubernetes` 0.52 GB, `browser` 2.44 GB (Playwright's Chromium and its system libraries included, used by
   browser-use too).
@@ -239,7 +241,10 @@ deployment's Fernet key like MCP secrets, written from the console (Permissions,
 per provider, generated from its fields; secrets are write-only), from the API (`GET` and
 `PUT /v1/admin/capability-credentials/{provider}`, `DELETE` to remove; every change is audited without its values)
 or from the application file (`capability_credentials`, see [configuration](configuration.md#capabilities)). The
-deployment's environment variable of a field is the fallback. A capability whose credentials are missing stays listed
+deployment's environment variables of a provider are the fallback, only when the application sets none of its fields:
+values never mix. Changing `opensandbox`'s `domain` asks for its key again. An agent's `url` of `github` and
+`logfire_mcp` and `base_url` of `stackone` may only be the provider's own host, since the credential goes there. A
+capability whose credentials are missing stays listed
 with `missingCredentials` (`provider.field`) and is left out of a run (`capability_unavailable`).
 
 | Provider | Fields (environment fallback) | Capabilities | Built with |

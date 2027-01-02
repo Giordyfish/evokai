@@ -135,7 +135,7 @@ async def test_a_write_through_a_shared_account_needs_the_person_not_a_capabilit
     async def allowed(*_a: Any) -> Any:  # ruff: ignore[unused-async]
         return SimpleNamespace(allowed=True)
 
-    async def result(_name: str, text: str) -> str:  # ruff: ignore[unused-async]
+    async def result(_name: str, text: str, _limit: int = 0) -> str:  # ruff: ignore[unused-async]
         return text
 
     guard = SimpleNamespace(

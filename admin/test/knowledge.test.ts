@@ -1,7 +1,7 @@
 import type { GrantView, KnowledgeBase, KnowledgeList } from '@client/core/types'
 import { cited, where } from '../src/cite'
 import { knowledgeGranted } from '../src/grants'
-import { bodyOf, formOf } from '../src/knowledge'
+import { bodyOf, formOf, sourceGroups } from '../src/knowledge'
 
 const item = (kind: string, name: string, value: unknown, extra: object = {}) => ({ kind, name, value, default: true, override: null, ...extra })
 
@@ -54,4 +54,19 @@ test('the settings form reads a base and writes the body the service takes', () 
     { kind: 'url', url: 'https://www.example.org/returns-policy.pdf' },
     { kind: 'connector', server: 'drive' },
   ])
+})
+
+test('a source keeps its groups and its title when the base is saved', () => {
+  const list = { embeddingModels: [], defaultModel: 'test:hash' } as unknown as KnowledgeList
+  const url = { kind: 'url', url: 'https://www.example.org/pay.pdf', title: 'Pay', access: ['hr'] }
+  const drive = { kind: 'connector', server: 'drive', access: ['hr', 'finance'] }
+  const base = { name: 'hr', chunking: {}, retrieval: {}, sources: [url, drive, { kind: 'connector', server: 'open', access: [] }] } as unknown as KnowledgeBase
+  const f = formOf(base, list)
+  const more = bodyOf({ ...f, topK: 9, urls: `${f.urls}\nhttps://www.example.org/new.pdf` }, base)
+  expect(more.sources).toEqual([url, { kind: 'url', url: 'https://www.example.org/new.pdf' }, drive, { kind: 'connector', server: 'open', access: [] }])
+  expect(sourceGroups(base)).toEqual([
+    { name: 'https://www.example.org/pay.pdf', groups: 'hr' },
+    { name: 'drive', groups: 'hr, finance' },
+  ])
+  expect(sourceGroups(null)).toEqual([])
 })

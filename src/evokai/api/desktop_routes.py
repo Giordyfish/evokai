@@ -19,12 +19,13 @@ from evokai.api.deps import operator
 from evokai.data_door.texts import language
 from evokai.desktop import company_skills, profile
 from evokai.desktop.check import Check
-from evokai.desktop.company import read_code
+from evokai.desktop.company import disclosed, read_code
 from evokai.desktop.service import MAX_PAUSE_MINUTES, Choice, Desktop, Hide, of
 from evokai.gateway import mcp_servers
 from evokai.gateway.ai_services import AiBlocks
 from evokai.gateway.force import Files, When
 from evokai.gateway.rules import Rules
+from evokai.gateway.skills import digest
 from evokai.guard.config import Notice, SupervisorSettings
 from evokai.guard.words import MOST
 from evokai.version import __version__
@@ -408,6 +409,17 @@ async def choose_words(body: OwnWords, desk: Desk, request: Request) -> dict[str
     return await desk.view()
 
 
+@router.put("/words/yours")
+async def leave_mine(body: ChatsChoice, desk: Desk) -> dict[str, Any]:
+    """Leave the person's own e-mail and name as they are in Claude Code, or hide them there too.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.leave_mine(on=body.on)
+    return await desk.view()
+
+
 class PicturesChoice(BaseModel):
     """Whether the text of pictures is read."""
 
@@ -597,7 +609,9 @@ async def look_at_company(body: Invitation, desk: Desk) -> dict[str, Any]:
 
     Returns:
         company, group, person, server, desktop (pause, chats, version), mcp (whether it asks
-        which MCP servers the AI tools have), skills (whether it installs its own by itself).
+        which MCP servers the AI tools have), skills (whether it installs its own by itself),
+        supervisor (whether a model of its server reads what the coding tools do) and instructions
+        (what it adds to every conversation of theirs).
     """
     return _look(*await desk.company.look(*body.link(desk)))
 
@@ -607,7 +621,7 @@ def _look(at: str, said: dict[str, Any]) -> dict[str, Any]:
         **{k: said[k] for k in ("company", "group", "person", "desktop")},
         "server": urlsplit(at).hostname,
         "mcp": mcp_servers.of(said).inventory,
-        "skills": (said.get("skills") or {}).get("install") == "auto",
+        **disclosed(said),
     }
 
 
@@ -661,13 +675,14 @@ async def signed_in_to_company(
     desk: Desk,
     state: Annotated[str, Query(max_length=100)] = "",
     code: Annotated[str, Query(max_length=100)] = "",
+    iss: Annotated[str, Query(max_length=500)] = "",
 ) -> Response:
     """Where the company's page sends the browser back (``state`` says this program asked).
 
     Returns:
         A page that says to go back to Evokai.
     """
-    done = await desk.company.returned(state, code)
+    done = await desk.company.returned(state, code, iss)
     lang = language(request.headers.get("accept-language", ""))
     title, text = BACK[lang][done]
     page = (
@@ -733,6 +748,24 @@ async def leave_company(desk: Desk) -> dict[str, Any]:
     return await desk.view()
 
 
+class Read(BaseModel):
+    """What the person read of the company's rules."""
+
+    model_config = ConfigDict(extra="forbid")
+    shown: str = Field(max_length=64)
+
+
+@router.post("/company/agree")
+async def read_company_rules(body: Read, desk: Desk) -> dict[str, Any]:
+    """The person read what the company's rules do since they joined.
+
+    Returns:
+        The Protection page's data.
+    """
+    await desk.company.agree(body.shown)
+    return await desk.view()
+
+
 @router.get("/skills")
 async def company_skills_here(desk: Desk) -> dict[str, Any]:
     """The skills the company offers this person's coding tools.
@@ -754,7 +787,7 @@ async def read_company_skill(name: str, version: int, desk: Desk) -> dict[str, A
     return {
         "name": name,
         "version": version,
-        "sha256": desk.company.skills.offered[name]["sha256"],
+        "sha256": digest(files),
         **company_skills.describe(files),
     }
 
@@ -764,6 +797,8 @@ class SkillYes(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     version: int
+    sha256: str = Field(max_length=64)
+    """Of the files they read."""
 
 
 @router.put("/skills/{name}")
@@ -773,7 +808,7 @@ async def install_company_skill(name: str, body: SkillYes, desk: Desk) -> dict[s
     Returns:
         As ``GET /v1/desktop/skills``.
     """
-    await desk.company.install_skill(name, body.version)
+    await desk.company.install_skill(name, body.version, body.sha256)
     return desk.company.skills.view()
 
 

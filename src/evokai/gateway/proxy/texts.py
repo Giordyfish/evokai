@@ -65,6 +65,16 @@ TEXTS: dict[str, dict[str, str]] = {
             "🪄 Evokai · ✋ "
             "Request too large for the company policy (over {mb} MB): send less at once."
         ),
+        "busy": (
+            "🪄 Evokai · ✋ "
+            "Too many large requests are being checked now: this one was not sent. Try again in "
+            "a moment."
+        ),
+        "too_slow": (
+            "🪄 Evokai · ✋ "
+            "This text takes too long to check, so it was not sent: send less at once. If in "
+            "doubt: {contact}."
+        ),
         "contact": "IT",
         "mark.hidden": "{n} value hidden",
         "mark.hidden.n": "{n} values hidden",
@@ -81,9 +91,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "cancelled": "🪄 Evokai · ✋ Not sent: you cancelled this message.",
         "fell": "🪄 Evokai · ✋ Not sent: Evokai could not read this message, and it sends nothing "
         "it has not read. It is a defect of Evokai's: its log says where.",
+        "refused.history": "It is in an earlier message of this conversation: start a new one, or "
+        "go back to before that message.",
         "force.link": "To send it anyway, open {link} and then send it again.",
         "stopped": ("🪄 Evokai · ✋ Action stopped ({tool}): {why}"),
         "stopped.tools.policy": "it matches the rule `{rule}`.",
+        "stopped.action_not_read": "what it does cannot be read.",
         "stopped.tools.egress": "the address {rule} is not among the allowed ones.",
         "stopped.tools.loop": "the same action was asked {rule} times in a row.",
         "stopped.supervisor": "the supervisor says: {rule}",
@@ -151,6 +164,16 @@ TEXTS: dict[str, dict[str, str]] = {
             "Richiesta troppo grande per la policy aziendale (oltre {mb} MB): inviane meno "
             "alla volta."
         ),
+        "busy": (
+            "🪄 Evokai · ✋ "
+            "Troppe richieste grandi in controllo in questo momento: questa non è stata inviata. "
+            "Riprova tra poco."
+        ),
+        "too_slow": (
+            "🪄 Evokai · ✋ "
+            "Il controllo di questo testo richiede troppo tempo, quindi non è stato inviato: "
+            "inviane meno alla volta. Per dubbi: {contact}."
+        ),
         "contact": "l'IT",
         "mark.hidden": "{n} dato nascosto",
         "mark.hidden.n": "{n} dati nascosti",
@@ -167,9 +190,12 @@ TEXTS: dict[str, dict[str, str]] = {
         "cancelled": "🪄 Evokai · ✋ Non inviato: hai annullato questo messaggio.",
         "fell": "🪄 Evokai · ✋ Non inviato: Evokai non è riuscito a leggere questo messaggio, e "
         "non invia niente che non abbia letto. È un difetto di Evokai: il suo registro dice dove.",
+        "refused.history": "È in un messaggio precedente di questa conversazione: iniziane una "
+        "nuova, o torna a prima di quel messaggio.",
         "force.link": "Per inviarla lo stesso, apri {link} e poi mandala di nuovo.",
         "stopped": ("🪄 Evokai · ✋ Azione fermata ({tool}): {why}"),
         "stopped.tools.policy": "corrisponde alla regola `{rule}`.",
+        "stopped.action_not_read": "non si riesce a leggere che cosa fa.",
         "stopped.tools.egress": "l'indirizzo {rule} non è tra quelli ammessi.",
         "stopped.tools.loop": "la stessa azione è stata chiesta {rule} volte di fila.",
         "stopped.supervisor": "il supervisore dice: {rule}",
@@ -330,11 +356,8 @@ class Texts:
         Returns:
             The text.
         """
-        return self.get(
-            "stopped",
-            tool=tool,
-            why=self.get(f"stopped.{control if rule else 'silent'}", rule=rule),
-        )
+        why = "silent" if not rule else rule if rule == "action_not_read" else control
+        return self.get("stopped", tool=tool, why=self.get(f"stopped.{why}", rule=rule))
 
     def refusal(self, control: str, model: str = "") -> str:
         """The refusal of a control.

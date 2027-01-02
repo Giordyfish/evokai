@@ -111,7 +111,7 @@ async def test_each_identity_has_its_own(env: Env) -> None:
     assert op["preferences"]["theme"] == "system" and op["updatedAt"] is None
     await env.client.put(URL, json={**DEFAULTS.document(), "language": "en"}, headers=CONSOLE)
 
-    user = await env.svc.store.console_users.signed_in(
+    user = await env.person(
         "https://idp.example", "ada", "ada@inkwell-books.example", "Ada", {"test": "viewer"}
     )
     env.client.cookies.clear()

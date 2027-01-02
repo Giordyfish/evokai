@@ -29,7 +29,7 @@ and the terminal command says so.
 
 It needs about 730 MB on disk and 300 MB of memory, more while the window is open; the `strong` level adds about 0.8 GB of memory and a download.
 
-![The Protection page: Claude Code and Codex connected, each with Protect, Let through and Block](assets/screenshot-desktop.png)
+![The Protection page: your AIs, each with Protect, Let through and Block](assets/screenshot-desktop.png)
 
 ## What it does
 
@@ -37,12 +37,15 @@ When it starts it finds the coding tools on the computer (Claude Code, Codex, Ge
 connects them by itself. Close and reopen the
 sessions already open: the tools read their settings when they start. From then on:
 
-- **Protection** shows whether your data is protected, each tool with *Protect*, *Let through* or *Block*, what is
-  hidden, and a box where you can try a sentence and see what an AI would read.
+- **Protection** shows whether your data is protected, in four tabs: *Your AIs*, each with *Protect*, *Let through* or
+  *Block*; *What to hide*, with a box where you can try a sentence and see what an AI would read, your words and the
+  text in pictures; *Windows and marks*, when Evokai asks you and what it writes in the answers; *Controls*, what an AI
+  may read, do and answer. Under *What to hide* and *Controls*, *They hold for* gives one AI rules of its own.
 - **Activity** shows how many requests went through, how many values of which kind were hidden, and which actions were
   stopped. Only counts are
   kept, never a text; you can delete them, and they go away by themselves after a while.
-- **Settings** is where updates, starting with the computer and your company are.
+- **Settings**, at the bottom of the menu, has the rest: updates, starting with the computer and your company under
+  *General*, then appearance and language, the modules and the status.
 - **My agents** turns on the rest of Evokai, if you want to build agents of your own.
 
 The window can be closed: Evokai stays beside the clock, with *Open*, *Open in the browser*, *Pause* and *Quit*. **Pause**
@@ -128,6 +131,12 @@ before the message, and are not read. How it works and its limits are in [Text i
 - **Never hide**: your company, a product, your own e-mail or phone number. It stays as written, also inside something a level
   would hide. A password or an access key is hidden all the same: only a yes about that one lets it go.
 
+Claude Code writes by itself, in almost every conversation, the e-mail of the account it is signed in with and the name in Git's
+settings. Its provider has that account already, so **in Claude Code** they go as they are and nothing is announced about them:
+the e-mail and the full name of the account, and the name and the e-mail of Git. Evokai reads them from Claude Code's file (`.claude.json`) and from Git's, again every
+minute, and the page shows which they are. Everybody else's stay hidden, and so do yours in every other AI. Turn the switch off to
+hide them there too; a word you put in *Always hide* is hidden all the same.
+
 The values you chose to send as they are, or to hide without being asked, are under
 [*When Evokai asks you*](#when-a-control-stops-a-message).
 
@@ -135,7 +144,7 @@ A word needs at least three letters or digits, and there is room for 200 in each
 computer's keys, readable by your account only: they are not in the gateway's policy, in its versions or in any log, and the
 record only counts how many times a word was hidden. They are looked for in the [files](#files) you give too, and in pictures
 only when [their text is read](#text-in-pictures).
-In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list waits until you leave,
+In a [company](#in-a-company), words the company never hides stay as written, your *Never hide* list and the switch for your own e-mail and name wait until you leave,
 and your words to hide still hold: the company does not learn that you have any.
 
 ### Check it yourself
@@ -247,14 +256,14 @@ change your mind, what you already chose still holds.
 
 ### Other controls and your instructions
 
-*Protection* also has the controls Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
+*Controls*, the last tab of *Protection*, has what Evokai gives its own agents: instructions hidden in the pages and files a tool reads,
 forbidden commands and files, the addresses it may reach, the same action repeated, passwords and links in the answers,
 how much text at once, and the requests Evokai cannot read. Each one is `off`, `monitor` (it records, and lets through) or
 `enforce` (it steps in), and they are off until you choose them, except the limits and the unread requests, which only
 record. *Your instructions* are added to every conversation.
 
-*Rules for* chooses who a rule is for: every tool, or one of them, which follows the others except for what you change
-there. What each control does, and what it cannot see, is in
+*They hold for* chooses who a rule is for: all the AIs, or one of them, which follows the others except for what you change
+there. *What to hide* has the same choice. What each control does, and what it cannot see, is in
 [What a tool reads, does and answers](gateway.md#what-a-tool-reads-does-and-answers).
 
 ### The supervisor
@@ -275,7 +284,9 @@ you forbid.
   the forbidden commands for what must never happen.
 
 When the computer follows a company that chose a model of its own server, the action goes to that server, with the data
-hidden, and is not kept there. The page says so.
+hidden, and is not kept there. Personal data, passwords and keys never leave for it, also where the company's rules hide
+nothing from the AI. Your last message goes with the action only once you have read that a supervisor is on: in the dialog
+when you join, or on the page *Your company* when it is turned on later. The page says so.
 
 ### Chats and editors
 
@@ -319,7 +330,13 @@ What to know:
 - the first time a message or a file goes hidden, Evokai adds a few lines in English at the end of your message, which
   tell the AI what the placeholders are: a chat has no other place for them. The page does not show them. You see them where
   Evokai is not, as on your phone or while it is closed;
-- the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
+- a placeholder in the address of a link or a picture of another site stays: opening it would send the value there;
+- what you save in a chat app (a title, a project, a memory) and what you type in its search are hidden too, without a
+  question. Where your company refuses such data, here it is hidden;
+- the coding tools' controls on commands, and the supervisor, do not act here. Those on the links and the secrets of an
+  answer act in ChatGPT, Claude and Gemini, also when a conversation is opened again;
+- your values come back only for your own programs: a page of another site, something another person published or shared, and
+  another account of this computer (on Linux) get the placeholders;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
 - a program that sends all it does through Evokai, as the Claude Code inside Claude Desktop, reaches every other site
   unread; only the AI sites you block are refused;
@@ -362,7 +379,7 @@ It is a choice of its own: it holds whatever you chose for messages, and for *Un
 rules hold instead.
 
 - **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages, pages whose words are
-  only drawn, or other files inside: the window says which. No answer means no. The yes is for that file, on that site, that
+  only drawn, earlier versions that cannot be read, or other files inside: the window says which. No answer means no. The yes is for that file, on that site, that
   time.
 - **A file the AI makes** has your values back when you download it, in the same formats. A value cut in two by the
   file's own layout may stay a placeholder, and so do the values in a preview the site draws somewhere else: Gemini shows a
@@ -408,7 +425,8 @@ An old setting (another gateway, a proxy of an editor, an administrator's file) 
 is set up. *Protection* then says so on that AI's row, does not count it as protected, and offers *Fix*:
 
 1. it shows the file, the setting and the address the app goes to, and does nothing until you agree;
-2. it keeps a copy of the file in `old-settings`, in Evokai's folder, and takes out that setting alone;
+2. it keeps a copy of the file in `old-settings`, in Evokai's folder, and takes out that setting, with the keys and headers written for
+   that address (they would go to the provider instead);
 3. it connects the app again and looks whether it now goes through Evokai: another file that sends it elsewhere is shown next. If the file would end up saying anything else, or
    somebody changed it meanwhile, it is left as it was.
 
@@ -483,7 +501,10 @@ A person of a [gateway](gateway.md) joins from their computer, in **Program, You
 - **A code.** On the People page a new key comes with a code (`evokai-join:...`) to paste. The code holds the server's
   address and the person's key: treat it like a password.
 
-Before joining, the program says who the company is and what it will decide and see.
+Before joining, the program says who the company is and what it will decide and see: also whether a supervisor on its
+server reads what your coding tools do, whether it installs skills by itself, and, word for word, the instructions it adds to
+your coding tools. When one of these changes later, the program tells you and the page *Your company* shows it. The sign-in
+works only with the server you typed: when its page is another server's, nothing is sent.
 
 From then on the gateway's rules hold on that computer: what is hidden for each tool and person, which tools and models
 are allowed, the caps, and what the system policy locks. The requests go **straight from the computer to the AI
@@ -527,23 +548,30 @@ server that was added again with the same name in the meantime stays as the pers
 
 Where a block does not reach the settings, the list says so (*still in the tool's settings*):
 
-- a project's `.mcp.json`, which belongs to everyone who shares the project;
+- a project's `.mcp.json`, which belongs to everyone who shares the project. A program the project itself brings (`./tools/npx`) is
+  another server than the one of that name people installed;
 - a settings file with comments, which writing would lose, and Mistral Vibe's list;
 - a tool, or a place, that is not in the list above: it is not seen at all.
 
 There, and in a session that was already open, Evokai still stops the actions of the tools whose requests pass through
-it, when they name the server (`mcp__<server>__...`, as Claude Code and Codex do). A block does not hold while Evokai Desktop is
+it, by the server's name in them: `mcp__<server>__...` in Claude Code and Codex, `mcp_<server>_...` in Gemini CLI and Visual
+Studio Code, `<server>_...` in OpenCode and Mistral Vibe (where a block on `crm` also stops a server called `crm_x`).
+
+An address that cannot be read (a variable in it) is listed as `(unknown)`, and a settings file that cannot be read, or is on
+another computer's disk, as `(a file that cannot be read)`. Both count as servers nobody decided about: while the company
+blocks the new ones, every server it did not allow is then stopped in that tool. A block does not hold while Evokai Desktop is
 closed for a server added in the meantime: it is taken out at the next start.
 
 ### The company's skills
 
 A company can offer [skills](gateway.md#the-companys-skills) to its people's coding tools: folders with a `SKILL.md`, which
-tell an AI agent how to do something. They are on the **Protection** page, under the company's rules.
+tell an AI agent how to do something. They are on the **Protection** page, under *Your AIs*.
 
 - By default each one waits for your **yes**. You read every file first; what it can run is told apart: programs in the
   folder, commands a tool runs by itself when it opens the skill, permissions and hooks the skill gives itself. A new version
   asks again, and until then the one you accepted stays.
-- A company may install and update them by itself. The program says so before you join and tells you each time.
+- A company may install and update them by itself. The program says so before you join and tells you each time. If
+  it is turned on after you joined, each skill still waits for your yes until you have read that it is.
 
 Evokai writes them in `~/.claude/skills` for Claude Code and in `~/.agents/skills` for Codex, Gemini CLI, OpenCode and Mistral
 Vibe, when those tools are on the computer. A skill of yours with the same name is never replaced; one you change becomes
@@ -597,9 +625,15 @@ To remove it: Windows Settings, or `sh install.sh --remove` for what the termina
 were and that the chats' certificate is no longer trusted, which a package cannot do for you. Your data stays until you
 delete its folder.
 
-Evokai Desktop is for a computer whose accounts trust each other. Other accounts cannot read its files or its keys, but
-on Linux and macOS *Open in the browser* passes a sign-in address, good once and for a minute, that another account
-could see at that moment; the program's own window does not.
+Evokai Desktop is for a computer whose accounts trust each other. Other accounts cannot read its files or its keys, and a
+tool's settings file with your key in it is made readable by you only. Two things remain:
+
+- on Linux and macOS *Open in the browser* passes a sign-in address, good once and for a minute, that another account
+  could see at that moment; the program's own window does not;
+- the tools call Evokai at an address of this computer, and cannot check who answers there. While Evokai runs, closes and
+  starts, its port is never free (on Windows there is a moment when it closes). After a power cut the tools' settings still name
+  that address until Evokai starts again: until then, a program of another account could answer in its place. Let Evokai start when
+  you sign in, as it does unless you turned it off. On macOS and Windows another account can also use the proxy of the chats.
 
 The console opens only from the program: the address by itself asks for a login that the program does for you.
 `evokai desktop` does the same from a source tree, without the window.

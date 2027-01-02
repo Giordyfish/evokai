@@ -1,7 +1,7 @@
 /**
  * The console's access to the service: the headless client in cookie mode. The admin key is exchanged once for an
- * HttpOnly, SameSite=Strict cookie and never kept; every request sends the CSRF header `X-Evokai-Console: 1` and, for
- * an operator, the application it acts on.
+ * HttpOnly, SameSite=Strict cookie and never kept; every request sends the CSRF header `X-Evokai-Console` (this
+ * page's own value, `page-key.ts`) and, for an operator, the application it acts on.
  */
 import { EvokaiConsole, EvokaiError } from '@client/server/index'
 import { errorFrom } from '@client/core/http'
@@ -9,6 +9,7 @@ import type { ConsoleMe, KnowledgeUpload } from '@client/core/types'
 
 import { apiBase } from './api-base'
 import { t } from './i18n'
+import { pageKey } from './page-key'
 
 export const baseUrl = location.origin + apiBase(location.pathname)
 
@@ -16,7 +17,7 @@ let me: ConsoleMe | null = null
 const clients = new Map<string, EvokaiConsole>()
 
 /** The client without an application (login, me, applications, health). */
-export const root = new EvokaiConsole({ baseUrl })
+export const root = new EvokaiConsole({ baseUrl, pageKey })
 
 export function setMe(value: ConsoleMe | null): void {
   me = value
@@ -28,7 +29,7 @@ export function forApp(applicationId: string): EvokaiConsole {
   let c = clients.get(applicationId)
   if (!c) {
     // An operator and a single sign-on login name the application; an admin key has only its own.
-    c = new EvokaiConsole({ baseUrl, application: me && me.kind !== 'adm' ? applicationId : null })
+    c = new EvokaiConsole({ baseUrl, pageKey, application: me && me.kind !== 'adm' ? applicationId : null })
     clients.set(applicationId, c)
   }
   return c
@@ -67,7 +68,7 @@ export function uploadDocument(
     const q = new URLSearchParams({ filename: file.name })
     xhr.open('POST', `${baseUrl}/v1/admin/knowledge/${encodeURIComponent(base)}/documents?${q}`)
     xhr.withCredentials = true
-    xhr.setRequestHeader('X-Evokai-Console', '1')
+    xhr.setRequestHeader('X-Evokai-Console', pageKey)
     if (client.application) xhr.setRequestHeader('X-Evokai-Application', client.application)
     xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
     xhr.upload.onprogress = (e) => {
@@ -102,7 +103,7 @@ export function consoleJson<T>(method: string, path: string, body?: unknown): Pr
 }
 
 async function consoleCall<T>(application: string | null | undefined, method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { 'X-Evokai-Console': '1' }
+  const headers: Record<string, string> = { 'X-Evokai-Console': pageKey }
   if (application) headers['X-Evokai-Application'] = application
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   let r: Response

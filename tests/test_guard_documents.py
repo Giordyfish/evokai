@@ -273,7 +273,7 @@ def test_a_picture_called_thumbnail_is_a_picture() -> None:
 
 def test_a_name_left_where_nobody_reads_is_not_passed_for_done() -> None:
     token = "[NAME_00000001]"
-    xml = '<s><c><v>Ada Rossi</v></c><x prompt="Ask Ada Rossi" odd="{}"/></s>'
+    xml = '<s><c><v>Ada Rossi</v></c><x prompt="Ask Ada Rossi" style="{}"/></s>'
 
     def named(odd: str) -> bytes:
         return documents.rewrite(

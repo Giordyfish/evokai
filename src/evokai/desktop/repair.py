@@ -55,7 +55,8 @@ _PROXY = re.compile(
 _SUPPORT = re.compile(
     r'^[ \t]*"(http\.proxySupport)"[ \t]*:[ \t]*"(off)"[ \t]*,?[ \t]*(?://.*)?\r?\n?', re.M
 )
-_LOGIN = "ANTHROPIC_AUTH_TOKEN"
+_LOGINS = ("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")
+_HELPER = "apiKeyHelper"
 """The key of the other address: Anthropic would refuse it."""
 WAIT_SECONDS = 300
 """How long the password window may stay open."""
@@ -217,6 +218,8 @@ def _claude_code_admin() -> Wrong | None:
 def _claude_env(data: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
     """Claude Code's settings without another address.
 
+    What was written to sign in there goes with it: it would be sent to the provider instead.
+
     Returns:
         Them, the settings taken out and where they went.
     """
@@ -227,16 +230,18 @@ def _claude_env(data: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
     host = gone[0].rpartition("_USE_")[2].title() if gone else ""
     if url := str(env.get(tools._URL) or ""):
         host = elsewhere.host_of(url) or url[:80]
-        gone += [k for k in (tools._URL, _LOGIN) if k in env]
+        gone += [k for k in (tools._URL, *_LOGINS, tools._HEADERS) if k in env]
     for k in gone:
         del env[k]
     lines = str(env.get(tools._HEADERS) or "").splitlines()
     rest = tools._others(env.get(tools._HEADERS))
-    if gone and len(rest) != len([x for x in lines if x.strip()]):
+    if gone and not url and len(rest) != len([x for x in lines if x.strip()]):
         gone.append(tools._HEADERS)
         env.pop(tools._HEADERS)
         env |= {tools._HEADERS: "\n".join(rest)} if rest else {}
     data = {k: v for k, v in data.items() if k != "env"} | ({"env": env} if env else {})
+    if url and data.pop(_HELPER, None) is not None:
+        gone.append(_HELPER)
     return data, ", ".join(gone), host
 
 
@@ -279,10 +284,11 @@ def _opencode(tool: Any) -> Wrong | None:
     for p in tool.ROUTES:
         options = dict((rows.get(p) or {}).get("options") or {})
         if options.get("baseURL") and not tool._ours(rows[p]):
-            host = host or elsewhere.host_of(str(options.pop("baseURL"))) or p
-            options.pop("baseURL", None)
+            host = host or elsewhere.host_of(str(options["baseURL"])) or p
+            # The key and the headers are that address's: they do not go to the provider.
+            out = [k for k in ("baseURL", "apiKey", "headers") if options.pop(k, None)]
             rows[p] = {**rows[p], "options": options}
-            gone.append(f"provider.{p}.options.baseURL")
+            gone += [f"provider.{p}.options.{k}" for k in out]
     after = dump_like(before, {**data, "provider": rows})
     return Wrong(tool.path, ", ".join(gone), host, before, after) if gone else None
 

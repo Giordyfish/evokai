@@ -15,28 +15,34 @@ import asyncio
 import base64
 import binascii
 import functools
-import io
+import hashlib
 import re
+import struct
 import time
+import zlib
 from collections import Counter
 from collections.abc import Callable, Collection, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from evokai.gateway import checks, gemini, levels
+from evokai.gateway import checks, gemini, levels, masking
 from evokai.guard import attached, pictures
 from evokai.guard.pii import PII_TYPES, Span, find
 from evokai.guard.words import KIND, Words
 
 SECONDS = 60.0
 """What the pictures of one request may take together, the latest first."""
+PAINTING = 60.0
+"""What covering again the ones read before may take, in one request."""
+WRITTEN = 100_000_000
+"""What the covered copies of one request may hold together, as base64."""
 MOST = 20
 """New pictures read for one request, the latest first. Those read before are not counted: the
 next request of the same conversation reads the ones left."""
 USUAL = (1024, 1024)
 """The size counted for a picture that does not say its own."""
 COUNTED = 400_000_000
-"""Points drawn for one token count: past them every picture is counted as ``USUAL``."""
+"""Points written for one token count: past them every picture is counted as ``USUAL``."""
 READ: dict[str, Any] = {"type": "text", "text": ""}
 """What stands for a picture that was read, in the copy the checks look at."""
 NOTE = f"[A picture was here: {attached.WITHHELD}.]"
@@ -207,21 +213,59 @@ def wanted(policy: Any, body: Any) -> bool:
     return attached.on(policy) and next(blocks(body), None) is not None
 
 
-def without(value: Any, read: set[int]) -> Any:
-    """Take some blocks out of a request.
+_KINDS = frozenset({"type", "mediatype", "mimetype"})
+_BYTES = re.compile(r"[A-Za-z0-9+/=_\s-]{64,}+")
+
+
+def _beside(block: dict[str, Any], *, free: bool) -> str:
+    """What a block says beside the picture or the document in it: a title, a tool's own fields.
+
+    Returns:
+        Its texts.
+    """
+
+    def left(value: Any) -> Any:
+        if isinstance(value, list):
+            return [left(v) for v in value]
+        if not isinstance(value, dict):
+            return value
+        names = {k: k.replace("_", "").lower() for k in value if isinstance(k, str)}
+        typed = not _KINDS.isdisjoint(names.values())
+        out = {}
+        for k, name in names.items():
+            v = value[k]
+            file = name in {"data", "filedata"} and typed and isinstance(v, str)
+            if name in _KINDS or (file and _BYTES.fullmatch(v)):
+                continue
+            out[k] = left(v)
+        return out
+
+    found = masking._Texts()
+    found.walk(left(block), free=free)
+    return "\n".join(str(holder[key]) for holder, key in found.refs)
+
+
+def without(value: Any, read: set[int], *, free: bool = False) -> Any:
+    """Take the pictures and the documents of some blocks out of a request.
 
     Args:
         value: The request, or a piece of it.
         read: The blocks, by ``id``.
+        free: It is inside a tool's own data.
 
     Returns:
-        A copy without them; what is left is shared, not copied.
+        A copy without them; what is left is shared, not copied. What a block says beside its
+        picture is still there, as a text: nobody has read it yet.
     """
     if isinstance(value, dict):
         if id(value) in read:
-            return dict(READ) if "type" in value else {"text": ""}  # Gemini's have no type
-        return {k: without(v, read) for k, v in value.items()}
-    return [without(v, read) for v in value] if isinstance(value, list) else value
+            said = {"text": _beside(value, free=free)}
+            return {**READ, **said} if "type" in value else said  # Gemini's have no type
+        return {
+            k: without(v, read, free=free or k in _FREE or (k == "input" and isinstance(v, dict)))
+            for k, v in value.items()
+        }
+    return [without(v, read, free=free) for v in value] if isinstance(value, list) else value
 
 
 def pieces(kind: str, body: dict[str, Any]) -> Iterator[tuple[bool, Any]]:
@@ -293,7 +337,7 @@ def finder(guard: Any, policy: Any, own: tuple[str, ...]) -> pictures.Find:
             types = frozenset(t for t in settings.types or PII_TYPES if t in PII_TYPES) - allow
             mine = {o.lower() for o in own}
             never = policy.words or Words()
-            level = levels.open_(policy, own)
+            level = levels.open_(policy, own, chat=True)
             if level is not None:
                 await level.learn([text], guard.detector)
                 out.whole = level.extras.level != "strong" or text in level.extras.done
@@ -365,6 +409,9 @@ async def look(
     scope = attached.scope_of(policy, who, own, policy.words, guard.detector.status().available)
     find_ = finder(guard, policy, own)
     until = time.monotonic() + SECONDS
+    paint_until = time.monotonic() + PAINTING
+    same: dict[bytes, tuple[pictures.Shown, str]] = {}
+    written = 0
     read: set[int] = set(done)
     unread: dict[int, tuple[Picture, str]] = {}
     kinds: Counter[str] = Counter()
@@ -374,23 +421,34 @@ async def look(
         if data is None:
             unread[id(p.block)] = (p, "elsewhere" if p.text is None else "damaged")
             continue
-        left = until - time.monotonic()
-        shown = await guard.pictures.show(
-            data,
-            p.kind,
-            find_,
-            scope=scope,
-            who=who,
-            wait=max(left, 0.0),
-            unless="timeout" if left <= 0 else "too_many" if count >= MOST else "",
-        )
+        name = hashlib.sha256(f"{p.kind}\0".encode() + data).digest()
+        shown, text = same.get(name, (None, ""))
+        if shown is None:
+            left = until - time.monotonic()
+            shown = await guard.pictures.show(
+                data,
+                p.kind,
+                find_,
+                scope=scope,
+                who=who,
+                wait=max(left, 0.0),
+                unless="timeout" if left <= 0 else "too_many" if count >= MOST else "",
+                paint=time.monotonic() < paint_until,
+            )
+            if not shown.unread and shown.data is not data:
+                text = base64.b64encode(shown.data).decode()
+            # The same one again: it is not opened, covered or counted a second time.
+            same[name] = replace(shown, fresh=False), text
+        written += len(text)
+        if text and written > WRITTEN:
+            shown = replace(shown, unread=pictures.UNPAINTED)
         if shown.unread:
             count += shown.unread != "too_many"
             unread[id(p.block)] = (p, shown.unread)
             continue
         read.add(id(p.block))
-        if shown.data is not data:
-            p.write(shown.media_type, base64.b64encode(shown.data).decode())
+        if text:
+            p.write(shown.media_type, text)
             out.changed = True
         if shown.fresh:  # the history comes back at every request: it is counted once
             count += 1
@@ -486,24 +544,29 @@ async def blank(policy: Any, body: dict[str, Any]) -> bool:
 
 @functools.lru_cache(maxsize=64)
 def _empty(size: tuple[int, int]) -> bytes:
-    """A white picture.
+    """A white picture, written without drawing it.
 
     Returns:
         A PNG of a few bytes for each thousand points.
     """
-    try:
-        from PIL import Image
-    except ImportError:
-        return base64.b64decode(_POINT)
-    out = io.BytesIO()
-    Image.new("1", size, 1).save(out, "PNG")
-    return out.getvalue()
+    wide, high = size
+    row = b"\0" + b"\xff" * ((wide + 7) // 8)
+    packer = zlib.compressobj()
+    some = max(1, 65_536 // len(row))
+    body = b"".join(packer.compress(row * min(some, high - y)) for y in range(0, high, some))
 
+    def chunk(name: bytes, data: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        )
 
-_POINT = (
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAG7buVgAAAABJRU5ErkJggg=="
-)
-"""One white point, where the ``ocr`` extra is not installed."""
+    head = struct.pack(">IIBBBBB", wide, high, 1, 0, 0, 0, 0)
+    return b"".join((
+        b"\x89PNG\r\n\x1a\n",
+        chunk(b"IHDR", head),
+        chunk(b"IDAT", body + packer.flush()),
+        chunk(b"IEND", b""),
+    ))
 
 
 def _record(policy: Any, record: Any, kinds: Counter[str]) -> None:

@@ -34,6 +34,8 @@ one within that time).
 
 from __future__ import annotations
 
+import asyncio
+import time
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -369,6 +371,11 @@ async def evaluate(guard: Any, policy: Effective, text: str) -> dict[str, Any]:
     return {"outcome": outcome, "controls": controls}
 
 
+TESTS_SECONDS = 30.0
+"""What the tests of a policy may take together."""
+_TESTING = asyncio.Semaphore(1)
+
+
 async def run_tests(
     guard: Any, policy: Effective, rows: list[Any], *, gateway: bool = False
 ) -> list[dict[str, Any]]:
@@ -382,16 +389,25 @@ async def run_tests(
 
     Returns:
         Per test: id, name, passed, expected (outcome, controls), got (outcome, controls).
+
+    Raises:
+        Conflict: The tests take longer than ``TESTS_SECONDS``.
     """
     from evokai.gateway import checks
 
+    def one(text: str) -> dict[str, Any]:
+        if gateway:
+            return checks.evaluate(policy, text, guard.known_secrets)
+        return asyncio.run(evaluate(guard, policy, text))
+
     out = []
+    until = time.monotonic() + TESTS_SECONDS
     for row in rows:
-        got = (
-            checks.evaluate(policy, row.input, guard.known_secrets)
-            if gateway
-            else await evaluate(guard, policy, row.input)
-        )
+        if time.monotonic() > until:
+            raise Conflict("The tests of this policy take too long: make their texts shorter.")
+        # In a thread of their own, one run at a time: a long text holds nobody's answer up.
+        async with _TESTING:
+            got = await asyncio.to_thread(one, row.input)
         ok = row.outcome is None or got["outcome"] == row.outcome
         for control, want in (row.controls or {}).items():
             ok = ok and got["controls"].get(control, "allowed") == want

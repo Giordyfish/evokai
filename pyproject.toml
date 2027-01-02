@@ -1,6 +1,6 @@
 [project]
 name = "evokai"
-version = "0.25.1"
+version = "0.26.0"
 description = "Agents runtime: any model provider, MCP tools, skills and voice sessions"
 authors = [
     { name = "Giordano Pescetelli", email = "giordano.pescetelli@gmail.com" }
@@ -39,6 +39,7 @@ dependencies = [
     "uvicorn[standard]>=0.58.0",
     "num2words>=0.5.14",
     # Later releases have no ready package for macOS 14, which Evokai Desktop supports.
+    "regex>=2026.11.9",
     "google-re2>=1.1.20251105,<1.1.20261208",
 ]
 

@@ -100,7 +100,8 @@ the longest the gateway waits for the provider's next bytes.
 
 What goes up: the body bytes as they came, the query, and every header except the hop-by-hop ones (`connection`,
 `keep-alive`, `transfer-encoding`, `te`, `trailer`, `upgrade`, `proxy-*`), `host` and `content-length` (recomputed
-for the same bytes) and `x-evokai-key`. `authorization` (the person's login), every `anthropic-*` header
+for the same bytes), `x-evokai-key`, cookies and what a proxy in front of Evokai adds (`x-forwarded-*`, `via` and the
+like); `accept-encoding` keeps the encodings whose tokens can be counted. `authorization` (the person's login), every `anthropic-*` header
 (`anthropic-beta` carries the login's capability: stripping it fails the request) and `x-claude-code-*` go through
 unchanged, as the [Claude Code gateway protocol](https://code.claude.com/docs/en/llm-gateway-protocol.md) requires.
 
@@ -126,10 +127,18 @@ In order, before anything is forwarded; the first that refuses ends them.
 | The person's token caps on this gateway, per day and per month (UTC), when set | 429 (`gateway.cap`) |
 | The guard's input checks on the new text: `input.size`, `input.secrets`, `pii.model`, `scope` | 400, 451 on the Anthropic door (the control); with `gateway.action: mask`, `input.secrets` and `pii.model` [mask instead](#masking-instead-of-refusing) |
 
+The caps count what the provider's answers say. An answer that does not say it (a stream its tool cut short, an endpoint that
+leaves it out) counts as an estimate from its length. Requests under way count too, with an estimate, so several sent
+together do not pass a cap that one of them uses up. The month's tokens stay counted, without a name, when the
+retention of the records is shorter than the month.
+
 A token count (`count_tokens`) is not a model call, but its body reaches the provider: it passes the key, provider, model
-and data protection checks and the input checks on its new text (a refusal stops it before the provider), with no rate
-or cap counted. When the gateway masks, a count is masked the same way (without events), so the provider counts the
-masked request.
+and data protection checks and the input checks on its new text (a refusal stops it before the provider). It has a rate of
+its own, five times `abuse.requests_per_minute`, and counts for no cap. When the gateway masks, a count is masked the same
+way (without events), so the provider counts the masked request, and what masking does not hide (`input.unread`, `scope`,
+`input.size`) still refuses it.
+
+Whatever `input.size` says, more than 5,000,000 characters of new text are refused.
 
 A refusal is in the provider's error shape (Anthropic: `{"type": "error", "error": {"type": "invalid_request_error",
 "message": ...}}` with `x-should-retry: false`; OpenAI: `{"error": {"message", "type", "code", "param"}}`), with a
@@ -157,10 +166,15 @@ message the tool put after it (a prefill). For Codex: the `user` messages and th
 since the model's last item before the person's newest one, and the model's items the tool put after it; its
 `instructions` and `developer` messages are the tool's own. Signed thinking and reasoning are not read. Images,
 sound and files cannot be read, whether they are in the request, at an address or known to the provider by an id: what happens to a request whose new text carries one is the `input.unread`
-control's choice (below). The conversation's history was checked when it was new and is not
-checked again; the tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked,
+control's choice (below). The conversation's history was checked when it was new. A gateway that refuses remembers for
+30 days, as a keyed hash, which messages went: one in the history that it never let through is checked as new text for
+secrets, personal data and the person's own words, so a refused message does not go with the next one. The tool's own system prompt (and its mid-conversation reminders) is not the person's and is not checked,
 and neither are the definitions of the tools a request declares.
-A secret pasted early in a conversation is refused on that request; once refused it never reaches the history.
+A secret pasted early in a conversation is refused on that request, and again if a later request carries it in its history.
+The person then starts a new conversation, or goes back to before that message.
+Invisible characters are taken out before the checks when `input.encoding` is enforced, so they split no value in two. For OpenAI, the
+variables of a stored prompt and the request's `metadata` are read and masked too. A field of a request that Evokai does
+not know is forwarded as it is, and is not reported.
 Masking is the exception: it replaces the values of the **whole** request on every request (see below), because the
 history the tool re-sends still holds them.
 
@@ -214,10 +228,16 @@ A stopped action never reaches the tool: in its place the person reads `🪄 Evo
 reason, and the model is told at the next step, so it can go another way. The gateway holds an action's bytes until it
 has read the whole of it; the text of the answer keeps flowing.
 
-Commands are read as a shell reads them: `sudo`, `env`, `bash -c`, several commands on one line, options in another
-order. What to know: only what is written is read. A command built while it runs, or a script the tool wrote earlier and
-now starts, is not recognised, so this guides a tool and stops accidents: it is not a sandbox. The actions of the
-Claude and ChatGPT chats are not read.
+Commands are read as a shell reads them (bash, zsh, PowerShell and Windows' `cmd`): quotes, comments and here-documents,
+`sudo`, `timeout`, `find -exec`, `bash -c`, several commands on one line, options in another order or form (`git push -f` is
+`git push --force`). A rule about a file holds however the path is written (`./`, `..`, a wildcard), and `secrets/*` holds
+for the folder itself. An action that cannot be read whole (a quote that never closes, more than 200,000 characters) is
+stopped under `enforce` where a list of commands or addresses is set, and recorded as `action_not_read`. With
+`tools.egress_allow`, so is an address nobody can read: `curl $URL`, unless the same line says what `URL` is.
+
+What to know: only what is written is read. A command built while it runs, or a script the tool wrote earlier and now
+starts, is not recognised, so this guides a tool and stops accidents: it is not a sandbox. The actions of the Claude and
+ChatGPT chats are not read.
 
 ### The supervisor
 
@@ -231,12 +251,13 @@ stop an action.
 | Setting | |
 | --- | --- |
 | `mode` | `off`, `monitor` (the action goes on, the answer is recorded) or `enforce` (the action waits, 20 seconds at most) |
-| `when` | `risky` (deleting, publishing, sending data out, using passwords) or `every` |
+| `when` | `risky` (deleting, publishing, sending data out, using passwords, code written in the command line) or `every` |
 | `model` | one of the deployment's models. Its data protection rules hold, and so do the [rules on models](#rules-on-models) (a refusal counts as no answer), and its usage is recorded with the tag `evokai:supervisor` |
 | `rules` | what to stop, in plain words, at most 4000 characters. Empty: what deletes, publishes, sends data out or uses passwords when the person did not ask for it |
 
 The model reads the action and the person's last message, with personal data and secrets replaced by placeholders.
-Without an answer (no model, an error, too slow) the risky actions are stopped and the others go on. The events carry
+A long action is asked about in parts, and one answer that says stop is enough. Without an answer (no model, an error, too slow, an
+action too long for eight parts) the risky actions are stopped and the others go on. The events carry
 `supervisor` and `stopped` or `no_answer`, never the text. A rule of a tool or a person changes only the fields it sets.
 
 A computer that joined asks this server (`POST /gw/desktop/judge`), which uses its own rules and keeps no text. A model
@@ -319,6 +340,10 @@ Limits:
 - A value the model writes itself (not a placeholder) is masked in the history of the next request: the model then
   sees its own answer with a placeholder in it.
 - A placeholder the model changes (a typo, a translation) is not put back.
+- A placeholder in the address of a link or a picture of another site is not put back: opening it would send the value
+  there. Mail and phone links, addresses of this computer and code blocks get theirs.
+- A name or an address that a shell would run (`$(...)`, a backtick, a `;`) is not put back in the arguments of a tool that
+  runs commands.
 - What the declared tools say of themselves (names, descriptions, schemas) is not masked: only the person's own words are, in
   [Evokai Desktop](desktop.md#your-words).
 - PDFs and files sent as bytes (or by a provider file id) are neither read nor masked, nor are images unless
@@ -373,6 +398,15 @@ A rule may also hold `controls` (`{"tools.policy": "enforce"}`, for `input.size`
 
 What is found is hidden or refused as the gateway's `security.gateway.action` says. A provider that the gateway does not
 enable stays off for everybody.
+
+A tool that names itself in `x-evokai-tool` can be given stricter rules by that name, never looser ones than the gateway's: anyone
+who holds the key can write the header. `blocked_tools` goes by the same name, so it stops a tool that says what it is,
+not a program that lies about it. On a computer with Evokai Desktop the name is Evokai's own.
+
+Only owners write the rules of a person, and a new key at the same address keeps them. Once there are rules for single people,
+an operator who adds a person gives their e-mail. An address has one live key, whether it is the key's e-mail or its
+name, and an operator cannot give a key an address that would bring it other profiles. The address itself is still the word of
+whoever writes it: connect the [company directory](directory.md) where that matters.
 
 ## Profiles
 
@@ -436,7 +470,9 @@ The detectors are the guard's; no detector finds everything, so a rule on data l
 **Where a request can be sent.** To a model this deployment allows (`EVOKAI_MODEL_ALLOW`) and is connected to, with an
 endpoint of its [provider catalog](data-protection.md#the-provider-catalog) or the provider's usual variables
 (`OLLAMA_BASE_URL`, `AZURE_OPENAI_ENDPOINT`, `ANTHROPIC_API_KEY`...). It goes with the deployment's own key: the person's
-credentials, cookies and account headers stay behind. Nothing is translated: the model must be served in the format the tool
+credentials, cookies and account headers stay behind, and so does whatever would reach something in the deployment's own account:
+stored answers, conversations, prompts and files named by an id, tools the provider runs by itself (file search, web search,
+remote MCP servers, code), and a router's own choices. Only the fields a model needs to answer go. Nothing is translated: the model must be served in the format the tool
 speaks, Anthropic's Messages for Claude Code, OpenAI's Responses for Codex, chat completions, or Gemini's. Many servers of open
 models answer more than one of them. Bedrock and Vertex are not reached this way. What a model thought in earlier turns is
 signed for its own provider, so it is left out when another provider's model answers.
@@ -498,7 +534,7 @@ first one.
   is a set of rules, not a review: read what you publish.
 - **For everyone, or for some**: a skill is for everyone in the gateway, or only for the people whose rules name it (`skills`).
 - **How it arrives** (`install`): `ask`, the default, waits for each person's yes; `auto` installs and updates by itself, and
-  tells the person.
+  tells the person. Who joined before you chose `auto` is asked once on their computer, and until then each skill waits for their yes.
 
 A name has small letters, digits and `-`, at most 64 characters; a skill has at most 50 files besides `SKILL.md` and 1 MB in all.
 Versions are never changed; the last 50 are kept. Applications' own skills are another thing: they stay on the server.
@@ -537,7 +573,10 @@ one more thing recorded about people: the **Notice** page has the paragraph to g
 | `rules` | decisions by server: `remote:<host>`, whatever name each person gave it, or `local:<program>:<name>`; `null` removes one |
 
 A local server is known by its program's name and its own: whoever renames it makes a new one, which `new` decides
-about. With `block` for the new ones, only what was allowed works. A server no longer on any computer stays in the list with the
+about. A host is the same with its default port or a final dot. With `block` for the new ones, only what was allowed works:
+a local server is its program and its name, not its arguments, so allowing `local:npx:docs` allows any package a person starts under
+that name in their own settings. It does not allow one that a project's `.mcp.json` starts: for `npx`, `docker`, `python` and
+the other programs that run what they are told, that is another server, `npx (in a project)`, with its own decision. A server no longer on any computer stays in the list with the
 day it was last seen, as long as the gateway's records are kept. A person's servers are in their export and are
 deleted with them.
 

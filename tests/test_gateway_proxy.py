@@ -510,7 +510,8 @@ async def test_the_oauth_token_answer_identifies_a_signed_in_cli(gate: Gate) -> 
     host, path = "platform.claude.com", "/v1/oauth/token"
     assert gate.proxy.connect(host, 443) == "intercept"
     assert gate.proxy.adapter("POST", host, path) is None  # identity only: never read or masked
-    assert gate.proxy.adapter("POST", host, "/api/anything") is None
+    other = gate.proxy.adapter("POST", host, "/api/anything")
+    assert other is not None and other.mask  # only the sign-in passes unread
     kind = gate.proxy.learns("POST", host, path)
     assert kind == "oauth_signin"
     await gate.proxy.learn(
@@ -1207,10 +1208,12 @@ async def test_end_to_end_the_bridge_tool_result_is_replaced(tmp_path: Path) -> 
 async def test_end_to_end_a_body_over_the_limit_is_refused(tmp_path: Path) -> None:
     async with stack(tmp_path, proxy_max_body_mb=1) as s, s.client() as pc:
         s.gate.proxy.max_body = 1024 * 1024
-        await pc.get("https://api.anthropic.com/api/oauth/profile")
+        await s.gate.learn_cli()
         big = fx.messages_body("x" * (2 * 1024 * 1024))
         r = await pc.post(
-            "https://api.anthropic.com/v1/messages", json=big, headers={"user-agent": fx.CLI_UA}
+            "https://api.anthropic.com/v1/messages",
+            json=big,
+            headers={"user-agent": fx.CLI_UA, "authorization": f"Bearer {fx.ACCESS_TOKEN}"},
         )
         assert r.status_code == 200 and b"too large for the company policy" in r.content
         assert not [x for x in s.up.seen if x.path == "/v1/messages"]

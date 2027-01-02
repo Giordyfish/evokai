@@ -1315,6 +1315,8 @@ export interface DesktopProtection {
   }
   /** The person's own words: always to hide, whatever the level, and never to hide. */
   words: { hide: string[]; never: string[] }
+  /** The person's own e-mail and name, which Claude Code's provider has already: whether they go as they are in Claude Code. */
+  yours: { on: boolean; values: string[] }
   /** The reading of pictures, and the download of what reads them. */
   pictures: { on: boolean; ready: boolean; downloading: boolean; done: number; size: number; error: string }
   /** Whether the person is asked what to do with their message, and when. */
@@ -1417,6 +1419,14 @@ export interface DesktopCompany extends Omit<GatewayDesktop, 'company'> {
   refuses?: Record<string, 'tool' | 'provider'>
   /** The MCP servers of the tools here, exactly as the company is told; null when it does not ask. */
   mcp?: DesktopMcpServer[] | null
+  /** Whether a model of its server reads what the coding tools do. */
+  supervisor?: boolean
+  /** What it adds to every conversation of the coding tools. */
+  instructions?: string[]
+  /** What of these the person has not read yet. */
+  news?: Array<'supervisor' | 'skills' | 'instructions'>
+  /** Which rules are shown: sent back with `POST /v1/desktop/company/agree`. */
+  shown?: string
 }
 export interface DesktopMcpServer {
   tool: string
@@ -1430,7 +1440,7 @@ export interface DesktopMcpServer {
 export interface DesktopSignIn {
   state: 'none' | 'waiting' | 'ready' | 'failed'
   look: DesktopLook | null
-  why: '' | 'company_signin_failed' | 'company_computers'
+  why: '' | 'company_signin_failed' | 'company_computers' | 'company_elsewhere'
 }
 /** Who a code is from, before joining (`POST /v1/desktop/company/look`). */
 export interface DesktopLook {
@@ -1443,6 +1453,10 @@ export interface DesktopLook {
   mcp?: boolean
   /** Whether it installs its skills by itself. */
   skills?: boolean
+  /** Whether a model of its server reads what the coding tools do. */
+  supervisor?: boolean
+  /** What it adds to every conversation of the coding tools. */
+  instructions?: string[]
 }
 /** Evokai Desktop's Activity page (`GET /v1/desktop/activity`): counts, never a text. */
 export interface DesktopActivity {

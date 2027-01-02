@@ -152,7 +152,7 @@ def listen(home: Path) -> socket.socket:
     The tools' settings name the port, so it changes only when something else holds it.
 
     Returns:
-        The bound socket (loopback only).
+        The listening socket (loopback only).
 
     Raises:
         OSError: The computer has no free port.
@@ -164,11 +164,17 @@ def listen(home: Path) -> socket.socket:
     raise OSError("no free port on this computer")
 
 
+BACKLOG = 256
+
+
 def bind(port: int) -> socket.socket:
     """Take one port of this computer (0: any free one).
 
+    It listens from now on, whenever it is answered: until then, another account of this computer
+    could take the port too, and get what the tools send.
+
     Returns:
-        The bound socket (loopback only).
+        The listening socket (loopback only).
 
     Raises:
         OSError: Something else holds it.
@@ -178,6 +184,7 @@ def bind(port: int) -> socket.socket:
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
         s.bind((HOST, port))
+        s.listen(BACKLOG)
     except OSError:
         s.close()
         raise

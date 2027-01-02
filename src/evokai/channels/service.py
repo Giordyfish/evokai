@@ -29,18 +29,27 @@ import json
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from evokai.channels import approvals
 from evokai.channels import email as mail
-from evokai.channels.config import EmailConfig, SlackConfig, TeamsConfig, env_names, validate
+from evokai.channels.config import (
+    EmailConfig,
+    SlackConfig,
+    TeamsConfig,
+    check_secrets,
+    env_names,
+    validate,
+)
 from evokai.channels.mapping import ChannelUser, Mapper, MappingRefused
 from evokai.channels.slack import Slack, button
+from evokai.channels.slack import api as slack_api
 from evokai.channels.slack import text_of as slack_text
 from evokai.channels.teams import Teams, card, reference_of
 from evokai.channels.teams import text_of as teams_text
-from evokai.core.errors import AppError, NotFound
+from evokai.core import outbound
+from evokai.core.errors import AppError, BadRequest, NotFound
 from evokai.core.security import SessionClaims
 from evokai.core.util import new_id
 from evokai.db import models as m
@@ -241,6 +250,62 @@ class ChannelService:
 
     # lookup
 
+    def config_of(self, app: m.Application, rec: m.ChannelRecord) -> Any:
+        """A stored channel's configuration, checked (also against the operator's list of today).
+
+        Returns:
+            It (``BadRequest`` is raised when it is not valid, or names a variable not for it).
+        """
+        cfg = validate(rec.kind, rec.config)
+        check_secrets(cfg, self.svc.settings.connector_secret_envs, app.slug)
+        return cfg
+
+    async def check(
+        self, app: m.Application, kind: str, config: dict[str, Any], before: m.ChannelRecord | None
+    ) -> Any:
+        """Check a configuration before it is saved: its values, its secrets, its servers.
+
+        Args:
+            app: The application.
+            kind: The channel's kind.
+            config: The configuration sent.
+            before: The channel as it is stored, when it is being changed.
+
+        Returns:
+            The configuration.
+
+        Raises:
+            BadRequest: Not valid, a variable that is not for this channel (``connector_env``), or
+                an address that may not be called (``outbound_address``).
+        """
+        cfg = validate(kind, config)
+        stored = None
+        if before is not None:
+            with contextlib.suppress(AppError):
+                stored = validate(kind, before.config)
+        check_secrets(
+            cfg,
+            self.svc.settings.connector_secret_envs,
+            app.slug,
+            before=stored,
+            elsewhere=await self.svc.store.channels.named_elsewhere(app.id),
+            saving=True,
+        )
+        if isinstance(cfg, SlackConfig):
+            slack_api(cfg)
+        elif isinstance(cfg, TeamsConfig):
+            for place in (cfg.approvals, cfg.alerts):
+                if place and not self.teams.service_url_allowed(cfg, place.service_url):
+                    raise BadRequest(
+                        "service_url is not an address of the Bot Connector.", code="channel"
+                    )
+        else:
+            if cfg.imap is not None:
+                await outbound.check_host(cfg.imap.host, cfg.imap.port, "The IMAP server")
+            if cfg.smtp is not None:
+                await outbound.check_host(cfg.smtp.host, cfg.smtp.port, "The SMTP server")
+        return cfg
+
     async def channel(
         self, app_slug: str, kind: str, name: str
     ) -> tuple[m.Application, m.ChannelRecord, Any]:
@@ -260,7 +325,7 @@ class ChannelService:
         if app is None or app.status != "active" or rec is None or not rec.enabled:
             raise NotFound("Unknown channel.", code="unknown_channel")
         try:
-            cfg = validate(kind, rec.config)
+            cfg = self.config_of(app, rec)
         except AppError as e:
             raise NotFound("Unknown channel.", code="unknown_channel") from e
         return app, rec, cfg
@@ -451,8 +516,13 @@ class ChannelService:
             (``duplicate``, ``rate``, ``unknown``, a loop reason, ``unreadable``, ``failed``).
         """
         try:
-            msg = mail.parse(raw, cfg.max_body_chars)
-        except ValueError:
+            # In a thread, and nothing it trips on is let through: anybody can write to a mailbox.
+            msg = await asyncio.to_thread(mail.parse, raw, cfg.max_body_chars)
+        except Exception as e:
+            log.info(
+                "channel_mail_unreadable",
+                extra={"channelName": rec.name, "error": type(e).__name__},
+            )
             return "unreadable"
         reason = mail.loop_reason(msg, cfg)
         if reason == "unauthenticated" and not cfg.authenticated_by:
@@ -618,8 +688,11 @@ class ChannelService:
         """
         handled = 0
         for rec in await self.svc.store.channels.enabled("email"):
+            app = await self.svc.store.applications.get(rec.application_id)
+            if app is None or app.status != "active":
+                continue
             try:
-                cfg = validate("email", rec.config)
+                cfg = self.config_of(app, rec)
             except AppError:
                 continue
             if cfg.inbound != "imap" or cfg.imap is None:
@@ -629,20 +702,23 @@ class ChannelService:
                 f"channel:poll:{rec.id}", "1", cfg.imap.poll_seconds
             ):
                 continue
-            app = await self.svc.store.applications.get(rec.application_id)
-            if app is None or app.status != "active":
-                continue
             try:
+                await outbound.check_host(cfg.imap.host, cfg.imap.port, "The IMAP server")
                 found, state = await asyncio.to_thread(
                     self.mailer.fetch_new, cfg.imap, dict(rec.state or {})
                 )
             except Exception as e:
                 await self._failed(rec, e)
                 continue
-            await self.svc.store.channels.set_state(rec.id, state)
-            for _uid, raw in found:
-                await self.email(app, rec, cfg, raw)
+            for uid, raw in found:
+                # The position moves message by message: one that fails takes no other with it.
+                await self.svc.store.channels.set_state(rec.id, {**state, "lastUid": uid})
+                try:
+                    await self.email(app, rec, cfg, raw)
+                except Exception as e:
+                    await self._failed(rec, e)
                 handled += 1
+            await self.svc.store.channels.set_state(rec.id, state)
             if not found:
                 await self.svc.store.channels.seen(rec.id, status="ok")
         return handled
@@ -700,6 +776,9 @@ class ChannelService:
             outcome = await self._turn(
                 app, rec, subject, conversation_id, text=text, confirm=confirm, user=who
             )
+            if outcome.connects and ref.get("kind") not in {None, "personal"}:
+                # The link is the asker's own: in a group they are told to ask in private.
+                outcome.connects = [{**c, "url": None, "group": True} for c in outcome.connects]
             for reply in self.teams_replies(app, outcome, confirm):
                 await self.teams.send(cfg, ref, reply)
             await self.svc.store.channels.seen(rec.id, status="ok")
@@ -727,7 +806,11 @@ class ChannelService:
             body = [
                 {
                     "type": "TextBlock",
-                    "text": message(app, "channel.connectText", provider=c.get("title")),
+                    "text": message(
+                        app,
+                        "channel.connectPrivately" if c.get("group") else "channel.connectText",
+                        provider=c.get("title"),
+                    ),
                     "wrap": True,
                 }
             ]
@@ -844,7 +927,7 @@ class ChannelService:
                 text=text,
                 user=approvals.Person(cfg, str(event["user"]), team=team),
             )
-            await self._slack_reply(app, cfg, channel, thread_ts, outcome)
+            await self._slack_reply(app, cfg, channel, thread_ts, outcome, user=str(event["user"]))
             await self.svc.store.channels.seen(rec.id, status="ok")
         except Exception as e:
             await self._failed(rec, e)
@@ -919,24 +1002,49 @@ class ChannelService:
             outcome = await self._turn(
                 app, rec, subject, th.conversation_id, text=text, confirm=confirm, user=who
             )
-            await self._slack_reply(app, cfg, channel, thread_ts, outcome)
+            await self._slack_reply(app, cfg, channel, thread_ts, outcome, user=user_id)
             await self.svc.store.channels.seen(rec.id, status="ok")
         except Exception as e:
             await self._failed(rec, e)
 
     async def _slack_post(
-        self, cfg: SlackConfig, channel: str, thread_ts: str, text: str, blocks: list | None = None
+        self,
+        cfg: SlackConfig,
+        channel: str,
+        thread_ts: str,
+        text: str,
+        blocks: list | None = None,
+        *,
+        only: str | None = None,
     ) -> None:
+        """Post in a thread; with ``only``, a message that person alone sees."""
         body: dict[str, Any] = {"channel": channel, "thread_ts": thread_ts, "text": text[:3_900]}
         if blocks:
             body["blocks"] = blocks
+        if only:
+            await self.slack.call(cfg, "chat.postEphemeral", {**body, "user": only})
+            return
         await self.slack.call(cfg, "chat.postMessage", body)
 
     async def _slack_reply(
-        self, app: m.Application, cfg: SlackConfig, channel: str, thread_ts: str, o: Outcome
+        self,
+        app: m.Application,
+        cfg: SlackConfig,
+        channel: str,
+        thread_ts: str,
+        o: Outcome,
+        *,
+        user: str,
     ) -> None:
-        for text, blocks in self.slack_replies(app, o):
+        # A link that connects an account is the asker's own: in a channel nobody else sees it
+        # (a colleague who followed it could end up connecting theirs to the asker).
+        direct = channel.startswith("D")
+        for text, blocks in self.slack_replies(app, replace(o, connects=[])):
             await self._slack_post(cfg, channel, thread_ts, text, blocks)
+        for text, blocks in self.slack_replies(app, Outcome(connects=o.connects)):
+            await self._slack_post(
+                cfg, channel, thread_ts, text, blocks, only=None if direct else user
+            )
 
     @staticmethod
     def slack_replies(app: m.Application, o: Outcome) -> list[tuple[str, list[dict] | None]]:
@@ -1065,7 +1173,7 @@ class ChannelService:
         for rec in await self.svc.store.channels.all(app.id):
             error = None
             try:
-                cfg = validate(rec.kind, rec.config)
+                cfg = self.config_of(app, rec)
                 envs = env_names(cfg)
             except AppError as e:
                 error, envs = e.message, env_names(rec.config)
@@ -1104,7 +1212,7 @@ class ChannelService:
 
         out: list[dict[str, Any]] = []
         try:
-            cfg = validate(rec.kind, rec.config)
+            cfg = self.config_of(app, rec)
             out.append({"check": "config", "ok": True, "detail": ""})
         except AppError as e:
             return [{"check": "config", "ok": False, "detail": e.message}]

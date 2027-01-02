@@ -415,7 +415,7 @@ export function AppAvatar({ slug, name, big }: { slug: string; name: string; big
 }
 
 /** Tabs with the underline that glides. */
-export function Tabs(p: { items: Array<{ key: string; label: string; href: string; count?: number | null }>; current: string; label: string }) {
+export function Tabs(p: { items: Array<{ key: string; label: string; href: string; count?: number | null }>; current: string; label: string; /** On a phone the tabs go on a second line: none is out of sight. */ wrap?: boolean }) {
   const nav = useRef<HTMLElement>(null)
   const place = () => {
     const t = nav.current
@@ -433,7 +433,7 @@ export function Tabs(p: { items: Array<{ key: string; label: string; href: strin
     return () => removeEventListener('resize', place)
   }, [])
   return (
-    <nav class="tabs" aria-label={p.label} ref={nav}>
+    <nav class={p.wrap ? 'tabs wraps' : 'tabs'} aria-label={p.label} ref={nav}>
       {p.items.map((t) => (
         <a key={t.key} href={t.href} aria-current={t.key === p.current ? 'page' : undefined}>
           {t.label}

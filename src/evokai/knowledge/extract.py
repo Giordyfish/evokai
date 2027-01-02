@@ -13,11 +13,15 @@ from __future__ import annotations
 import csv
 import io
 import re
+import time
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
-from typing import Literal
+from typing import Any, Literal, cast
 from xml.etree import ElementTree as ET  # ruff: ignore[suspicious-xml-etree-import] (the zip's own XML; no entities are resolved)
+
+from evokai.core.inflate import Budget, InflateError, TooLarge
 
 BlockKind = Literal["heading", "text", "table"]
 
@@ -93,6 +97,43 @@ MIME_OF = {
     "csv": "text/csv",
 }
 MAX_PAGES = 3_000
+SECONDS = 120.0
+"""What reading one document may take of a processor: a file is anybody's, and some are written to
+be read for ever."""
+MAX_CHARS = 30_000_000
+"""The longest text read out of one document."""
+MAX_PDF_CONTENT = 80_000_000
+"""Bytes the drawings of a PDF's pages may open to, all together (many may name the same one)."""
+MAX_OPEN = 150_000_000
+"""Bytes the parts of an Office document that are read may open to, all together."""
+MAX_PART = 60_000_000
+MAX_KEPT = 1_000_000
+"""Elements of a document's XML kept at once: a table, a slide."""
+
+
+class Clock:
+    """The time and the room one document has."""
+
+    def __init__(self, seconds: float = SECONDS) -> None:
+        """Start.
+
+        Args:
+            seconds: Of this thread's processor time.
+        """
+        self.end = time.thread_time() + seconds
+        self.chars = 0
+
+    def check(self, chars: int = 0) -> None:
+        """Count some text.
+
+        Raises:
+            Unreadable: The time is over, or the text is too long.
+        """
+        self.chars += chars
+        if self.chars > MAX_CHARS:
+            raise Unreadable("the document has too much text")
+        if time.thread_time() > self.end:
+            raise Unreadable("the document takes too long to read")
 
 
 def detect(name: str, mime: str | None, data: bytes = b"") -> str | None:
@@ -208,7 +249,7 @@ def _paragraphs(text: str, page: int | None = None) -> list[Block]:
     def flush() -> None:
         if para:
             joined = re.sub(r"-\n(?=[a-zà-ù])", "", "\n".join(para))
-            joined = re.sub(r"[ \t]*\n[ \t]*", " ", joined).strip()
+            joined = joined.replace("\n", " ")  # each line is stripped already
             if joined:
                 out.append(Block("text", joined, page=page))
             para.clear()
@@ -262,11 +303,23 @@ def _pdf(data: bytes) -> Extracted:
             raise Unreadable(f"the PDF has {n} pages (at most {MAX_PAGES})")
         blocks: list[Block] = []
         chars = 0
+        clock, left = Clock(), MAX_PDF_CONTENT
+
+        def tick(*_operation: Any) -> None:
+            clock.check()
+
         for i, page in enumerate(pages, 1):
+            text = ""
             try:
-                text = page.extract_text() or ""
+                content = page.get_contents()
+                left -= len(content.get_data()) if content is not None else 0
+                if left >= 0:
+                    text = page.extract_text(visitor_operand_before=tick) or ""
             except Exception:  # a broken page loses its text, not the document
                 text = ""
+            if left < 0:
+                raise Unreadable("the PDF is too large once unpacked")
+            clock.check(len(text))  # also when the library caught what ``tick`` raised
             chars += len(re.sub(r"\s", "", text))
             blocks += _paragraphs(text, i)
         title = None
@@ -290,20 +343,107 @@ P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 def _zip(data: bytes) -> zipfile.ZipFile:
     try:
         return zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as e:
+    except (zipfile.BadZipFile, OSError, ValueError, NotImplementedError) as e:
         raise Unreadable("the file is damaged") from e
 
 
-def _xml(z: zipfile.ZipFile, name: str) -> ET.Element:
+def local(tag: str) -> str:
+    """An element's name without its namespace.
+
+    Returns:
+        The name.
+    """
+    return tag.rsplit("}", 1)[-1]
+
+
+class _Every(frozenset[str]):
+    """Every name there is."""
+
+    def __contains__(self, _name: object) -> bool:
+        return True
+
+
+EVERY = _Every()
+
+
+def elements(
+    z: zipfile.ZipFile, part: str, budget: Budget, keep: frozenset[str] = frozenset()
+) -> Iterator[tuple[str, ET.Element]]:
+    """The start and the end of each element of a part, without keeping the whole of it.
+
+    An element is forgotten once its end was given, with everything in it, unless it is inside one
+    of ``keep``: that one has all its content at its end.
+
+    Args:
+        z: The archive.
+        part: The part's name.
+        budget: What the archive may still open to.
+        keep: The names (without namespace) of the elements whose content is wanted.
+
+    Yields:
+        ``("start" | "end", element)``.
+
+    Raises:
+        Unreadable: XML that is broken, too large, or that declares a document type.
+    """
+    parser = ET.XMLPullParser(("start", "end"))  # expat resolves no external entities
+    path: list[ET.Element] = []
+    inside = kept = 0
+    clock, tail = Clock(), b""
     try:
-        info = z.getinfo(name)
-        if info.file_size > 60_000_000:
-            raise Unreadable("the file is too large once unpacked")
-        return ET.fromstring(z.read(name))  # ruff: ignore[suspicious-xml-element-tree-usage] (expat resolves no external entities)
-    except KeyError as e:
+        for chunk in budget.stream(z, part):
+            # No Office program writes one, in any encoding: its entities could grow without end.
+            plain = tail + chunk.replace(b"\0", b"")
+            if b"<!DOCTYPE" in plain:
+                raise Unreadable("the file is damaged")
+            tail = plain[-16:]
+            clock.check()
+            parser.feed(chunk)
+            for event, el in cast("Iterator[tuple[str, ET.Element]]", parser.read_events()):
+                wanted = local(el.tag) in keep
+                if event == "start":
+                    path.append(el)
+                    inside += wanted
+                    kept += 1 if inside else 0
+                    if kept > MAX_KEPT:
+                        raise Unreadable("the file is too large once unpacked")
+                    yield event, el
+                    continue
+                yield event, el
+                path.pop()
+                inside -= wanted
+                if not inside:
+                    kept = 0
+                    el.clear()
+                    if path:
+                        path[-1].remove(el)
+        parser.close()  # a part cut short is a damaged file
+    except TooLarge as e:
+        raise Unreadable("the file is too large once unpacked") from e
+    except (KeyError, ET.ParseError, InflateError) as e:
         raise Unreadable("the file is damaged") from e
-    except ET.ParseError as e:
-        raise Unreadable("the file is damaged") from e
+
+
+def _xml(z: zipfile.ZipFile, name: str, budget: Budget) -> ET.Element:
+    """A small part, whole.
+
+    Returns:
+        Its root, with everything in it.
+
+    Raises:
+        Unreadable: As ``elements``.
+    """
+    root = None
+    # Stopped at the end of the root, before it is forgotten.
+    depth = 0
+    for event, el in elements(z, name, budget, EVERY):
+        root = el if root is None else root
+        depth += 1 if event == "start" else -1
+        if not depth:
+            break
+    if root is None:
+        raise Unreadable("the file is damaged")
+    return root
 
 
 def _w_text(el: ET.Element) -> str:
@@ -330,45 +470,54 @@ def table_text(rows: list[list[str]]) -> str:
 
 
 def _docx(data: bytes) -> Extracted:
-    with _zip(data) as z:
-        root = _xml(z, "word/document.xml")
-        title = None
-        if "docProps/core.xml" in z.namelist():
-            core = _xml(z, "docProps/core.xml")
-            t = core.find("{http://purl.org/dc/elements/1.1/}title")
-            title = (t.text or "").strip() or None if t is not None else None
-    body = root.find(f"{W}body")
+    budget, clock = Budget(MAX_OPEN, each=MAX_PART), Clock()
     blocks: list[Block] = []
     page = 1
     seen_break = False
-    for el in list(body) if body is not None else []:
-        if el.tag == f"{W}p":
-            breaks = sum(
-                1
-                for n in el.iter()
-                if n.tag == f"{W}lastRenderedPageBreak"
-                or (n.tag == f"{W}br" and n.get(f"{W}type") == "page")
-            )
-            if breaks and (blocks or seen_break):
-                page += breaks
-            seen_break = seen_break or bool(breaks)
-            text = _w_text(el)
-            if not text:
+    title = None
+    with _zip(data) as z:
+        if "docProps/core.xml" in z.namelist():
+            core = _xml(z, "docProps/core.xml", budget)
+            t = core.find("{http://purl.org/dc/elements/1.1/}title")
+            title = (t.text or "").strip() or None if t is not None else None
+        depth, body = 0, False
+        for event, el in elements(z, "word/document.xml", budget, frozenset({"p", "tbl"})):
+            if event == "start":
+                depth += 1
+                body = el.tag == f"{W}body" if depth == 2 else body
                 continue
-            style = el.find(f"{W}pPr/{W}pStyle")
-            sid = (style.get(f"{W}val") or "") if style is not None else ""
-            m = re.match(r"(?i)^(heading|titolo|berschrift|titre)\s*(\d)$", sid)
-            if m:
-                blocks.append(Block("heading", text, int(m.group(2)), page))
-            elif sid.lower() in {"title", "titolo"}:
-                blocks.append(Block("heading", text, 1, page))
-                title = title or text
-            else:
-                blocks.append(Block("text", text, page=page))
-        elif el.tag == f"{W}tbl":
-            rows = [[_w_text(tc) for tc in tr.findall(f"{W}tc")] for tr in el.findall(f"{W}tr")]
-            if rows:
-                blocks.append(Block("table", table_text(rows), page=page))
+            depth -= 1
+            if depth != 2 or not body:
+                continue
+            if el.tag == f"{W}p":
+                breaks = sum(
+                    1
+                    for n in el.iter()
+                    if n.tag == f"{W}lastRenderedPageBreak"
+                    or (n.tag == f"{W}br" and n.get(f"{W}type") == "page")
+                )
+                if breaks and (blocks or seen_break):
+                    page += breaks
+                seen_break = seen_break or bool(breaks)
+                text = _w_text(el)
+                clock.check(len(text))
+                if not text:
+                    continue
+                style = el.find(f"{W}pPr/{W}pStyle")
+                sid = (style.get(f"{W}val") or "") if style is not None else ""
+                m = re.match(r"(?i)^(heading|titolo|berschrift|titre)\s{0,9}(\d)$", sid)
+                if m:
+                    blocks.append(Block("heading", text, int(m.group(2)), page))
+                elif sid.lower() in {"title", "titolo"}:
+                    blocks.append(Block("heading", text, 1, page))
+                    title = title or text
+                else:
+                    blocks.append(Block("text", text, page=page))
+            elif el.tag == f"{W}tbl":
+                rows = [[_w_text(tc) for tc in tr.findall(f"{W}tc")] for tr in el.findall(f"{W}tr")]
+                if rows:
+                    blocks.append(Block("table", table_text(rows), page=page))
+                    clock.check(len(blocks[-1].text))
     return Extracted(blocks, title, page if seen_break else None)
 
 
@@ -382,34 +531,41 @@ def _a_text(el: ET.Element) -> list[str]:
 
 
 def _pptx(data: bytes) -> Extracted:
+    budget, clock = Budget(MAX_OPEN, each=MAX_PART), Clock()
+    blocks: list[Block] = []
     with _zip(data) as z:
         names = sorted(
-            (n for n in z.namelist() if re.match(r"ppt/slides/slide\d+\.xml$", n)),
+            {n for n in z.namelist() if re.match(r"ppt/slides/slide\d{1,9}\.xml$", n)},
             key=lambda n: int(re.findall(r"\d+", n)[-1]),
         )
-        slides = [_xml(z, n) for n in names]
-    blocks: list[Block] = []
-    for i, root in enumerate(slides, 1):
-        title = None
-        texts: list[str] = []
-        for sp in root.iter(f"{P}sp"):
-            ph = sp.find(f"{P}nvSpPr/{P}nvPr/{P}ph")
-            lines = _a_text(sp)
-            if ph is not None and ph.get("type") in {"title", "ctrTitle"} and lines:
-                title = " ".join(lines)
-            else:
-                texts += lines
-        blocks.append(Block("heading", f"Slide {i}" + (f": {title}" if title else ""), 1, i))
-        if texts:
-            blocks.append(Block("text", "\n".join(texts), page=i))
-        for tbl in root.iter(f"{A}tbl"):
-            rows = [
-                [" ".join(_a_text(tc)) for tc in tr.findall(f"{A}tc")]
-                for tr in tbl.findall(f"{A}tr")
-            ]
-            if rows:
-                blocks.append(Block("table", table_text(rows), page=i))
-    return Extracted(blocks, None, len(slides))
+        if len(names) > MAX_PAGES:
+            raise Unreadable(f"the presentation has more than {MAX_PAGES} slides")
+        for i, name in enumerate(names, 1):
+            _slide(_xml(z, name, budget), i, blocks, clock)  # one at a time in memory
+    return Extracted(blocks, None, len(names))
+
+
+def _slide(root: ET.Element, i: int, blocks: list[Block], clock: Clock) -> None:
+    title = None
+    texts: list[str] = []
+    for sp in root.iter(f"{P}sp"):
+        ph = sp.find(f"{P}nvSpPr/{P}nvPr/{P}ph")
+        lines = _a_text(sp)
+        clock.check(sum(map(len, lines)))
+        if ph is not None and ph.get("type") in {"title", "ctrTitle"} and lines:
+            title = " ".join(lines)
+        else:
+            texts += lines
+    blocks.append(Block("heading", f"Slide {i}" + (f": {title}" if title else ""), 1, i))
+    if texts:
+        blocks.append(Block("text", "\n".join(texts), page=i))
+    for tbl in root.iter(f"{A}tbl"):
+        rows = []
+        for tr in tbl.findall(f"{A}tr"):
+            rows.append([" ".join(_a_text(tc)) for tc in tr.findall(f"{A}tc")])
+            clock.check(sum(map(len, rows[-1])))
+        if rows:
+            blocks.append(Block("table", table_text(rows), page=i))
 
 
 class _Html(HTMLParser):
@@ -520,6 +676,20 @@ def html_blocks(markup: str) -> Extracted:
     return Extracted(p.blocks, p.title)
 
 
+def _atx(line: str) -> tuple[int, str] | None:
+    """A Markdown heading (``## Title ##``).
+
+    Returns:
+        Its level and its text, or None.
+    """
+    rest = line.lstrip("#")
+    level = len(line) - len(rest)
+    if not 1 <= level <= 6 or not rest[:1].isspace() or not rest.strip():
+        return None
+    text = rest.strip()
+    return level, text.rstrip("#").rstrip() or text[0]
+
+
 def markdown_blocks(text: str) -> Extracted:
     """Markdown: ATX headings, paragraphs, pipe tables and fenced code.
 
@@ -556,9 +726,9 @@ def markdown_blocks(text: str) -> Extracted:
             flush()
             fence = []
             continue
-        if m := re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", line):
+        if found := _atx(line):
             flush()
-            blocks.append(Block("heading", m.group(2), len(m.group(1))))
+            blocks.append(Block("heading", found[1], found[0]))
         elif line.strip().startswith("|"):
             if para:
                 blocks.append(Block("text", "\n".join(para).strip()))
@@ -577,16 +747,36 @@ def markdown_blocks(text: str) -> Extracted:
     return Extracted(blocks, title)
 
 
+def _delimiter(text: str) -> str:
+    """What separates the fields of a CSV file: the candidate its first lines agree on.
+
+    Returns:
+        ``,``, ``;``, a tab or ``|``.
+    """
+    sample = re.sub(r'"[^"]{0,4096}"', "", text[:4096])
+    lines = [x for x in sample.splitlines() if x.strip()][:30]
+    lines = lines[:-1] if len(lines) > 1 and len(text) > 4096 else lines
+
+    def score(d: str) -> tuple[int, int]:
+        counts = [x.count(d) for x in lines]
+        common = max(set(counts) - {0}, key=counts.count, default=0)
+        return (counts.count(common) if common else 0), common
+
+    return max(",;\t|", key=score)
+
+
 def csv_blocks(text: str) -> Extracted:
     """A CSV file as one table (the chunker splits a long one by rows, header repeated).
 
     Returns:
         One table block.
+
+    Raises:
+        Unreadable: A field as long as a file (a quote that never closes).
     """
-    sample = text[:4096]
+    reader = csv.reader(io.StringIO(text), delimiter=_delimiter(text), skipinitialspace=True)
     try:
-        dialect: type[csv.Dialect] | csv.Dialect = csv.Sniffer().sniff(sample, ";,\t|")
-    except csv.Error:
-        dialect = csv.excel
-    rows = [r for r in csv.reader(io.StringIO(text), dialect) if any(c.strip() for c in r)]
+        rows = [r for r in reader if any(c.strip() for c in r)]
+    except csv.Error as e:
+        raise Unreadable("the file is damaged") from e
     return Extracted([Block("table", table_text(rows))] if rows else [])

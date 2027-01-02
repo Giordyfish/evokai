@@ -54,6 +54,10 @@ OLDEST = timedelta(days=90)
 """A computer that was off for longer does not bring its older records."""
 PER_MINUTE = 120
 """Deliveries of a person's computers in a minute: ninety days of records come in many."""
+PER_DAY = 200_000
+"""Records of a person's computers in a day: more than ninety days of work, once."""
+MAX_TOKENS = 100_000_000
+"""Tokens one record may say: more than any model takes."""
 PULSE_SECONDS = 300
 """How often a computer sends what happened, and asks for the rules when it cannot wait for them."""
 UNUSED = timedelta(hours=1)
@@ -97,8 +101,8 @@ class Event(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Id
     at: AwareDatetime
-    control: str = Field(max_length=40)
-    rule: str = Field(max_length=60)
+    control: str = Field(max_length=40, pattern=r"^[a-z_]+(\.[a-z_]+)*$")
+    rule: str = Field(max_length=60, pattern=r"^[^\x00-\x1f\x7f]*$")
     action: Literal["logged", "blocked", "redacted", "removed", "tokenized"]
     mode: Literal["off", "monitor", "enforce"] = "enforce"
     severity: Literal["low", "medium", "high"] = "medium"
@@ -187,6 +191,20 @@ def _before_024(security: dict[str, Any] | None) -> dict[str, Any] | None:
     return {**said, "pii": {**said["pii"], "model": rest}}
 
 
+SETTINGS = (
+    "providers",
+    "blocked_tools",
+    "tool_rules",
+    "tokens_per_day",
+    "tokens_per_month",
+    "contact",
+    "proxy_messages",
+    force.SETTING,
+    ai_services.SETTING,
+)
+"""The gateway's settings a computer applies: it takes no other one from a server."""
+
+
 def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, Any]:
     """Everything a person's computer applies.
 
@@ -228,28 +246,15 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
             "security": _before_024(gw.security),
             "data_protection": gw.data_protection,
         },
-        "settings": {
-            k: settings[k]
-            for k in (
-                "providers",
-                "blocked_tools",
-                "tool_rules",
-                "tokens_per_day",
-                "tokens_per_month",
-                "contact",
-                "proxy_messages",
-                force.SETTING,
-                ai_services.SETTING,
-            )
-            if settings.get(k)
-        },
+        "settings": {k: settings[k] for k in SETTINGS if settings.get(k)},
         "models": profiles.models(gw, person),
         "own": rules.own(settings, person).for_computer(),
     }
     if (servers := profiles.servers(settings, person)).inventory:
         said["mcp"] = servers.model_dump()
     offered = skills.of(settings)
-    if mine := offered.for_person(settings, person):
+    mine = offered.for_person(settings, person)
+    if mine or offered.install == "auto":  # a person reads it before they join
         said["skills"] = {
             "install": offered.install,
             "items": [
@@ -465,6 +470,14 @@ class Desktops:
         """
         now = utcnow()
         first = now - OLDEST
+        for r in sent.rows:
+            for name in (
+                "input_tokens",
+                "output_tokens",
+                "cache_read_tokens",
+                "cache_write_tokens",
+            ):
+                setattr(r, name, min(getattr(r, name), MAX_TOKENS))
         # The person's key is part of the id: nobody can overwrite another one's record.
         mark = person.key_id[:8]
         rows = {f"{r.id[:27]}-{mark}": r for r in sent.rows if r.at >= first}

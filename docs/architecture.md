@@ -434,7 +434,15 @@ A session declares its **voice engine** (token claim, else the application defau
   confirmations, budgets, storage). `say` segments go to the TTS; every event reaches the client
   as an RTVI server message `{"evokai": event}`. Pipecat handles interruptions; the agent cancels
   its turn on barge-in (`barge_in`). A failing TTS (quota, outage) turns the session to text and
-  says so. STT and TTS are pluggable (registered names or `module:factory`); EU-hosted providers
+  says so. A session has one connection: a new offer closes the one before, and the pipeline starts
+  when the browser connects. An offer has one audio section and a data channel; the camera and screen
+  sections Pipecat's client adds are answered as inactive. While it is open the token's expiry, a
+  revocation, the user and the application are checked every 5 seconds and before each turn, which
+  runs on the application as it is then; the caps every minute. The session ends with an `error`
+  event whose `code` says why (`expired`, `token`, `application`, `limit`). To go on past its token, a
+  client sends the newer one as the client message `evokai-token` with `{"token": "..."}`, as
+  `ServerVoiceEngine` does. Other RTVI messages (text, files, raw audio) are ignored. A yes heard
+  while the agent is speaking never approves a change: the agent asks again. STT and TTS are pluggable (registered names or `module:factory`); EU-hosted providers
   plug in without touching the pipeline. Connections stay bound to their session. The engines are
   the session's (`speech` at token mint) or the deployment's, with the session's voice, and are the
   same as for [server speech](voice.md) (synthesis with timings, transcription, streaming). A voice of

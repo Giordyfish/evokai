@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
@@ -60,10 +61,23 @@ def _data(kind: str) -> str:
     return kind
 
 
+def plain(model: str) -> bool:
+    """Whether a model's name can be part of an address without changing where it leads.
+
+    Returns:
+        False with what an address reads as its own (``..``, ``?``, ``#``, ``%``, a backslash,
+        spaces).
+    """
+    path = model.partition(":")[2].split("/")
+    return not re.search(r"[?#%\\\s\x00-\x1f\x7f]", model) and not {"", ".", ".."} & set(path)
+
+
 def _target(model: str) -> str:
     name = normalize(model.strip())
     if ":" not in name or not name.partition(":")[2]:
         raise ValueError(f"write the model as provider:model, not {model}")
+    if not plain(name):
+        raise ValueError(f"not a model's name: {model[:80]!r}")
     return name
 
 
@@ -271,7 +285,7 @@ async def look(
     reader = _reader(kinds, policy, own)
     if reader is not None:
         await reader.learn(list(asked.texts), detector)
-    return _counted(asked, kinds, secrets, reader)
+    return await asyncio.to_thread(_counted, asked, kinds, secrets, reader)
 
 
 def _reader(kinds: frozenset[str], policy: Effective, own: tuple[str, ...]) -> Any:

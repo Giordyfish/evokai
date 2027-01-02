@@ -101,7 +101,7 @@ class Shop:
     async def answer(self, request: str, yes: bool = True, **headers: str) -> httpx.Response:
         page = await self.env.client.get(f"/agent/data/confirm/{request}")
         assert page.status_code == 200, page.text
-        form = {**hidden(page.text), "answer": "yes" if yes else "no"}
+        form = {**hidden(page.text), "answer": "yes" if yes else "no", "sure": "yes"}
         return await self.env.client.post(
             f"/agent/data/confirm/{request}", data=form, headers=HERE | headers
         )
@@ -262,8 +262,13 @@ async def console(env: Env, roles: dict[str, str], sub: str) -> str:
 
     from evokai.identity.console import ConsoleLogin, issue
 
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", sub, f"{sub}@example.com", sub, roles
+    user = await env.person(
+        "https://idp.example",
+        sub,
+        f"{sub}@example.com",
+        sub,
+        roles,
+        verified_email=f"{sub}@example.com",
     )
     return issue(
         env.svc.keyring,
@@ -483,7 +488,7 @@ async def test_two_yeses_at_once_run_the_call_once(shared: Shop) -> None:
     rid = await shared.ask()
     await shared.sign_in()
     page = await shared.env.client.get(f"/agent/data/confirm/{rid}")
-    form = {**hidden(page.text), "answer": "yes"}
+    form = {**hidden(page.text), "answer": "yes", "sure": "yes"}
     answers = await asyncio.gather(
         *(
             shared.env.client.post(f"/agent/data/confirm/{rid}", data=form, headers=HERE)
@@ -511,7 +516,7 @@ async def test_the_app_cannot_confirm_by_itself(shared: Shop) -> None:
         assert r.status_code == 403 and r.json()["error"] == "console_only"
     await shared.sign_in()
     page = await c.get(at)
-    form = {**hidden(page.text), "answer": "yes"}
+    form = {**hidden(page.text), "answer": "yes", "sure": "yes"}
     wrong = [
         ({"answer": "yes"}, HERE),  # no signature
         (form | {"sign": "0" * 64}, HERE),
@@ -596,7 +601,7 @@ async def test_a_refusal_and_an_expired_call_do_nothing(shared: Shop) -> None:
     assert "Refused" in (await shared.call("check_request", {"id": rid})).text
     rid = await shared.ask({"order": 8})
     page = await shared.env.client.get(f"/agent/data/confirm/{rid}")
-    form = {**hidden(page.text), "answer": "yes"}
+    form = {**hidden(page.text), "answer": "yes", "sure": "yes"}
     async with shared.env.svc.db.session() as s:
         past = utcnow() - timedelta(seconds=1)
         r_ = m.DataRequest
@@ -627,7 +632,7 @@ async def test_a_yes_does_not_outlive_what_was_shared(shared: Shop) -> None:
     rid = await shared.ask({"order": 3})
     page = await c.get(f"/agent/data/confirm/{rid}")
     await c.delete(f"{GW}/{shared.gw}/people/{shared.key_id}", headers=OP)
-    form = {**hidden(page.text), "answer": "yes"}
+    form = {**hidden(page.text), "answer": "yes", "sure": "yes"}
     r = await c.post(f"/agent/data/confirm/{rid}", data=form, headers=HERE)
     assert r.status_code == 303 and "/data/sign-in" in r.headers["location"]
     assert shared.calls == []
@@ -897,12 +902,18 @@ async def test_a_rule_that_needs_a_manager_holds_for_a_shared_tool(shared: Shop)
             await s.execute(
                 sa.update(m.ApiKey).where(m.ApiKey.id == shared.key_id).values(email=email)
             )
+        await shared.env.svc.auth.forget_cached_keys()
 
     user = (await shared.env.svc.store.console_users.all())[0]
     await is_(user.email)
     r = await press("owner", "boss")
     assert (r.status_code, r.json()["error"]) == (403, "own_request")
+    # Another address on the key while the call waits makes nobody a second person.
     await is_("ann@acme.example")
+    r = await press("owner", "boss")
+    assert (r.status_code, r.json()["error"]) == (403, "requester_unknown")
+    rid = request_id((await shared.call(READ, {"order": 1})).text)
+    at = f"{GW}/{shared.gw}/data/requests/{rid}/confirm"
     r = await press("owner", "boss")
     assert r.json() == {"state": "done"} and len(shared.calls) == 1
     assert (await press("owner", "boss")).status_code == 409 and len(shared.calls) == 1

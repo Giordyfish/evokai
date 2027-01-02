@@ -22,6 +22,9 @@ describe('markdown', () => {
     expect(safeHref('javascript:alert(1)')).toBeNull()
     expect(safeHref('//evil.example')).toBeNull()
     expect(safeHref('data:text/html,x')).toBeNull()
+    expect(safeHref('/\\evil.example')).toBeNull()
+    expect(safeHref('https:\\\\evil.example\\@good.example')).toBeNull()
+    expect(safeHref('/\t/evil.example')).toBeNull()
   })
 })
 

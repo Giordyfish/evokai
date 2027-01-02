@@ -35,7 +35,7 @@ describe('the routes', () => {
     ])
     expect(calls[2]!.body).toEqual({ force: true })
     expect(calls[3]!.body).toEqual({ application: 'crm', note: 'same' })
-    expect(calls[0]!.headers['X-Evokai-Console']).toBe('1')
+    expect(calls[0]!.headers['X-Evokai-Console']).toMatch(/^[0-9a-f]{64}$/)
   })
 
   it('of the system policy go under /v1/console/system-policy, for no application', async () => {

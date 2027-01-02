@@ -326,6 +326,7 @@ async def test_a_person_joins_by_signing_in(env: Env, desk: Desk) -> None:
     back = r.headers["location"]
     assert r.status_code == 303 and back.startswith("http://127.0.0.1:"), r.text
     q = {k: v[0] for k, v in parse_qs(urlsplit(back).query).items()}
+    assert urlsplit(q["iss"]).hostname == "evokai"  # the computer gives the code to nobody else
     # Somebody else's page cannot finish a sign-in this computer did not start.
     bad = await desk.client.get(urlsplit(back).path, params={**q, "state": "x" * 43})
     assert bad.status_code == 400

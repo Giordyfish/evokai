@@ -24,7 +24,7 @@ from evokai.db import models as m
 from evokai.db.repositories import APPLICATION
 from evokai.gateway.tools import NAMES
 from evokai.guard.approvers import Decider
-from evokai.identity import sso
+from evokai.identity import provisioning, sso
 from evokai.identity.auth import bearer
 from evokai.identity.roles import at_least
 from evokai.services import Services
@@ -104,10 +104,12 @@ async def _source(
     svc: Services, a: Access, s: sharing.StoredSource, working: set[tuple[str, str]]
 ) -> dict[str, Any]:
     app = await svc.store.applications.one(s.application, APPLICATION)
-    name = ""
+    name, changed = "", False
     if app is not None and s.server:
         rows = await svc.store.mcp_servers.all(app.id)
-        name = next((r.name for r in rows if r.id == s.server), "")
+        server = next((r for r in rows if r.id == s.server), None)
+        name = server.name if server is not None else ""
+        changed = server is not None and sharing.moved(s, server)
     elif app is not None and s.knowledge:
         kb = await svc.store.knowledge.base_by_id(s.knowledge)
         name = (kb.title or kb.name) if kb is not None and kb.application_id == app.id else ""
@@ -120,6 +122,8 @@ async def _source(
             problem = "gone"
         elif not await sharing.still_owns(svc, s.by, live):
             problem = "owner"
+        elif changed:
+            problem = "changed"
         else:
             problem = "silent"
     return {
@@ -249,8 +253,8 @@ async def _decide(svc: Services, a: Access, request: Request, wanted: str, *, ye
         raise NotFound("Unknown request.", code="data_request")
     # On a computer of one person, who opens the console is that person.
     mine = row.key_id if svc.settings.desktop else None
-    sso = a.login.kind == "sso"
-    known = svc.approvals.identities.of(email=a.login.email) if sso else frozenset()
+    user = await svc.store.console_users.get(a.login.user_id) if a.login.user_id else None
+    known = await provisioning.console_ids(svc, user) if user is not None else frozenset()
     human = Human(
         a.login.actor,
         key_id=mine,

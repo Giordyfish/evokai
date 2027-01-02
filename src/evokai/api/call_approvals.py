@@ -13,6 +13,7 @@ from fastapi import Request
 from evokai.core.errors import Forbidden
 from evokai.db import models as m
 from evokai.guard.approvers import Decider, meets
+from evokai.identity import provisioning
 from evokai.identity.models import AppPrincipal
 from evokai.mcp_admin.via import via_mcp
 from evokai.services import Services
@@ -33,7 +34,7 @@ async def console_ids(svc: Services, a: AppPrincipal) -> tuple[str, frozenset[st
     user = await svc.store.console_users.get(a.key_id.removeprefix(SSO))
     if user is None or user.disabled:
         return name, frozenset()
-    return user.name or name, svc.approvals.identities.of(user.sub, email=user.email)
+    return user.name or name, await provisioning.console_ids(svc, user)
 
 
 async def by_console(svc: Services, a: AppPrincipal, request: Request) -> Decider:

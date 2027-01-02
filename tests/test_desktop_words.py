@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import stat
 import sys
 import time
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from evokai.desktop import profile, service
+from evokai.desktop import profile, service, words, yourself
 from evokai.gateway import chat_formats, checks, marks, masking
 from evokai.gateway import rules as gateway_rules
 from evokai.gateway.masking import Masker, Plan
@@ -332,3 +334,138 @@ async def test_the_chats_hide_them_too(pc: Pc) -> None:  # ruff: ignore[redefine
         )
         await app.post(url + "/title", json={"message_content": "su Aurora"})
         assert b"Aurora" not in pc.up.seen[-1].body
+
+
+def _signed_in(desk: Desk, git: Path, mail: str, name: str, said_by_git: str) -> None:  # ruff: ignore[redefined-while-unused]
+    said = {"oauthAccount": {"emailAddress": mail, "fullName": name}}
+    (desk.claude.parent / ".claude.json").write_text(json.dumps(said))
+    git.write_text(said_by_git)
+
+
+@pytest.fixture
+def git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "gitconfig"
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(path))
+    return path
+
+
+ME, WORK, OTHER = ("ada.byron@example.com", "ada@work.example.com", "mary.shelley@example.com")
+GIT = (
+    '[core]\n\teditor = vi\n[user]\n\tname = "Ada Byron" ; me\n\temail = '
+    + WORK
+    + '\n[user "x"]\n\tname = Not Me\n'
+)
+
+
+async def test_claude_code_hears_who_its_own_account_is(desk: Desk, git: Path) -> None:  # ruff: ignore[redefined-while-unused]
+    _signed_in(desk, git, ME, "Ada King Byron", GIT)
+    view = await desk.put("/words/yours", {"on": True})
+    assert view["yours"] == {"on": True, "values": [ME, "Ada King Byron", "Ada Byron", WORK]}
+    said = f"My e-mail is {ME}, at work {WORK}. Git user: Ada Byron. Write to {OTHER}"
+    for level in ("basic", "light"):
+        await desk.put("/hide", {"level": level})
+        await desk.ask(f"{level}: {said}")
+        body = desk.sent[-1].content.decode()
+        assert ME in body and WORK in body and "Ada Byron" in body and OTHER not in body
+    # Only in Claude Code: the other tools' providers do not know them.
+    guard, gw = desk.app.state.services.guard, await desk.app.state.desktop._gateway()
+    for tool in ("codex", "claude", "chatgpt", "gemini_cli", ""):
+        words = gateway_rules.policy(guard, gw, None, tool).words
+        assert words is None or ME not in words.never
+    assert gateway_rules.policy(guard, gw, None, "claude_code", sure=False).words is None
+    # What the person always hides wins.
+    await desk.put("/words", {"hide": [ME], "never": []})
+    await desk.ask(f"again: {said}")
+    assert ME not in (body := desk.sent[-1].content.decode()) and WORK in body
+    await desk.put("/words", {"hide": [], "never": []})
+    view = await desk.put("/words/yours", {"on": False})
+    assert view["yours"]["on"] is False
+    await desk.ask(f"off: {said}")
+    body = desk.sent[-1].content.decode()
+    assert ME not in body and WORK not in body
+
+
+async def test_another_account_is_noticed(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    git: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(words, "AGAIN", 0.01)
+    own = desk.app.state.desktop.words
+    following = asyncio.create_task(own.follow())
+    try:
+        _signed_in(desk, git, OTHER, "Mary", "[user]\nname = mary\n")
+        async with asyncio.timeout(5):
+            while own.yours != (OTHER,):  # a name of one word may be anybody's
+                await asyncio.sleep(0.01)
+    finally:
+        following.cancel()
+    await desk.ask(f"I am {OTHER}")
+    assert OTHER in desk.sent[-1].content.decode()
+
+
+async def test_in_a_company_it_decides_about_them(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    acme: Server,  # ruff: ignore[redefined-while-unused]
+    git: Path,
+) -> None:
+    acme.said = rules()
+    acme.said["gateway"]["security"] = {
+        "modes": {"input.secrets": "enforce", "pii.model": "enforce"},
+        "gateway": {"action": "mask"},
+        "pii": {"model": {"level": "light"}},
+        "scope": None,
+    }
+    _signed_in(desk, git, ME, "Ada Byron", "")
+    await post(desk, "/company", {"code": join_code(URL, KEY)})
+    assert (await desk.get("/protection"))["yours"]["on"] is False
+    await desk.ask(f"I am {ME}")
+    assert ME not in desk.sent[-1].content.decode()
+    await desk.put("/words/yours", {"on": True}, 409)
+
+
+async def test_an_older_reading_never_ends_after_a_newer_one(
+    desk: Desk,  # ruff: ignore[redefined-while-unused]
+    git: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _signed_in(desk, git, ME, "Ada Byron", "")
+    desktop = desk.app.state.desktop
+    waits = [0.3, 0.0]
+
+    def slow() -> tuple[str, ...]:
+        time.sleep(waits.pop(0))
+        return (ME,)
+
+    monkeypatch.setattr(words.yourself, "known", slow)
+    gw = await desktop._gateway()
+    first = asyncio.create_task(desktop.words.hold(gw))
+    await asyncio.sleep(0.05)
+    desktop.words._write(["Aurora"], [])
+    await desktop.words.hold(gw)
+    await first
+    assert desktop.svc.guard.words_in["claude_code"].hide == ("Aurora",)
+
+
+@pytest.mark.parametrize(
+    "text", ["", "[" * 200_000, "[]", "{", '{"oauthAccount": 3}', "[user]\n name", "\x00"]
+)
+def test_files_that_say_nothing(tmp_path: Path, text: str) -> None:
+    for name in (".claude.json", "git"):
+        (tmp_path / name).write_text(text)
+    env = {"CLAUDE_CONFIG_DIR": str(tmp_path), "GIT_CONFIG_GLOBAL": str(tmp_path / "git")}
+    assert yourself.known(env) == ()
+
+
+@pytest.mark.parametrize("level", ["basic", "light"])
+async def test_what_stands_beside_a_value_does_not_let_it_out(desk: Desk, level: str) -> None:  # ruff: ignore[redefined-while-unused]
+    card = " ".join(["4111"] + ["1111"] * 3)
+    await desk.put("/hide", {"level": level})
+    for before, value, after in (
+        ("\U0001f4de", "333" + "1234567", ""),
+        ("\u2709\ufe0f", ME, ""),
+        ("10:22 ", card, ""),
+        ("", card, " 3 rows"),
+    ):
+        await desk.ask(f"{level} {before}{value}{after}")
+        assert value not in desk.sent[-1].content.decode(), before or after

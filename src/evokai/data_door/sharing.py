@@ -34,6 +34,8 @@ from evokai.gateway.rules import SHARED
 from evokai.grants import grants_of
 from evokai.identity.console import ConsoleLogin
 from evokai.knowledge.service import location_label
+from evokai.knowledge.tool import TOOL_NAME as KNOWLEDGE_TOOL
+from evokai.mcp.changes import target_of
 from evokai.mcp.client import McpTool, ToolResult
 from evokai.mcp.registry import tool_info
 
@@ -127,6 +129,9 @@ class StoredSource(Source):
 
     model_config = ConfigDict(extra="ignore")
     by: SharedBy
+    target: str | None = None
+    """Where the server's tools came from when it was shared (``where``); None: a knowledge base,
+    or shared before this was kept."""
 
 
 class Limits(BaseModel):
@@ -207,6 +212,15 @@ def why_not(server: m.McpServerRecord) -> str | None:
     return "own_credential" if server.auth == "forward_user" else None
 
 
+def where(server: m.McpServerRecord) -> str:
+    """Where a server's tools come from, and with which sign-in.
+
+    Returns:
+        A digest: another one is another server, whatever its name.
+    """
+    return hashlib.sha256(f"{target_of(server)}\n{server.auth or ''}".encode()).hexdigest()[:32]
+
+
 def sharer(login: ConsoleLogin) -> SharedBy:
     """A login as the person who shares.
 
@@ -220,7 +234,8 @@ async def still_owns(svc: Any, by: SharedBy, app: m.Application) -> bool:
     """Whether who shared a source owns its application today.
 
     The operator key owns every application. A console user is judged by the roles of their last
-    sign-in, and by whether they were disabled.
+    sign-in, and by whether they may still be in the console (disabled there, or gone from the
+    company's directory).
 
     Returns:
         True while they do.
@@ -230,7 +245,7 @@ async def still_owns(svc: Any, by: SharedBy, app: m.Application) -> bool:
     if by.kind != "sso" or not by.user:
         return False
     user = await svc.store.console_users.get(by.user)
-    if user is None or user.disabled:
+    if user is None or user.disabled or not await svc.auth.user_active(by.user):
         return False
     return ConsoleLogin("sso", None, 0, roles=user.roles or {}).role_for(app) == "owner"
 
@@ -321,25 +336,46 @@ async def saved(
     out = []
     for source in wanted.sources:
         old = before.get(source.key)
+        now = await _target(svc, source)
+        app = await svc.store.applications.one(source.application, APPLICATION)
+        owner = app is not None and login.role_for(app) == "owner"
         less = old is not None and all(
             name in old.tools
             and tool.rank >= old.tools[name].rank
             and tool.changes >= old.tools[name].changes
             for name, tool in source.tools.items()
         )
-        if old is not None and less:
-            out.append(StoredSource(**source.model_dump(), by=old.by))
+        # A server that changed since is shared again only by an owner of its application.
+        same = old is not None and old.target in {None, now}
+        if old is not None and less and (same or not owner):
+            target = now if same else old.target
+            out.append(StoredSource(**source.model_dump(), by=old.by, target=target))
             continue
-        app = await svc.store.applications.one(source.application, APPLICATION)
-        if app is None or login.role_for(app) != "owner":
+        if app is None or not owner:
             raise Forbidden("Only an owner of the application shares its data.", code="data_owner")
         await _exists(svc, source)
         kept = source.model_copy(update={"tools": await _settled(svc, app, source)})
-        out.append(StoredSource(**kept.model_dump(), by=sharer(login)))
+        out.append(StoredSource(**kept.model_dump(), by=sharer(login), target=now))
     return {
         "sources": [s.model_dump(mode="json", exclude_none=True) for s in out],
         "limits": wanted.limits.model_dump(),
     }
+
+
+async def _target(svc: Any, source: Source) -> str | None:
+    if source.server is None:
+        return None
+    rows = await svc.store.mcp_servers.all(source.application)
+    return next((where(s) for s in rows if s.id == source.server), None)
+
+
+def moved(source: StoredSource, server: m.McpServerRecord) -> bool:
+    """Whether a server is no longer the one its owner shared.
+
+    Returns:
+        True when its address, configuration or sign-in changed.
+    """
+    return source.target is not None and source.target != where(server)
 
 
 # What a person gets
@@ -359,12 +395,19 @@ class Offer:
     live: McpTool
     confirm: str | None
     """Who must say yes to a call: ``person``, ``manager`` or None."""
+    target: str = ""
+    """Where the tool comes from now (``where``)."""
 
     @property
     def about(self) -> str:
         """What its server says the tool does, in a line: a hint for people, never a rule."""
         lines = (line.strip() for line in (self.live.description or "").splitlines())
         return next((line for line in lines if line), "")[:MAX_ABOUT]
+
+    @property
+    def policy_name(self) -> str:
+        """The tool as the application's security policy names it."""
+        return self.live.name if self.source.knowledge is None else KNOWLEDGE_TOOL
 
     @property
     def changes(self) -> bool:
@@ -493,6 +536,9 @@ async def _offers_of(svc: Any, source: StoredSource) -> list[Offer]:
     server = next((s for s in servers if s.id == source.server), None)
     if server is None or why_not(server) is not None or not source.tools:
         return []
+    if moved(source, server):
+        log.warning("shared_server_changed", extra={"server": server.name})
+        return []
     box = await _toolbox(svc, app, server.name)
     out = []
     for listed_tool in box.tools:
@@ -505,7 +551,8 @@ async def _offers_of(svc: Any, source: StoredSource) -> list[Offer]:
         if live is None:
             continue
         name = _name(server.name, own, f"{server.id}:{own}")
-        out.append(Offer(name, own, server.name, app, source, live, chosen.asks(live)))
+        asks = chosen.asks(live)
+        out.append(Offer(name, own, server.name, app, source, live, asks, where(server)))
     return out
 
 
@@ -560,5 +607,5 @@ async def offers(svc: Any, gw: m.Application) -> list[Offer]:
         if names[name.lower()] > 1 or name == CHECK_REQUEST:
             ident = f"{o.source.server or o.source.knowledge}:{o.title}"
             name = _name(o.server, o.title, ident, mark=True)
-        out.append(Offer(name, o.title, o.server, o.application, o.source, o.live, o.confirm))
+        out.append(replace(o, name=name))
     return out

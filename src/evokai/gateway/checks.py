@@ -25,7 +25,7 @@ import fnmatch
 import hashlib
 import json
 import logging
-from collections.abc import Container
+from collections.abc import Callable, Container
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -35,7 +35,7 @@ from evokai.gateway.actions import AGENT_CONTROLS, Watch
 from evokai.gateway.force import RULE, name_of
 from evokai.gateway.levels import Level, open_
 from evokai.gateway.marks import Touched
-from evokai.gateway.masking import Masker, Plan, content_strings
+from evokai.gateway.masking import Masker, Plan, content_strings, loose
 from evokai.gateway.model_rules import Decision, ModelRule
 from evokai.guard import pii
 from evokai.guard.config import Effective, Mode, Notice
@@ -145,6 +145,8 @@ class Block:
     """Where the person can decide to send it anyway, on a server (``evokai.gateway.force``)."""
     cancelled: bool = False
     """The person chose not to send it, before something in it was hidden."""
+    history: bool = False
+    """What it is about is in an earlier message of the conversation."""
 
 
 @dataclass
@@ -152,6 +154,8 @@ class Checked:
     """What the controls did: the events to store, and the block if one refused the request."""
 
     events: list[dict[str, Any]] = field(default_factory=list)
+    holds: str = ""
+    """What holds this request's tokens against its person's caps (``GatewayService.release``)."""
     block: Block | None = None
     fingerprint: str = ""
     """What the controls looked at (the new text's digest, or the model): a tool that sends the
@@ -211,10 +215,10 @@ class Checked:
 # The new text of a request
 
 
-def _strings(content: Any) -> list[str]:
+def _strings(content: Any, role: Any = None) -> list[str]:
     if isinstance(content, str):
         return [content]
-    return content_strings(content)[0]
+    return content_strings(content, signed=role in (None, "assistant"))[0]
 
 
 def _new_messages(messages: Any, person: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -255,7 +259,7 @@ def new_parts(body: dict[str, Any], kind: str) -> list[str]:
             s
             for m in _new_messages(body.get("messages"), ("user",))
             if m.get("role") in ("user", "assistant")
-            for s in _strings(m.get("content"))
+            for s in _strings(m.get("content"), m.get("role"))
         ]
     return openai_new_parts(body)
 
@@ -372,6 +376,9 @@ def openai_new_parts(body: dict[str, Any]) -> list[str]:
         The texts.
     """
     parts = [text for _, _, text in openai_new_items(body) if text]
+    stored = body.get("prompt")  # a prompt kept at the provider: its variables are text
+    parts += _strings([stored.get("variables") if isinstance(stored, dict) else None])
+    parts += _strings([body.get("metadata")])
     items = body.get("input")
     if isinstance(items, list):
         _, last = _new_range(items)
@@ -408,12 +415,12 @@ def chat_new_parts(body: dict[str, Any]) -> list[str]:
         The texts.
     """
     parts: list[str] = []
-    for m in _new_messages(body.get("messages"), ("user", "tool")):
-        if m.get("role") in ("user", "tool", "assistant"):
-            parts += _strings(m.get("content"))
+    for m in _new_messages(body.get("messages"), ("user", "tool", "function")):
+        if m.get("role") in ("user", "tool", "function", "assistant"):
+            parts += _strings(m.get("content"), m.get("role"))
             if m.get("role") == "assistant":
                 parts += _strings(m.get("tool_calls"))
-    return parts
+    return parts + loose(body, "messages", content=True).texts()
 
 
 def last_messages(messages: list[Any]) -> list[Any]:
@@ -422,7 +429,35 @@ def last_messages(messages: list[Any]) -> list[Any]:
     Returns:
         Them.
     """
-    return _new_messages(messages, ("user", "tool"))
+    return _new_messages(messages, ("user", "tool", "function"))
+
+
+def old_parts(body: dict[str, Any], kind: str) -> list[str]:
+    """The texts of the person and of the tools before the last turn (``new_parts``).
+
+    Args:
+        body: The request (``gemini.as_messages`` of a Gemini one).
+        kind: Its format (``masking.FORMATS``).
+
+    Returns:
+        The texts.
+    """
+    if kind in ("completions", "anthropic", "gemini"):
+        rows = body.get("messages")
+        rows = [m for m in rows if isinstance(m, dict)] if isinstance(rows, list) else []
+        said = [m for m in rows if m.get("role") in ("user", "tool", "function")]
+        new = {id(m) for m in last_messages(rows)}
+        return [s for m in said if id(m) not in new for s in _strings(m.get("content")) if s]
+    items = body.get("input")
+    if not isinstance(items, list):
+        return []
+    return [
+        s
+        for it in items[: last_items(items)]
+        if _from_person(it)
+        for s in _strings(it.get("content") if it.get("role") == "user" else it.get("output"))
+        if s
+    ]
 
 
 def last_items(items: list[Any]) -> int:
@@ -448,7 +483,8 @@ def unread_content(body: dict[str, Any]) -> dict[str, int]:
     else:
         items = body.get("input")
         new = items[last_items(items) :] if isinstance(items, list) else []
-    return dict(content_strings(new)[1])
+    beside = loose(body, "messages", "input", "instructions", content=True)
+    return dict(content_strings(new)[1] + beside.unread)
 
 
 def name_of_piece(piece: Any) -> str:
@@ -466,8 +502,12 @@ def name_of_piece(piece: Any) -> str:
     return name_of("input.unread", json.dumps(plain(piece), sort_keys=True))
 
 
-def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
+def unread_names(body: dict[str, Any], *, old: bool = False) -> tuple[str, ...]:
     """What names each piece of a request's last turn that cannot be read, by its content.
+
+    Args:
+        body: The request.
+        old: Those of the turns before it instead.
 
     Returns:
         ``force.name_of`` each image, file or tool's result that holds one.
@@ -475,12 +515,18 @@ def unread_names(body: dict[str, Any]) -> tuple[str, ...]:
     messages = body.get("messages")
     if isinstance(messages, list):
         pieces: list[Any] = []
-        for m in last_messages(messages):
+        chosen = last_messages(messages)
+        if old:
+            new = {id(m) for m in chosen}
+            chosen = [m for m in messages if isinstance(m, dict) and id(m) not in new]
+        for m in chosen:
             said = m.get("content")
             pieces += said if isinstance(said, list) else [said]
     else:
         items = body.get("input")
-        pieces = items[last_items(items) :] if isinstance(items, list) else []
+        items = items if isinstance(items, list) else []
+        start = last_items(items)
+        pieces = items[:start] if old else items[start:]
     held = [p for p in pieces if content_strings(p)[1]]
     return tuple(dict.fromkeys(name_of_piece(p) for p in held))
 
@@ -744,7 +790,7 @@ def text_checks(
     record: Any = None,
     own: tuple[str, ...] = (),
     mask: bool = False,
-    personal: dict[str, int] | None = None,
+    personal: dict[str, int] | Callable[[], dict[str, int]] | None = None,
     skip: Container[str] = (),
 ) -> Block | None:
     """The guard's input checks on a request's new text: block (enforce) or record (monitor).
@@ -760,7 +806,7 @@ def text_checks(
         mask: The request is masked (``mask_plan``): ``input.secrets`` and ``pii.model`` in
             enforce record ``tokenized`` and refuse nothing, when the policy masks. Without it a
             word of the person's own (``policy.words``) refuses.
-        personal: The personal data already counted in the text at a level (``Level.counts``);
+        personal: The personal data of the text at a level, or what counts it (``Level.counts``);
             None: the identifiers with a checkable format are looked for here.
         skip: What the person chose to send anyway: ``input.size``, or a topic of ``scope``
             (``force.name_of``).
@@ -807,7 +853,7 @@ def text_checks(
         types = (s.pii.types if s.pii else None) or None
         allowed = set((s.pii.allow if s.pii else None) or ())
         builtin = {t for t in (types or PII_TYPES) if t in PII_TYPES and t not in allowed}
-        counts = personal
+        counts = personal if personal is None or isinstance(personal, dict) else personal()
         if counts is None and builtin:
             never = policy.words.never if policy.words else ()
             counts = scan.find_pii(text, builtin, limit=PII_LIMIT, allow=(*own, *never))

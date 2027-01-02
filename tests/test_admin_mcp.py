@@ -57,9 +57,7 @@ def client(env: Env, token: str) -> McpClient:
 
 async def delegated(env: Env, role: str, sub: str = "ada") -> str:
     roles = {"test": role}
-    user = await env.svc.store.console_users.signed_in(
-        "https://idp.example", sub, f"{sub}@example.com", sub, roles
-    )
+    user = await env.person("https://idp.example", sub, f"{sub}@example.com", sub, roles)
     login = ConsoleLogin(
         "sso", None, int(time.time()) + 3600, user_id=user.id, email=user.email, roles=roles
     )
@@ -258,9 +256,7 @@ def test_transport_is_mounted_without_a_trailing_slash() -> None:
 async def test_the_console_assistant_names_the_application_of_each_call(mcp: Env) -> None:
     other = await mcp.svc.store.applications.create("shop", "Shop")
     roles = {"test": "owner", "shop": "viewer"}
-    user = await mcp.svc.store.console_users.signed_in(
-        "https://idp.example", "bo", "bo@example.com", "Bo", roles
-    )
+    user = await mcp.person("https://idp.example", "bo", "bo@example.com", "Bo", roles)
     login = ConsoleLogin(
         "sso", None, int(time.time()) + 3600, user_id=user.id, email=user.email, roles=roles
     )

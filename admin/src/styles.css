@@ -1055,6 +1055,24 @@ tr.gone td code{text-decoration:line-through}
 .dkkinds li{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:14px}
 .dkkinds li>:last-child{grid-column:1/-1}
 .dkkinds b{font-variant-numeric:tabular-nums}
+.dkscope{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:0 0 16px}
+.dkscope .lbl,.dkscope p{margin:0}
+.dkscope .pick{width:auto;min-width:160px}
+.dkfold>summary{display:flex;align-items:center;gap:4px 14px;border-radius:var(--r-sm)}
+.dkfold>summary>span{flex:1;min-width:0;display:grid;gap:2px}
+.dkfold>summary h3{margin:0;padding:0;font-size:15px}
+.dkfold>summary small{color:var(--mu);font-size:13px}
+.dkfold>summary .now{white-space:nowrap;font-variant-numeric:tabular-nums}
+.dkfold>summary svg{width:16px;height:16px;flex:none;color:var(--mu);transition:transform .16s}
+.dkfold[open]>summary svg{transform:rotate(180deg)}
+.dktab[hidden],.dkfolds[hidden]{display:none}
+.prefs.one{grid-template-columns:minmax(0,1fr)}
+@media(min-width:901px){.prefs.one .secnav{display:none}}
+@media(max-width:620px){
+  .tabs.wraps{flex-wrap:wrap;gap:0 4px;border-bottom:0}.tabs.wraps .bar{display:none}
+  .tabs.wraps a{padding:8px 10px;border-bottom:2px solid var(--hair2)}.tabs.wraps a[aria-current]{border-bottom-color:var(--vi)}
+}
+@media(max-width:620px){.dkfold>summary{display:grid;grid-template-columns:minmax(0,1fr) auto}.dkfold>summary .now{grid-row:2;white-space:normal}}
 .dksent{font-size:14px;margin:18px 0 8px}
 .dknamed{list-style:none;margin:0;padding:0}
 .dknamed li{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:6px 0;font-size:14px}

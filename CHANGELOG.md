@@ -8,6 +8,107 @@ interfaces; breaking changes are listed under **Changed** or **Removed** with wh
 
 ## [Unreleased]
 
+## [0.26.0] - 2027-01-02
+
+### Security
+
+Evokai's own code was read from end to end for weaknesses, and everything found was corrected or is listed as a known limit
+in the guide it belongs to. We know of no abuse of any of it. **Update as soon as you can if other people reach your Evokai**, above
+all its gateway, its proxy, its channels or its public pages. What was corrected, by kind:
+
+- **Data that left as written.** Parts of a request nobody had described, quoted passages, file names, words hidden in a PDF, an
+  Office file or a picture, a text in another alphabet, a file written as text: all are read like the rest now, or counted
+  as unread. A link or a picture on another site never receives a hidden value back.
+- **Rules that could be gone round.** Every action in an answer of an AI is judged, whatever its shape; commands are read
+  as the shell that runs them reads them; what the proxy does not recognise is refused or said, not passed.
+- **Somebody acting as somebody else.** Who approves, who shares, who signs in and for whom a key works are checked against what the
+  provider and the directory say, and again while a call waits.
+- **Secrets sent to the wrong place.** A secret of the installation goes only to the application and the server it is for.
+- **One sender stopping everybody.** Texts, patterns, files, archives, drawings, connections and answers have a size and a time.
+- **Limits that did not hold.** Requests under way, unfinished answers, speech and voice calls count towards the caps.
+
+### Changed: what to check before updating
+
+- **Secrets named by a connector, a channel or a workflow.** The variables must be listed in `EVOKAI_CONNECTOR_SECRET_ENVS`
+  (channels too, for passwords and webhook secrets saved with the API) or in the new `EVOKAI_WORKFLOW_SECRET_ENVS`. An entry may
+  say whose the variable is and where it goes: `NAME@app`, `NAME:host`, `NAME@app:host`. A variable another application
+  uses is refused unless an entry names the application. See [configuration](docs/configuration.md).
+- **Microsoft Entra ID.** Who approves must have an address the provider vouches for: with a single tenant set
+  `unverified_email: true`, or connect [the directory](docs/directory.md).
+- **GitHub accounts without a public e-mail** are labelled `github:<number>` on the company proxy: change the labels you wrote.
+- **The company proxy** serves private addresses only: for computers that reach it from the internet list their networks in the new
+  `EVOKAI_PROXY_CLIENTS`. It checks who signed a ChatGPT login against the keys at `auth.openai.com`, which it must reach. Unknown senders
+  may send 2 MB, the names of the connection, of the certificate and of the request must be the same (421), and every writing
+  request to OpenAI's, Anthropic's and Copilot's interfaces needs a person Evokai knows. An organisation counts for 14 days after the
+  provider last named it.
+- **The list of MCP servers** of a company that blocks new ones: a server that a project's `.mcp.json` starts with `npx`, `docker`, `python`
+  and the like is `npx (in a project)`, with a decision of its own. Blocks now work in Gemini CLI, Copilot, Vibe and OpenCode too.
+- **Evokai Desktop with a company**: joining by sign-in needs the server's `EVOKAI_PUBLIC_URL` to be the address people type. Before
+  joining, and when they change, the person reads that a supervisor is on, which skills arrive by themselves and the instructions.
+- **The console asks to sign in again** after the update, and Evokai Desktop's pages open from Evokai Desktop.
+- **Mail servers** of a channel show a valid certificate: for one signed by yourselves set `SSL_CERT_FILE`. One on a private
+  address must be in `EVOKAI_OUTBOUND_PRIVATE_ALLOW`.
+- **Several replicas updated one at a time**: until the last one is new, a console page may be told `console_header` by an old one.
+  Reload it when the update is over.
+- **Connectors**: GitHub, Logfire and StackOne go only to the provider's own hosts (GitHub Enterprise needs a custom
+  connector), `ssh_args` is refused, and `evokai connectors serve` answers only JSON from its own pages.
+- **Roles**: some changes of an operator now ask for an owner, as do the model rules of a gateway. See
+  [console sign-in and roles](docs/configuration.md#console-sign-in-and-roles).
+- **Approving from your own application** keeps working with the server key; a console login decides only in the console.
+- **A shared server** whose address, configuration or sign-in changes stops being shared until an owner shares it again.
+- **Voice calls** end when their token does, unless the client renews it: update the clients with the service.
+- **Sizes**: 32 MB for a model request on a gateway, 1 MB for a computer's own reports, 50 MB for a connector's file,
+  120 seconds, 30 million characters and 50,000 passages for a knowledge document, 100 steps for a workflow. Speech takes
+  WAV, MP3, Ogg, WebM, MP4, M4A, FLAC and AAC. What is over is refused with the reason.
+- **ChatGPT with a subscription** is judged by its own terms on a gateway (`connection:chatgpt` in the providers' file): declare those of
+  your plan in `EVOKAI_PROVIDERS_FILE`.
+- **Runs**: `store: true` is refused where the application does not keep conversations, and `costUsd` is null when a console
+  login, not a key, asked for the run.
+
+### Added
+
+- **Evokai Desktop no longer hides you from Claude Code.** It writes the e-mail of your account and your name in Git by itself in
+  almost every conversation, so almost every one began with a notice about data its provider already has. In Claude Code alone
+  they now go as they are, yours and nobody else's; a switch under *Your words* hides them again, and with a company its
+  rules decide. See [Your words](docs/desktop.md#your-words).
+
+### Changed
+
+- A confirmation in the console has a box to tick, which says what was read.
+- One person may use a quarter of the console assistant's monthly cap, unless an owner set another.
+- Files that come back with values hidden have no thumbnail, older version, comment or place the picture was taken.
+- **Evokai Desktop hides more of the chats**: titles, projects, memories and searches too. Your values come back for your own
+  programs only: another site, a page somebody shared and, on Linux, another account of the computer see the placeholders.
+- **Commands are read better.** Equivalent options (`-f`, `--force`), wrappers such as `sudo` and `find -exec`, and paths written in
+  another way follow the same rule; comments and a text written to a file are no longer taken for commands. An action too long or
+  too odd to be read is stopped where a list of commands or addresses is enforced.
+- A gateway writes `(unconfirmed)` beside a person the provider did not confirm, and tells in *Activity* of answers and
+  messages it could not read (`answer_not_read`, `unfinished_message`, `write_partly_read`, `action_not_read`).
+- **Evokai Desktop: a shorter Protection page.** Ten panels, one under the other, are now four tabs: *Your AIs*, *What to
+  hide*, *Windows and marks*, *Controls*. The controls open one group at a time, and a closed group says how many are on.
+  *Try it* follows the AI you chose the rules for. What the strong level or the pictures could not download is told on
+  every tab.
+- **Evokai Desktop: one place for the settings.** *Settings* is at the bottom of the menu, and holds updates and start
+  (*General*), appearance and language, the modules and the status, which were three entries in two places.
+
+### Fixed
+
+- **Much of what programs write was taken for somebody's data.** Measured on real conversations of a coding tool, read again
+  with the old rules and the new ones. No longer hidden:
+  - as a phone, a document or a customer's code: the id of a run or of a row, a size, a number in a path, in a file's name or
+    among the columns of a table. In the coding tools a number alone counts only when somebody is named near it or a word
+    says what it is; in the chats a number alone is still hidden, because it may be your answer;
+  - as a card: a size followed by a date in a list of files. A card also has the length its network gives;
+  - as a VAT number: one id of eleven digits in ten, by chance. Now a tax office gave it, or a word says so;
+  - as an e-mail address: `git@` of a repository, the units of systemd, a decorator in a diff;
+  - as an address: «via» before a proxy, a method or a version, the name of an environment, `address: order.address`;
+  - as a name: the owner of a file written twice, the names of programs, of folders and of variables;
+  - as a secret: an expression that fetches it (`secret=$(pass show db)`, `row.client_secret`);
+  - as a fact about somebody or a birth: an acronym (`AWS`), an amount of memory, the date of a decision.
+- The address of a GitHub repository was hidden as somebody's user name: now only a person's page is.
+- **Some values went out as written.** At the *basic* level, a phone or an e-mail address right after an emoji (`📞333...`); at
+  *basic* and *light*, a payment card right after an hour (`10:22 4111...`). They are hidden now.
+
 ## [0.25.1] - 2027-01-01
 
 ### Added

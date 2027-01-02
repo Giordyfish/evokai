@@ -7,9 +7,11 @@ them is there, and not in their value.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pypdf
+from pypdf.errors import LimitReachedError
 from pypdf.generic import (
     ArrayObject,
     ContentStream,
@@ -22,6 +24,15 @@ from pypdf.generic import (
 
 _DEEP = 8
 _MANY = 2000
+MAX_BYTES = 50_000_000
+"""What the drawings put in one page may hold: one is written again as often as it is called."""
+MAX_CALLS = 200_000
+"""How many drawings a file may draw, counting those inside others each time. A page that calls one
+for every point of a chart has thousands; eight drawings that call each other forty times have
+millions of millions, and no program ends reading them."""
+MAX_DRAWN = 400_000_000
+"""What all of them may hold, counted the same way."""
+MAX_NESTED = 30
 _NAMED = {
     b"Tf": "/Font", b"Do": "/XObject", b"gs": "/ExtGState", b"cs": "/ColorSpace",
     b"CS": "/ColorSpace", b"scn": "/Pattern", b"SCN": "/Pattern", b"sh": "/Shading",
@@ -38,6 +49,116 @@ def _get(holder: Any, key: str) -> Any:
 def _form(resources: Any, name: Any) -> StreamObject | None:
     found = _get(_get(resources, "/XObject"), name)
     return found if isinstance(found, StreamObject) and found.get("/Subtype") == "/Form" else None
+
+
+class TooMany(ValueError):
+    """Drawings that call each other without end, or that hold too much."""
+
+
+_CALL = re.compile(rb"/([^\x00\s/<>\[\](){}%]{1,200})\s{1,20}Do(?![^\x00\s/<>\[\](){}%])")
+_DO = re.compile(rb"(?<![^\x00\s/<>\[\](){}%])Do(?![^\x00\s/<>\[\](){}%])")
+_CODE = re.compile(rb"#([0-9A-Fa-f]{2})")
+
+
+def opened(stream: StreamObject) -> bytes:
+    """What a stream holds, without keeping it in memory.
+
+    Args:
+        stream: The stream.
+
+    Returns:
+        Its bytes.
+    """
+    kept = getattr(stream, "decoded_self", None)
+    data = stream.get_data()
+    if kept is None and hasattr(stream, "decoded_self"):
+        stream.decoded_self = None
+    return data
+
+
+class _Calls:
+    """How much the pages of a PDF draw, counted without drawing it."""
+
+    def __init__(self) -> None:
+        self.known: dict[tuple[int, int], tuple[int, int]] = {}
+        self.open: set[tuple[int, int]] = set()
+        self.kept: list[Any] = []
+        """The objects counted: one that goes would leave its number to another."""
+        self.left = MAX_DRAWN
+
+    def of(self, data: bytes, resources: Any, deep: int) -> tuple[int, int]:
+        """Count what a page or a drawing draws.
+
+        Returns:
+            The drawings, each as often as it is called, and their bytes.
+
+        Raises:
+            TooMany: There is no end to them.
+        """
+        self.left -= len(data)
+        if deep > MAX_NESTED or self.left < 0:
+            raise TooMany("drawings inside drawings")
+        names: dict[bytes, int] = {}
+        for m in _CALL.finditer(data):
+            names[m[1]] = names.get(m[1], 0) + 1
+        other = len(_DO.findall(data)) - sum(names.values())
+        calls, size = 0, len(data)
+        for raw, times in names.items():
+            name = _CODE.sub(lambda m: bytes([int(m[1], 16)]), raw).decode("utf-8", "replace")
+            a, b = self._form(_form(resources, f"/{name}"), resources, deep)
+            calls, size = calls + a * times, size + b * times
+        if other > 0:  # called in a way not seen above: each may be the longest there is
+            listed = _get(resources, "/XObject")
+            all_ = [self._form(_form(resources, n), resources, deep) for n in listed or ()]
+            calls += other * max((a for a, _ in all_), default=0)
+            size += other * max((b for _, b in all_), default=0)
+        if calls > MAX_CALLS or size > MAX_DRAWN:
+            raise TooMany("drawings inside drawings")
+        return calls, size
+
+    def _form(self, form: StreamObject | None, outer: Any, deep: int) -> tuple[int, int]:
+        if form is None:
+            return 0, 0
+        own = _get(form, "/Resources")
+        resources = outer if own is None else own
+        key = id(form), id(resources)
+        if key in self.open:
+            raise TooMany("a drawing draws itself")
+        if key not in self.known:
+            self.kept += [form, resources]
+            self.open.add(key)
+            calls, size = self.of(opened(form), resources, deep + 1)
+            self.open.discard(key)
+            self.known[key] = calls + 1, size
+        return self.known[key]
+
+
+def bounded(reader: pypdf.PdfReader) -> None:
+    """See that the drawings of a PDF have an end, before a program that draws them opens it.
+
+    Args:
+        reader: The PDF.
+
+    Raises:
+        TooMany: They have none, or they hold too much.
+    """
+    calls, drawn, size = _Calls(), 0, 0
+    try:
+        for page in reader.pages:
+            resources = _get(page, "/Resources")
+            listed = _get(resources, "/XObject") or ()
+            if not any(_form(resources, name) is not None for name in listed):
+                continue
+            content = _get(page, "/Contents")
+            parts = content if isinstance(content, ArrayObject) else [content]
+            streams = [p.get_object() for p in parts if p is not None]
+            data = b"\n".join(opened(s) for s in streams if isinstance(s, StreamObject))
+            a, b = calls.of(data, resources, 0)
+            drawn, size = drawn + a, size + b
+            if drawn > MAX_CALLS or size > MAX_DRAWN:
+                raise TooMany("too many drawings")
+    except LimitReachedError as e:
+        raise TooMany("a drawing is too long") from e
 
 
 _HIDDEN, _NOT_SHOWN = 2, 32
@@ -111,6 +232,9 @@ class _Page:
         self.writer = writer
         self.resources = resources
         self.forms = 0
+        self.size = 0
+        self.drawn: dict[int, StreamObject] = {}
+        """The drawings now in the page."""
 
     def name(self, kind: str, name: Any, resources: Any) -> Any:
         """Give the page what a drawing calls by a name of its own.
@@ -139,7 +263,9 @@ class _Page:
             ValueError: Drawings call each other without end.
         """
         self.forms += 1
-        if deep > _DEEP or self.forms > _MANY:
+        self.size += len(form.get_data())
+        self.drawn[id(form)] = form
+        if deep > _DEEP or self.forms > _MANY or self.size > MAX_BYTES:
             raise ValueError("drawings inside drawings")
         resources = _get(form, "/Resources")
         resources = outer if resources is None else resources
@@ -201,6 +327,7 @@ def flat(writer: pypdf.PdfWriter) -> tuple[bool, int]:
         Whether there was any, and how many that nobody sees have words found nowhere else.
     """
     any_, unseen = False, 0
+    drawn: dict[int, StreamObject] = {}
     fonts = _get(_get(_get(writer.root_object, "/AcroForm"), "/DR"), "/Font")
     for page in writer.pages:
         resources = _get(page, "/Resources") or DictionaryObject()
@@ -228,6 +355,7 @@ def flat(writer: pypdf.PdfWriter) -> tuple[bool, int]:
             how = int(_get(note, "/F") or 0)
             if how & (_HIDDEN | _NOT_SHOWN):
                 unseen += _shown(look, writer) and not _said(note)
+                drawn[id(look)] = look
             elif _get(note, "/Rect") is not None:
                 over += [([], b"q"), (_placed(note, look), b"cm")]
                 over += [*into.inside(_with_fonts(look, fonts), mine, 1), ([], b"Q")]
@@ -241,5 +369,22 @@ def flat(writer: pypdf.PdfWriter) -> tuple[bool, int]:
             out = [*before, *out, *after, *over]
         content.operations = out
         page.replace_contents(content)
+        drawn |= into.drawn
         any_ = True
+    for form in drawn.values():
+        _empty(form)
     return any_, unseen
+
+
+def _empty(form: StreamObject) -> None:
+    """Take away what a drawing draws, now that its pages have it.
+
+    Pages share the lists of their drawings, and a page that does not call one may still name it:
+    its words would stay in the file for whoever opens it. What the drawing says of itself stays,
+    to be read with the rest.
+    """
+    form.pop("/Filter", None)
+    form.pop("/DecodeParms", None)
+    form._data = b""
+    if hasattr(form, "decoded_self"):
+        form.decoded_self = None

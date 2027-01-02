@@ -22,7 +22,7 @@ import { ago, bytes, pl } from '../format'
 import { done, Empty, sparkle, toast } from '../magic'
 import { appHref, go, setTitle, useConsole, useLoad } from '../state'
 import { Bar, Btn, Field, Hero, Icon, Panel, Seg, Switch, Tag } from '../ui'
-import { bodyOf, formOf, groups, type Form } from '../knowledge'
+import { bodyOf, formOf, groups, sourceGroups, type Form } from '../knowledge'
 import { Mark } from '../panes'
 import { Loads } from './common'
 import { Shelf } from './shelf'
@@ -184,7 +184,7 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
           }
         </Loads>
       ) : null}
-      <Settings form={form} set={set} list={list} isNew={isNew} />
+      <Settings form={form} set={set} list={list} isNew={isNew} base={base} />
       {!isNew ? (
         <div style="margin-top:12px">
           <Btn sm kind="ghost danger" onClick={() => void remove()}>
@@ -196,7 +196,7 @@ function Detail({ app, list, name, reloadList }: { app: ConsoleApplication; list
   )
 }
 
-function Settings({ form, set, list, isNew }: { form: Form; set: (p: Partial<Form>) => void; list: KnowledgeList; isNew: boolean }) {
+function Settings({ form, set, list, isNew, base }: { form: Form; set: (p: Partial<Form>) => void; list: KnowledgeList; isNew: boolean; base: KnowledgeBase | null }) {
   const titan = form.embeddingModel.includes('titan-embed-text-v2')
   return (
     <div class="grid g3">
@@ -295,6 +295,9 @@ function Settings({ form, set, list, isNew }: { form: Form; set: (p: Partial<For
             ))}
           </div>
         </Field>
+        {sourceGroups(base).map((s) => (
+          <p key={s.name} class="hint">{t('kb.sourceGroups', s)}</p>
+        ))}
       </Panel>
     </div>
   )

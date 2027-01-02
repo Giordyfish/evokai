@@ -39,10 +39,10 @@ class Claim:
 
 
 _CITES = re.compile(r"\s*\[(\d{1,3})\]")
-_FENCE = re.compile(r"(?ms)^\s*(`{3,}|~{3,}).*?(?:^\s*\1\s*$|\Z)")
+_FENCE = re.compile(r"(?ms)^[^\S\n]*(`{3,}|~{3,}).*?(?:^[^\S\n]*\1[^\S\n]*$|\Z)")
 _BULLET = re.compile(r"^\s*(?:[-*+•]\s+|\d{1,3}[.)]\s+|>\s*)+")
 _RULE = re.compile(r"^[\s|:*_=-]+$")
-_END = re.compile(r"[.!?…]+[\"'»”)\]*_]*(?:\s*\[\d{1,3}\])*(?=\s+\S)")
+_END = re.compile(r"(?<![.!?…])[.!?…]++[\"'»”)\]*_]*(?:\s*\[\d{1,3}\])*(?=\s+\S)")
 _LINK = re.compile(r"!?\[([^\]\n]*)\]\([^)\n]*\)")
 _ABBREVIATION = re.compile(
     r"(?:^|[\s(«\"'])(?:\w|art|artt|pag|pagg|cfr|es|ecc|nr|no|sig|sigg|dott|ing|avv|prof|vs|etc|"
@@ -68,7 +68,7 @@ def _sentences(line: str) -> list[str]:
     out: list[str] = []
     start = 0
     for found in _END.finditer(line):
-        before = line[start : found.start() + 1]
+        before = line[max(start, found.start() - 20) : found.start() + 1]
         after = line[found.end() :].lstrip()[:1]
         if found.group()[0] == "." and (after.islower() or _ABBREVIATION.search(before)):
             continue

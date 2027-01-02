@@ -14,7 +14,7 @@ IDP = "https://idp.example"
 
 
 async def _sso(env: Env, roles: dict[str, str], sub: str = "ada") -> ConsoleLogin:
-    user = await env.svc.store.console_users.signed_in(IDP, sub, f"{sub}@example.com", sub, roles)
+    user = await env.person(IDP, sub, f"{sub}@example.com", sub, roles)
     return ConsoleLogin(
         "sso",
         None,

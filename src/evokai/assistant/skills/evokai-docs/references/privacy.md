@@ -133,9 +133,11 @@ curl -X POST $BASE/v1/admin/gateways/dev/privacy/erase  -H "Authorization: Beare
   e-mail; their request rows keep tokens, model and outcome under a random `erased:` pseudonym, so the gateway's
   totals stay right; their connected apps, waiting calls and MCP servers are deleted; the gateway's security events lose the person; the proxy's identity bindings of their e-mail
   are deleted (each proxy replica forgets its cached copy within minutes). Running it again is harmless.
-- **Bindings belong to the deployment.** A gateway's operators reach the bindings of their own people's e-mails; a
-  deployment owner (the operator key, or `owner` on `*`) reaches those of any e-mail, for an account the proxy saw on
-  no gateway.
+- **Bindings belong to the deployment.** A gateway's operators reach the bindings of their own people's e-mails, seen since the
+  key has that e-mail and only where no other gateway has a live key for it; a deployment owner (the operator key, or
+  `owner` on `*`) reaches those of any e-mail, for an account the proxy saw on no gateway.
+- What the company's directory says of a person, and the totals other gateways and applications count for their address, are
+  exported and erased by a deployment owner only: whoever runs one gateway writes the addresses of its keys.
 - Events are found by the person's label as it is now (and their e-mail): events written under a label the person
   had before a rename keep it, until the gateway's retention removes them.
 - Both are written to the audit log as `privacy.export` and `privacy.erase`, on the gateway, with a keyed hash of the

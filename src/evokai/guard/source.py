@@ -56,9 +56,12 @@ _EXPRESSION = (
     # self.password, settings.database.password
     rf"(?:(?:{_HOLDER})(?:\??\.[A-Za-z_]{{1,40}})?\??\.(?i:{_NAME})"
     # os.environ[...], process.env.DB_PASSWORD
+    # $(pass show db), properties.secretName, row.client_secret, and the class of a pattern: [^"]
+    r"|\$\((?:[a-z][a-z0-9_-]{0,30}|(?:\.{0,2}/)[\w./-]{1,80})|\[\^[^\]\s]{1,20}\][+*{)?].*"
+    rf"|[A-Za-z_]{{1,40}}(?:\??\.[A-Za-z_]{{1,40}}){{0,5}}\??\.(?i:{_NAME})"
     r"|os\.environ\[?|(?:process|import\.meta)\.env\.[A-Z][A-Z0-9_]{0,60}"
     # ${DB_PASSWORD}, {password}
-    rf"|\$\{{[A-Z][A-Z0-9_]{{1,60}}\}}|\{{(?:self\.)?(?i:{_NAME})\}}"
+    rf"|\$\{{[A-Z][A-Z0-9_]{{1,60}}(?::?-|:?\?[A-Za-z_]{{0,60}})?\}}|\{{(?:self\.)?(?i:{_NAME})\}}"
     # get_password(), vault.read(path), readSecret(name): the arguments are names, never digits
     rf"|(?:_{{0,2}}[a-z][A-Za-z]{{0,39}}(?:[._][A-Za-z]{{1,40}}){{1,6}}|[a-z]{{2,40}}(?:[A-Z][a-z]{{1,40}})"
     rf"{{1,6}}|{_CALLED})\([A-Za-z_.,=()\[\]]*)"
@@ -164,8 +167,9 @@ def is_code(text: str, start: int, *, unfinished: bool = False) -> bool:
         True for a literal, a type after ``:`` or an expression that fetches the value.
     """
     before = text[max(0, start - _AROUND) : start]
+    keyed = _KEY.search(before)
     if before[-1:] in ("'", '"', "«"):
-        return False
+        return keyed is not None and _a_label(keyed[1], text[start : start + _AROUND], before[-1])
     found = _RUN.match(text, start)
     run = found[0] if found else ""
     if len(run) > LONGEST or (unfinished and start + len(run) == len(text)):
@@ -175,10 +179,36 @@ def is_code(text: str, start: int, *, unfinished: bool = False) -> bool:
     if _VALUE.fullmatch(run):
         return True
     asked = before.rstrip()[-1:]
+    if keyed and _FETCHED.fullmatch(run):
+        return True  # {"password": password}: in data, what a key holds has quotes too
     if asked == ":":
         return _ANNOTATION.fullmatch(run) is not None
     bare = _BARE.fullmatch(run) if asked == "=" else None
-    return bare is not None and _argument(before, bare[2], text[start + len(run) :][:_AROUND])
+    return bare is not None and _argument(
+        before, bare[2], text[start + len(run) : start + len(run) + _AROUND]
+    )
+
+
+_KEY = re.compile(r"([A-Za-z][\w-]{0,40})\\{0,3}['\"]\s{0,20}:\s{0,20}\\{0,3}['\"]?\Z", re.ASCII)
+"""A key in quotes, and the colon after it."""
+_FETCHED = re.compile(
+    rf"[A-Za-z_$][A-Za-z_$]{{0,60}}\d{{0,2}}(?:{_CLOSED}|(?:\??\.[A-Za-z_$]|[\[(]).*)", re.ASCII
+)
+"""A variable, a call, an attribute, an index."""
+_SAID = re.compile(r"[^\W\d_][^\W\d_'’-]*+[,.:;!?]?(?=[ \t])")
+"""A word before another one: the text of a page, not a password."""
+
+
+def _a_label(key: str, value: str, quote: str) -> bool:
+    """Whether the value of ``"password": "..."`` is what a page writes, not a password.
+
+    Returns:
+        True for a sentence, and for the name itself with a capital («Password»).
+    """
+    if _SAID.match(value):
+        return True
+    word = value.partition(quote)[0]
+    return word[:1].isupper() and word[1:].islower() and word.casefold() == key.casefold()
 
 
 def _argument(before: str, after: str, rest: str) -> bool:

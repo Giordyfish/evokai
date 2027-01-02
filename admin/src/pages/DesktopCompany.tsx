@@ -102,7 +102,7 @@ function Join({ ended, invited, set }: { ended: string; invited: string; set: (v
       }
       setPage('')
       if (now?.look) setLook(now.look)
-      else setError(failed || t(now?.why === 'company_computers' ? 'dk.co.e.company_computers' : 'dk.co.e.company_signin_failed'))
+      else setError(failed || t(now?.why === 'company_computers' || now?.why === 'company_elsewhere' ? `dk.co.e.${now.why}` : 'dk.co.e.company_signin_failed'))
     }
     timer = window.setTimeout(look, 1500)
     return () => {
@@ -233,7 +233,7 @@ function Join({ ended, invited, set }: { ended: string; invited: string; set: (v
             <li>{t('dk.co.w.sees')}</li>
             {look.mcp ? <li>{t('dk.co.w.mcp')}</li> : null}
             {look.skills ? <li>{t('dk.co.w.skills')}</li> : null}
-            <li>{t('dk.co.w.never')}</li>
+            <Does d={look} />
             <li>{t('dk.co.w.leave')}</li>
           </ul>
           <div class="acts">
@@ -245,6 +245,29 @@ function Join({ ended, invited, set }: { ended: string; invited: string; set: (v
         </Modal>
       ) : null}
     </Panel>
+  )
+}
+
+/** What the company's rules add to the work of the coding tools, and what its server reads. */
+function Does({ d }: { d: Pick<DesktopLook, 'supervisor' | 'instructions'> }) {
+  return (
+    <>
+      {d.instructions?.length ? (
+        <li>
+          {t('dk.co.w.instructions')}
+          <details>
+            <summary>{t('dk.co.w.instructionsRead')}</summary>
+            {d.instructions.map((x) => (
+              <pre key={x} class="mono" style="white-space:pre-wrap;font-size:12px">
+                {x}
+              </pre>
+            ))}
+          </details>
+        </li>
+      ) : null}
+      {d.supervisor ? <li>{t('dk.co.w.supervisor')}</li> : null}
+      <li>{t(d.supervisor ? 'dk.co.w.neverElse' : 'dk.co.w.never')}</li>
+    </>
   )
 }
 
@@ -286,6 +309,13 @@ function Sent({ servers }: { servers: DesktopMcpServer[] }) {
 function Joined({ c, set }: { c: DesktopCompany; set: (v: DesktopProtection) => void }) {
   const [asking, setAsking] = useState(false)
   const [busy, setBusy] = useState(false)
+  const read = async () => {
+    try {
+      set(await consoleJson<DesktopProtection>('POST', `${PATH}/agree`, { shown: c.shown }))
+    } catch {
+      set(await consoleJson<DesktopProtection>('GET', '/v1/desktop/protection')) // the rules changed: read them again
+    }
+  }
   const leave = async () => {
     setBusy(true)
     try {
@@ -313,8 +343,25 @@ function Joined({ c, set }: { c: DesktopCompany; set: (v: DesktopProtection) => 
         <li>{t(c.pause ? 'dk.co.w.pause' : 'dk.co.w.noPause')}</li>
         <li>{t('dk.co.w.sees')}</li>
         {c.mcp ? <li>{t('dk.co.w.mcp')}</li> : null}
-        <li>{t('dk.co.w.never')}</li>
+        <Does d={c} />
       </ul>
+      {c.news?.length ? (
+        <div class="callout" role="status">
+          <span>
+            {t('dk.co.news', { company: c.name })}
+            {c.news.map((x) => (
+              <span key={x} class="dkline">
+                {t(`dk.co.news.${x}`)}
+              </span>
+            ))}
+          </span>
+          <span class="x">
+            <Btn sm onClick={() => void read().catch(() => undefined)}>
+              {t('dk.co.ok')}
+            </Btn>
+          </span>
+        </div>
+      ) : null}
       {c.mcp ? <Sent servers={c.mcp} /> : null}
       {asking ? (
         <Modal label={t('dk.co.leaveAsk', { company: c.name })} onClose={() => setAsking(false)} cls="dlg">

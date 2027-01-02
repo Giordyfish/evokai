@@ -188,7 +188,6 @@ async def _named(svc: Services, name: str | None) -> Any:
 
     Raises:
         BadRequest: No application named (``application_required``).
-        Unauthorized: An unknown or inactive application.
     """
     if not name:
         raise BadRequest(
@@ -198,8 +197,15 @@ async def _named(svc: Services, name: str | None) -> Any:
     # A gateway is never an application the assistant acts on (evokai.gateway).
     app = await svc.store.applications.one(name, APPLICATION)
     if app is None or app.status != "active":
-        raise Unauthorized(f"No active application {name[:60]}.", code="application")
+        problem = _unknown(name)
+        raise problem
     return app
+
+
+def _unknown(name: str | None) -> Unauthorized:
+    return Unauthorized(
+        f"No active application {(name or '')[:60]} that this login may see.", code="application"
+    )
 
 
 async def principal(svc: Services, token: str, application: str | None = None) -> AppPrincipal:
@@ -228,7 +234,11 @@ async def principal(svc: Services, token: str, application: str | None = None) -
     live = await _live_role(svc, claims, app)
     claimed = str(claims["role"])
     if live is None or claimed not in RANK:
-        raise Unauthorized("The console login of this delegation ended.", code="delegation")
+        if claims["app"] == ALL:  # the same answer as for one that does not exist
+            problem = _unknown(application)
+        else:
+            problem = Unauthorized("The console login of this delegation ended.", code="delegation")
+        raise problem
     role = min(live, claimed, key=RANK.__getitem__)
     home = str(claims.get("home") or (claims["app"] if claims["app"] != ALL else ""))
     return AppPrincipal(

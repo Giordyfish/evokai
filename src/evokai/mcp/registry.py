@@ -20,11 +20,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 
 from evokai import environments
 from evokai.agents.definitions import AgentDef
+from evokai.assistant.delegation import is_delegation
 from evokai.core.errors import AppError, ConfigError
 from evokai.core.security import Keyring
 from evokai.core.util import TtlCache, new_id, utcnow
@@ -38,6 +40,35 @@ if TYPE_CHECKING:
     from evokai.grants import Grants
 
 log = logging.getLogger("evokai.mcp")
+
+EVAL_ORIGINS = "eval_credential_origins"
+"""The application default with the addresses its test credential (``eval_credential``) was set for:
+those of its ``forward_user`` servers when an owner set it. An operator who adds or moves a server
+does not get it sent there."""
+
+
+def origin(url: str | None) -> str:
+    """The scheme, host and port of an address, as one text.
+
+    Returns:
+        The origin, empty when there is none.
+    """
+    try:
+        parts = urlsplit((url or "").strip())
+        port = parts.port or {"https": 443, "http": 80}.get(parts.scheme.lower())
+    except ValueError:
+        return ""
+    return f"{parts.scheme.lower()}://{(parts.hostname or '').lower()}:{port}"
+
+
+def forwarded_origins(servers: list[m.McpServerRecord]) -> list[str]:
+    """The addresses that receive the person's own credential.
+
+    Returns:
+        Origins, sorted.
+    """
+    return sorted({origin(s.url) for s in servers if s.auth == "forward_user"})
+
 
 SLOW_MS = 2_000
 """A server that takes longer than this to list its tools is reported as slow."""
@@ -211,7 +242,7 @@ class McpRegistry:
         self.keyring = keyring
         self.shared = shared
         self._servers: TtlCache[str, list[m.McpServerRecord]] = TtlCache(200, 30)
-        self._clients: TtlCache[tuple[str, str], McpClient] = TtlCache(1_000, 300)
+        self._clients: TtlCache[tuple[str, str, str], McpClient] = TtlCache(1_000, 300)
         self._tools: TtlCache[tuple[str, ...], list[McpTool]] = TtlCache(1_000, TOOLS_TTL)
         self.announce: Callable[[str], None] | None = None
         """Tells the other instances that an application's servers changed."""
@@ -271,6 +302,18 @@ class McpRegistry:
             return source, key
         return self._client(server, credential)
 
+    def _bound(self, app: m.Application | None, credential: str | None) -> set[str] | None:
+        """Where the application's stored test credential may go.
+
+        Returns:
+            Origins; None when this is not that credential, or it was kept before they were.
+        """
+        defaults = (app.defaults if app is not None else None) or {}
+        kept, origins = defaults.get("eval_credential"), defaults.get(EVAL_ORIGINS)
+        if not credential or not kept or origins is None:
+            return None
+        return set(origins) if self.keyring.decrypt(kept) == credential else None
+
     def connection_of(self, server: m.McpServerRecord, tool: str) -> tuple[str, str] | None:
         """The person's connection a connector's tool acts with.
 
@@ -313,13 +356,17 @@ class McpRegistry:
         if server.auth == "forward_user":
             if not credential:
                 raise ConfigError(f"MCP server {server.name}: no end-user credential in session")
+            if is_delegation(credential) and server.url != self.own_url:
+                # A console user's delegation is for Evokai's own admin server. The address is
+                # looked at here, when it is used: it may have changed since the session began.
+                raise ConfigError(f"MCP server {server.name}: this credential is for another one")
             headers["Authorization"] = f"Bearer {credential}"
         elif server.auth == "secret":
             secret = self.keyring.decrypt(server.secret_encrypted or "")
             if not secret:
                 raise ConfigError(f"MCP server {server.name}: secret missing or unreadable")
             headers["Authorization"] = f"Bearer {secret}"
-        key = (server.id, _h(headers.get("Authorization", "")))
+        key = (server.id, _h(headers.get("Authorization", "")), server.url)
         client = self._clients.get(key)
         if client is None:
             client = McpClient(
@@ -382,12 +429,22 @@ class McpRegistry:
             app = app or await self.store.applications.get(application_id)
             policy = self.policy(app, agent)
         servers = {s.name: s for s in await self._app_servers(application_id)}
+        bound = self._bound(app, credential)
         for name in agent.mcp_servers:
             server = servers.get(name)
             if server is None or (grants is not None and not grants.mcp(name)):
                 box.unavailable.append(name)
                 continue
             try:
+                if (
+                    bound is not None
+                    and server.auth == "forward_user"
+                    and server.url != self.own_url
+                    and origin(server.url) not in bound
+                ):
+                    raise ConfigError(
+                        f"MCP server {name}: the test credential was not set for its address"
+                    )
                 client, cred_key = self.client_for(server, credential, subject)
                 if conversation and run_id and server.worker and server.auth == "secret":
                     # Only an Evokai capability worker gets the conversation (it keeps its

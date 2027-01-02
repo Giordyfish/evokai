@@ -6,7 +6,7 @@ import type { SecurityMode } from '@client/core/types'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 
-import { CONTROL_ROWS, controlName, linesOf, ruler, supervising, tidyRules, type Row, type RulesProps } from '../controlRules'
+import { CONTROL_GROUPS, CONTROL_ROWS, type ControlGroupId, controlName, linesOf, ruler, supervising, tidyRules, type Row, type RulesProps } from '../controlRules'
 import { t, type TextKey } from '../i18n'
 import { MODES } from '../security'
 import { Seg } from '../ui'
@@ -85,16 +85,19 @@ function ControlRow({ p, row }: { p: RulesProps; row: Row }) {
   )
 }
 
+/** The controls of one group. */
+export function ControlGroup({ group, ...p }: RulesProps & { group: ControlGroupId }) {
+  return CONTROL_ROWS[group].map((row) => <ControlRow key={row.id} p={p} row={row} />)
+}
+
 /** Every control, by what it looks at. */
 export function ControlRules(p: RulesProps) {
   return (
     <div class="ctls">
-      {Object.entries(CONTROL_ROWS).map(([group, rows]) => (
+      {CONTROL_GROUPS.map((group) => (
         <section key={group}>
-          <h4>{t(`gwc.g.${group}` as TextKey)}</h4>
-          {rows.map((row) => (
-            <ControlRow key={row.id} p={p} row={row} />
-          ))}
+          <h4>{t(`gwc.g.${group}`)}</h4>
+          <ControlGroup group={group} {...p} />
         </section>
       ))}
     </div>

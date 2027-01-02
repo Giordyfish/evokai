@@ -32,7 +32,7 @@ from evokai.guard.detector import PiiDetector
 from evokai.guard.extras import Extras, default_types, free_text
 from evokai.guard.pii import PII_TYPES
 from evokai.guard.words import Words
-from evokai.guard.written import Span, Split, is_json
+from evokai.guard.written import Span, Split, View, is_json
 
 NOT_ON_A_GATEWAY = frozenset({"username", "device"})
 """Types a coding tool's text is full of the shapes of: looked for only when the policy names them
@@ -47,6 +47,8 @@ NOT_PEOPLE = (
 """Names every coding conversation is full of, which the local model takes for people's."""
 MEMO_TEXTS = 20_000
 """Texts whose findings the process remembers (positions and types)."""
+MEMO_MARKS = 200_000
+"""Findings remembered in all: a text may hold thousands of them."""
 THREAD_CHARS = 20_000
 """A request with more text than this is read off the event loop."""
 
@@ -62,6 +64,7 @@ class Memo:
         self._key = os.urandom(32)
         self._size = size
         self._seen: OrderedDict[bytes, tuple[tuple[Mark, ...], tuple[Mark, ...]]] = OrderedDict()
+        self._marks = 0
 
     def _digest(self, scope: str, text: str) -> bytes:
         h = hmac.new(self._key, scope.encode(), hashlib.sha256)
@@ -82,9 +85,16 @@ class Memo:
 
     def put(self, scope: str, text: str, fields: Sequence[Mark], rules: Sequence[Mark]) -> None:
         """Remember the findings of a text."""
-        self._seen[self._digest(scope, text)] = (tuple(fields), tuple(rules))
-        while len(self._seen) > self._size:
-            self._seen.popitem(last=False)
+        if len(fields) + len(rules) > MEMO_MARKS // 50:
+            return  # one text may not take the room of all the others
+        key = self._digest(scope, text)
+        if (old := self._seen.pop(key, None)) is not None:
+            self._marks -= len(old[0]) + len(old[1])
+        self._seen[key] = (tuple(fields), tuple(rules))
+        self._marks += len(fields) + len(rules)
+        while len(self._seen) > self._size or self._marks > MEMO_MARKS:
+            _, (a, b) = self._seen.popitem(last=False)
+            self._marks -= len(a) + len(b)
 
 
 MEMO = Memo()
@@ -149,11 +159,16 @@ class Level:
     async def _model(self, texts: list[str], detector: PiiDetector) -> None:
         extras = self.extras
         free = []
-        for text in dict.fromkeys(texts):
-            if text in extras.done:
-                continue
-            code = not is_json(text) and is_code(text)  # in JSON the long strings may be prose
-            if parts := [] if code else [p for p in free_text(text) if not is_code(p.text)]:
+        new = [t for t in dict.fromkeys(texts) if t not in extras.done]
+
+        def sentences() -> list[list[View]]:
+            return [_sentences(t, chat=extras.chat) for t in new]
+
+        long = sum(len(t) for t in new) > THREAD_CHARS
+        for text, parts in zip(
+            new, await asyncio.to_thread(sentences) if long else sentences(), strict=True
+        ):
+            if parts:
                 free.append((text, parts))
             else:
                 extras.done.add(text)
@@ -201,13 +216,17 @@ class Level:
         return dict(Counter(s.type for t in texts for s in self.spans(t)))
 
 
-def open_(policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None) -> Level | None:
+def open_(
+    policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None, *, chat: bool = False
+) -> Level | None:
     """The level a gateway's policy asks for, for one request.
 
     Args:
         policy: The gateway's effective policy.
         own: The person's own e-mail and name.
         memo: What was read before (the process's own by default).
+        chat: The texts are a chat's or a person's file, not a coding tool's: a number alone is
+            hidden when the local model takes it for somebody's.
 
     Returns:
         The level, or None at ``basic`` and when ``pii.model`` is off.
@@ -231,6 +250,7 @@ def open_(policy: Effective, own: tuple[str, ...] = (), memo: Memo | None = None
         closed=m.on_error == "closed",
         memo=memo or MEMO,
         code=True,
+        chat=chat,
     )
     return Level(extras, builtin, (*own, *(chosen.never if chosen else ())), words=chosen)
 
@@ -272,7 +292,8 @@ CODE_LINES = 0.3
 """Share of a text's lines written as code above which the whole text is code."""
 _LINE_NUMBER = re.compile(r"^[ \t]*\d+(?:\t|\u2192|: |\| )")
 _CODE_LINE = re.compile(
-    r"[{};]\s*$|[\w\])]\(|=>|->|[=!<>]=|\s=\s|\w=[\w\"'{]|\w_\w|[a-z][A-Z]|</?[a-zA-Z][\w-]*[ >/]"
+    r"[{};]\s*$|[\w\])]\(|=>|->|[=!<>]=|\s=\s|\w=[\w\"'{]|\w_\w|\b[a-z]{2,}[A-Z][a-z]"
+    r"|</?[a-zA-Z][\w-]*[ >/]"
     r"|^\s*(?:@\w|//|/\*|\$\s|\+\+\+|---\s|@@|[\]})]+[,;]?\s*$)"
     r"|^\s*(?:def|class|import|from|const|let|return|else|elif|try|except|export)\b.{0,80}$"
     r"|^\s*[\"'][^\"']+[\"']\s*[:,]|[\"'`],\s*$|`[^`]+`"
@@ -280,15 +301,73 @@ _CODE_LINE = re.compile(
 """A line of a program, a style sheet, a structured log, a diff or technical documentation."""
 
 
-def is_code(text: str) -> bool:
+CODE_CHAT = 0.6
+"""The same share in a chat, where who writes is a person."""
+PIECE = 4_000
+"""Characters of the pieces a long text is judged in: a program may hold a letter."""
+_FEW = 3
+_A_WORD = re.compile(r"[^\W\d_]{2,}")
+_AN_ENTRY = re.compile(r"\s*[\"'][^\"']+[\"']\s*[:,]")
+_SIGNS = re.compile(r"[{}\[\]();=<>_/\\|]")
+
+
+def _said(line: str) -> bool:
+    """Whether a line with something of a program in it is a sentence all the same.
+
+    Returns:
+        True with six words and hardly a sign.
+    """
+    if _AN_ENTRY.match(line):
+        return False
+    return len(_A_WORD.findall(line)) > 5 and len(_SIGNS.findall(line)) < 0.05 * len(line)
+
+
+def _sentences(text: str, *, chat: bool) -> list[View]:
+    """The parts of a text the local model reads: what is code is left out, piece by piece.
+
+    Returns:
+        The parts.
+    """
+    share = CODE_CHAT if chat else CODE_LINES
+    if is_json(text):  # its long strings may be prose
+        parts = free_text(text)
+    else:
+        parts = free_text(text, [p for p in _pieces(text) if not is_code(text[slice(*p)], share)])
+    return [p for p in parts if not is_code(p.text, share)]
+
+
+def _pieces(text: str) -> list[tuple[int, int]]:
+    """A text in pieces of whole lines, and what is beside each other together when it is short.
+
+    Returns:
+        (start, end) of each.
+    """
+    out: list[tuple[int, int]] = []
+    at = 0
+    while len(text) - at > 1.5 * PIECE:
+        end = text.rfind("\n", at + PIECE // 2, at + PIECE) + 1
+        end = end or text.rfind(" ", at + PIECE // 2, at + PIECE) + 1 or at + PIECE
+        out.append((at, end))
+        at = end
+    return [*out, (at, len(text))]
+
+
+def is_code(text: str, share: float = CODE_LINES) -> bool:
     """Whether a text reads as source code, a log or data instead of sentences.
 
     Coding tools show files with their line numbers: those are not counted. An e-mail, a contract
     or the notes of a meeting is prose whatever its punctuation.
 
+    Args:
+        text: The text.
+        share: The share of its lines above which it is.
+
     Returns:
         True for code.
     """
-    lines = [x for x in text[:20_000].splitlines() if x.strip()]
-    code = sum(1 for x in lines if _CODE_LINE.search(_LINE_NUMBER.sub("", x)))
-    return not lines or code / len(lines) > CODE_LINES
+    lines = [x for x in text.splitlines() if x.strip()]
+    few = len(lines) <= _FEW
+    code = sum(
+        1 for x in lines if _CODE_LINE.search(_LINE_NUMBER.sub("", x)) and not (few and _said(x))
+    )
+    return not lines or code / len(lines) > share

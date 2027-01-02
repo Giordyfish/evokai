@@ -70,6 +70,9 @@ class TtlCache[K, V]:
         """Write an entry."""
         self._items[key] = (time.monotonic() + self.ttl, value)
         self._items.move_to_end(key)
+        now = time.monotonic()
+        while (first := next(iter(self._items.values()))) and first[0] < now:
+            self._items.popitem(last=False)
         while len(self._items) > self.max_items:
             self._items.popitem(last=False)
 

@@ -195,7 +195,10 @@ false while a value depends on a step still to run.
   `GET /v1/workflows/approvals?status=pending&group=backoffice`, and decides for one of its users with
   `POST /v1/workflows/approvals/{id}` and `{decision: "approve" | "reject", comment, by: {name, groups}}`. When the step
   names `approvers.groups`, the user must be in one of them (403 `not_approver`); the application vouches for the
-  groups as it vouches for its users.
+  groups as it vouches for its users. A console login decides only on the Approvals page, as itself (403 `server_key`
+  here).
+- Who may decide reads what they decide, whole. A console login that may not, and everybody once it is decided, reads the
+  question, the facts and the values as the application lets its console show content (`tracing_content`).
 - The same page and the same routes hold the tool calls that a rule
   [sends to a manager](security.md#a-managers-approval) from a conversation: `kind` is `tool` (`workflow` for a step),
   with `agent`, `tool`, `state`, `conversationId`, `runUntil` and `why`. Deciding one needs `by.subject`; the call and its
@@ -683,6 +686,7 @@ The TypeScript client has them as `server.workflows` (`start`, `runs`, `run`, `c
 | `EVOKAI_WORKFLOW_LEASE_SECONDS` | `60` | How long a stopped worker's step stays leased before another instance resumes it. |
 | `EVOKAI_WORKFLOW_SCHEDULE_SECONDS` | `20` | How often schedules are checked. |
 | `EVOKAI_WORKFLOW_NOTIFY_ALLOW` | empty | Domains notify steps may call (a domain allows its subdomains); empty turns notify off. |
+| `EVOKAI_WORKFLOW_SECRET_ENVS` | `[]` | The variables `secret_env` may name, by application (`["BOOKSHOP_*@bookshop"]`; without an application, everybody's). Empty: any that is not reserved, except one that another application's workflow uses: list it to share it. |
 | `EVOKAI_WORKFLOW_HOOK_TOLERANCE` | `300` | Seconds an inbound webhook's timestamp may differ from now. |
 
 ## Limits
