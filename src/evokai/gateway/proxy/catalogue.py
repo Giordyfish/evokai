@@ -39,6 +39,42 @@ AMP = "amp"
 KIRO = "kiro"
 
 
+_ESCAPED = re.compile(r"%([0-9A-Fa-f]{2})")
+_PLAIN = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+"""The characters that mean the same written as they are or as ``%XX`` (RFC 3986, unreserved)."""
+_SLASHES = re.compile(r"/{2,}")
+
+
+def canonical_host(host: str) -> str:
+    """The one way a host name is written: lower case, without the dot that ends a full name.
+
+    Returns:
+        The name.
+    """
+    return host.lower().removesuffix(".")
+
+
+def canonical_path(path: str) -> str | None:
+    """The one way a path is written, as the server that gets it may read it.
+
+    Args:
+        path: The path as the client wrote it, without its query.
+
+    Returns:
+        It, without needless escapes and repeated slashes; None for one with a segment that goes
+        back or nowhere (``..``), or with a backslash: no app sends them, and servers read them in
+        different ways.
+    """
+
+    def plain(found: re.Match[str]) -> str:
+        char = chr(int(found[1], 16))
+        return char if char in _PLAIN else found[0]
+
+    said = _SLASHES.sub("/", _ESCAPED.sub(plain, path))
+    back = "\\" in said or any(s in (".", "..") for s in said.split("/"))
+    return None if back else said
+
+
 @dataclass(frozen=True)
 class Host:
     """A host of the catalogue: an exact name, or every subdomain of a domain (``*.name``)."""
@@ -64,7 +100,7 @@ class Host:
         Returns:
             True when it is.
         """
-        host = host.lower().rstrip(".")
+        host = canonical_host(host)
         if self.wildcard:
             return host.endswith(self.ending)
         return host == self.name
@@ -124,12 +160,40 @@ ONLY = {"substrate.office.com": re.compile(r"(?i)^/[^?]*copilot")}
 """Hosts an AI app shares with other apps: only these paths are read. Outlook and Teams use
 Microsoft's substrate too, and a hidden value in an e-mail would stay hidden there."""
 
+SIGN_IN = ("platform.claude.com", "/v1/oauth/token")
+"""Claude Code's OAuth token endpoint (``TOKEN_URL`` in the Claude Code 2.1.332 bundle)."""
+
 IDENTITY_ONLY = frozenset({"platform.claude.com", "api.github.com"})
-"""Hosts opened only to read who signed in: Claude Code's OAuth token answer
-(``POST platform.claude.com/v1/oauth/token`` names the account and its organisation), and GitHub's
-user and Copilot token answers (``GET api.github.com/user``, ``/copilot_internal/user``,
-``/copilot_internal/v2/token``). No adapter reads or masks anything else there, and no token is
-ever logged or kept."""
+"""Hosts opened only to read who signed in: Claude Code's OAuth token answer (``SIGN_IN`` names the
+account and its organisation), and GitHub's user and Copilot token answers
+(``GET api.github.com/user``, ``/copilot_internal/user``, ``/copilot_internal/v2/token``). Any
+other write to Anthropic's console is read as on its other hosts; the rest of GitHub's API is no
+AI, and no adapter reads it. An administrator may block the host: only those requests then pass.
+No token is ever logged or kept."""
+
+_CLAUDE_MODELS = re.compile(r"^/v\d+/(?:messages|complete|chat|responses|embeddings)(?:/|$)")
+_COPILOT_MODELS = re.compile(r"/(?:chat|completions|responses|messages|embeddings|engines)(?:/|$)")
+
+
+def asks_model(host: str, path: str) -> bool:
+    """Whether a write goes to a model, on the hosts that are a provider's API and no page.
+
+    Args:
+        host: The host.
+        path: The path, as ``canonical_path`` writes it.
+
+    Returns:
+        True for every write to OpenAI's API, and for the model endpoints of Anthropic's (Claude
+        Code's own channels are on the same host) and of Copilot's (its tools and telemetry are).
+    """
+    if host == "api.openai.com":
+        return True
+    if host == "api.anthropic.com":
+        return _CLAUDE_MODELS.search(path) is not None
+    if host.endswith(".githubcopilot.com") or host == "copilot-proxy.githubusercontent.com":
+        return not path.startswith("/mcp") and _COPILOT_MODELS.search(path) is not None
+    return False
+
 
 TUNNELLED: tuple[Host, ...] = (
     Host("downloads.claude.ai"),
@@ -276,7 +340,8 @@ def pac(
         "// everything else direct.",
         *_table(services),
         "function FindProxyForURL(url, host) {",
-        "  host = host.toLowerCase();",
+        # The dot that ends a full name is not a way around the proxy.
+        '  host = host.toLowerCase().replace(/\\.$/, "");',
     ]
     if any(r == https_only for _, r in exact + domains):
         lines.append('  var https = shExpMatch(url, "https:*");')
@@ -284,7 +349,7 @@ def pac(
     lines += [f'  if (dnsDomainIs(host, "{name}")) return {r};' for name, r in domains]
     if services:
         lines += [
-            '  for (var name = host.replace(/\\.$/, ""); name; ) {',
+            "  for (var name = host; name; ) {",
             f'    if (ais[name] === 1) return "PROXY {refuser or address}";',
             "    if (ais[name] === 0) break;",
             '    var dot = name.indexOf(".");',

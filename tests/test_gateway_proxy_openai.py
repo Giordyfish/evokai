@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 import websockets
+from starlette.responses import JSONResponse
 
 from evokai.gateway.proxy import catalogue, identity
 from evokai.gateway.proxy.adapters import Answer, FormatUnknown, Rewrite, providers_with_adapters
@@ -82,10 +83,10 @@ def test_a_copilot_token_is_keyed_whole() -> None:
     assert identity.github_key(f"token {fx.GITHUB_TOKEN}") == identity.Key(
         "github", "token", fx.GITHUB_TOKEN
     )
-    assert identity.from_github_user(fx.github_user()) == (None, fx.GITHUB_LOGIN)
+    assert identity.from_github_user(fx.github_user()) == (None, "1")
     assert identity.from_copilot_user(fx.copilot_user(orgs=("a", "b"))) == (
         fx.EMAIL,
-        fx.GITHUB_LOGIN,
+        None,
         "a,b",
     )
     assert identity.from_copilot_token(fx.copilot_token_answer()) == identity.Key(
@@ -204,8 +205,9 @@ def test_chatgpt_rewrites_the_newest_message_and_drops_its_attachments() -> None
     assert msg["content"]["parts"][0].startswith("Reply by repeating exactly")
     assert "attachments" not in msg["metadata"] and fx.SECRET not in out.body.decode()
     assert new["conversation_id"] == fx.chatgpt_conversation("x")["conversation_id"]
-    # A regenerate sends no new message; a changed shape is refused.
-    assert a.inspect(req("POST", "chatgpt.com", path, {"action": "variant"})) is None
+    # A regenerate sends no new message, and is a request all the same; a changed shape is refused.
+    again = a.inspect(req("POST", "chatgpt.com", path, {"action": "variant", "model": "m"}))
+    assert again is not None and again.record and (again.text, again.model) == ("", "m")
     with pytest.raises(FormatUnknown):
         a.inspect(req("POST", "chatgpt.com", path, {"action": "next", "messages": "x"}))
     bad = fx.chatgpt_conversation("x")
@@ -266,7 +268,7 @@ def test_copilot_completions_check_the_code_and_answer_nothing() -> None:
     r = req("POST", "api.githubcopilot.com", path, fx.copilot_completion("key = ", fx.SECRET))
     found = a.inspect(r)
     assert found is not None and fx.SECRET in found.text
-    assert found.count and not found.record and not found.check_model
+    assert found.count and not found.record and found.capped and found.check_model
     again = a.inspect(req("POST", "x", path, fx.copilot_completion("key = more", fx.SECRET)))
     assert again is not None and again.fingerprint == found.fingerprint  # one event per file
     events = sse_events(a.refuse(r, found, Texts(), "no").body)
@@ -414,11 +416,15 @@ async def test_a_chatgpt_login_is_bound_only_once_the_upstream_accepted_it(gate:
     await gate.proxy.confirm(codex_http("hello", token=token))
     b = await stored(token)
     assert b is not None and b.email == fx.EMAIL and b.org_id == fx.CHATGPT_ACCOUNT
-    # A WebSocket the upstream opened is accepted: its claims are bound at the first message.
+    # A WebSocket binds them once its server began an answer, never by being open.
     other = fx.chatgpt_jwt(email="stranger@example.com")
     adapter = gate.proxy.frame_adapter("chatgpt.com", CODEX)
     assert adapter is not None
     await gate.proxy.frame(codex_upgrade(other), adapter, frame(fx.codex_create("hello")))
+    assert await stored(other) is None
+    assert not adapter.proves(codex_upgrade(other), b'{"type": "error"}')
+    assert adapter.proves(codex_upgrade(other), b'{"type": "response.created", "response": {}}')
+    await gate.proxy.proved(codex_upgrade(other), adapter)
     assert (await stored(other)).email == "stranger@example.com"
 
 
@@ -497,15 +503,17 @@ async def test_copilot_is_identified_through_the_github_token_it_was_minted_from
     assert fx.SECRET.encode() not in refused.verdict.body
 
 
-async def test_a_github_login_without_email_finds_a_person_labelled_with_it(env: Env) -> None:
+async def test_a_github_account_without_email_finds_a_person_labelled_with_its_number(
+    env: Env,
+) -> None:
     gate = await _gate(env, ("github",))
-    r = await env.client.post(f"{GW}/{gate.id}/people", json={"label": fx.GITHUB_LOGIN}, headers=OP)
+    r = await env.client.post(f"{GW}/{gate.id}/people", json={"label": "github:1"}, headers=OP)
     assert r.status_code == 201, r.text
     await learn_github(gate, "/user", fx.github_user(email=None))
     await learn_github(gate, "/copilot_internal/v2/token", fx.copilot_token_answer())
     ok = await gate.send(copilot_chat("hello"))
     assert ok.verdict is None and ok.pending is not None
-    assert ok.pending.person.label == fx.GITHUB_LOGIN
+    assert ok.pending.person.label == "github:1"
 
 
 async def test_copilot_organisations_are_checked(env: Env) -> None:
@@ -632,6 +640,7 @@ async def test_end_to_end_only_an_accepted_login_is_bound(tmp_path: Path) -> Non
         key, _ = identity.openai_identity(bearer(forged)) or (None, None)
         assert key is not None and await book.lookup(key) is None
         token = fx.chatgpt_jwt()
+        s.up.answers["/backend-api/me"] = lambda _: JSONResponse({"email": fx.EMAIL})
         r = await pc.get(me, headers={"authorization": bearer(token)})
         assert r.status_code == 200
         key, _ = identity.openai_identity(bearer(token)) or (None, None)

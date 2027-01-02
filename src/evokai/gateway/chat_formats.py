@@ -62,6 +62,47 @@ def _unmark(holder: Any, key: Any) -> bool:
 
 # claude.ai
 
+_CLAUDE_OWN = frozenset({
+    "attachments",
+    "completion_request_id",
+    "effort",
+    "files",
+    "locale",
+    "model",
+    "personalized_styles",
+    "prompt",
+    "rendering_mode",
+    "thinking_mode",
+    "timezone",
+    "tools",
+    "turn_message_uuids",
+})
+"""Fields of a message of claude.ai read one by one, or that its page writes by itself."""
+_ATTACHED_OWN = frozenset({"extracted_content", "file_name", "file_type"})
+
+
+def claude_beside(body: dict[str, Any], found: _Texts | None = None) -> _Texts:
+    """Every other text of a message of claude.ai, also in a field that did not exist before.
+
+    Args:
+        body: The request.
+        found: Where they are added (default: a new one).
+
+    Returns:
+        It.
+    """
+    found = _Texts() if found is None else found
+    for key, value in body.items():
+        if isinstance(value, dict | list) and key not in _CLAUDE_OWN:
+            found.walk(value)
+        elif isinstance(value, str) and key not in _CLAUDE_OWN:
+            found.add(body, key, always=True)
+    for a in body.get("attachments") or []:
+        for key, value in a.items() if isinstance(a, dict) else ():
+            if isinstance(value, str) and key not in _ATTACHED_OWN:
+                found.add(a, key, always=True)
+    return found
+
 
 def _claude_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     """The prompt, the attachments' text and names, and the person's own styles.
@@ -81,6 +122,7 @@ def _claude_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     for style in body.get("personalized_styles") or []:
         if isinstance(style, dict) and isinstance(style.get("prompt"), str):
             found.add(style, "prompt", always=True)
+    claude_beside(body, found)
     found.defined = defined.texts(body)
     return found, marked
 
@@ -167,7 +209,7 @@ _WORD = re.compile(r"(?!\D*(?:\d\D*){7})[\w$.:/-]{1,40}")
 
 
 def beside(body: dict[str, Any], *, clear: bool = False) -> list[str]:
-    """What the newest message of a ChatGPT request says out of its parts, such as a quoted passage.
+    """What the messages of a ChatGPT request say out of their parts, such as a quoted passage.
 
     Args:
         body: The request.
@@ -176,11 +218,11 @@ def beside(body: dict[str, Any], *, clear: bool = False) -> list[str]:
     Returns:
         The texts.
     """
-    last = body["messages"][-1]
     found = _Texts()
     _written(found, {k: v for k, v in body.items() if k != "messages"})
     said = _Texts()
-    _written(said, last.get("metadata") or {} if clear else {**last, "content": None})
+    for one in body.get("messages") or []:
+        _written(said, one.get("metadata") or {} if clear else {**one, "content": None})
     if clear:
         for obj, key, *_ in said.refs:
             obj[key] = obj[key] if _WORD.fullmatch(obj[key]) else ""

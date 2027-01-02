@@ -916,6 +916,7 @@ class GatewayService:
         surface: str | None = None,
         movable: bool = False,
         blind: bool = False,
+        hides: bool = True,
         turn: str = "",
         talk: str = "",
         asked: frozenset[str] = frozenset(),
@@ -946,6 +947,8 @@ class GatewayService:
                 address, with no sign-in that belongs to its provider.
             blind: The caller met something in it that nobody can read (a format it does not
                 know, a picture).
+            hides: False for a request whose answer is read but that cannot be masked: a finding
+                refuses it.
             turn: What tells the person's message from the others (``checks.turn_of``), when
                 something was taken out before it.
             talk: The conversation (``typed.conversation``), where the request repeats it.
@@ -973,7 +976,7 @@ class GatewayService:
             out.events.append(
                 checks.gateway_event(
                     gw.id,
-                    person.label,
+                    person.shown,
                     control,
                     rule,
                     {**details, "provider": provider, "model": model[:120]},
@@ -1038,7 +1041,7 @@ class GatewayService:
                 ),
             )
         policy = rules.policy(self.svc.guard, gw, person, tool, named=named)
-        events, record = checks.event_rows(gw.id, person.label, provider, model)
+        events, record = checks.event_rows(gw.id, person.shown, provider, model)
 
         async def over() -> bool:
             """Whether a limit of the person's stops the request (``out`` then says so).
@@ -1092,7 +1095,7 @@ class GatewayService:
             and (policy.settings.gateway is None or policy.settings.gateway.locks != "off")
             and (tool in typed.CHATS or (tool == "codex" and typed._has_tools(body)))
         )
-        if kind:
+        if kind and hides:
             out.mask = checks.mask_plan(
                 policy, key=key, known=self.svc.guard.known_secrets, own=person.own()
             )
@@ -1216,7 +1219,7 @@ class GatewayService:
         may = force.allowed(settings, policy.floors)
         unread = checks.unread_content(view)
         unread_names = checks.unread_names(view) if unread else ()
-        can_hide = kind in masking.FORMATS and bool(body)
+        can_hide = hides and kind in masking.FORMATS and bool(body)
         first = self.typed.own(person.key_id, tool, body, wrote)
         new = first or (wrote if self.typed.cannot_tell(person.key_id, tool, body) else [])
         if new and self.typed.begins(person.key_id, out.place):
@@ -1291,6 +1294,10 @@ class GatewayService:
         if out.block is None and not masking_all and kind in masking.FORMATS and body:
             out.block = await self._before_it(
                 gw, person, policy, view, kind, parts, provider, record
+            )
+        if self.asker is None and not count and kind in masking.FORMATS and body:
+            out.block = await self._came_back(
+                gw, person, policy, view, kind, parts, unread_names, provider, record, out.block
             )
         if out.block is None:
             if out.mask is None and body and masking.without_marks(kind, body):
@@ -1424,9 +1431,67 @@ class GatewayService:
                 if block is not None:
                     record(block.control, "history", "blocked", {})
                     said = Texts(gw).get("refused.history")
-                    return dataclasses.replace(block, message=f"{block.message} {said}")
+                    said = f"{block.message} {said}"
+                    return dataclasses.replace(block, message=said, history=True)
             self._clean.set(n, True)
         return None
+
+    async def _came_back(
+        self,
+        gw: m.Application,
+        person: GatewayPerson,
+        policy: Any,
+        view: dict[str, Any],
+        kind: str,
+        parts: list[str],
+        unread: tuple[str, ...],
+        provider: str,
+        record: Any,
+        block: Block | None,
+    ) -> Block | None:
+        """Keep out of the history a topic or a file that was refused when it was new.
+
+        A tool shows a refusal as the model's answer, and sends what was refused again as history.
+        What no check refused when it was new, or the person chose to send, goes on as before.
+
+        Returns:
+            The block: the request's own, or the one of what comes back.
+        """
+
+        def name(said: str) -> str:
+            return f"gw:stopped:{self.svc.guard.keyed('gateway-stopped', person.key_id, said)}"
+
+        shared = self.svc.shared
+        said = [p for p in parts if checks.topics(policy, p)]
+        if block is not None:
+            new = {"scope": said, "input.unread": unread}.get(block.control, ())
+            for one in new:
+                await shared.set(name(one), "1", HISTORY_SECONDS)
+            return block
+        for one in (*said, *unread):
+            await shared.delete(name(one))
+        if policy.enforced("scope"):
+            for text in checks.old_parts(view, kind):
+                if checks.topics(policy, text) and await shared.get(name(text)):
+                    # Only for its topics: of its values, ``_before_it`` and masking take care.
+                    block = checks.text_checks(
+                        policy,
+                        text,
+                        provider=provider,
+                        own=person.own(),
+                        mask=True,
+                        personal={},
+                        skip={"input.size"},
+                    )
+        if policy.enforced("input.unread") and block is None:
+            for one in checks.unread_names(view, old=True):
+                if await shared.get(name(one)):
+                    block = checks.UNREAD
+        if block is None:
+            return None
+        record(block.control, "history", "blocked", {})
+        message = f"{block.message} {Texts(gw).get('refused.history')}"
+        return dataclasses.replace(block, message=message, history=True)
 
     @staticmethod
     def _topics(policy: Any) -> set[str]:
@@ -2019,7 +2084,7 @@ class GatewayService:
 
         def note(control: str, rule: str, action: str, details: dict[str, Any]) -> None:
             # The answer may be read in another thread (the proxy of Evokai Desktop).
-            rows, add = checks.event_rows(gw.id, person.label, provider, model)
+            rows, add = checks.event_rows(gw.id, person.shown, provider, model)
             add(control, rule, action, {**details, **({"surface": surface} if surface else {})})
             loop.call_soon_threadsafe(lambda: self._later(self.svc.guard.store_events(rows)))
 
@@ -2075,7 +2140,7 @@ class GatewayService:
         said, usage = await supervisor.asked(self.svc.catalog.get(model), prompt, text)
         self._later(
             self.svc.store.usage.record(
-                Who(gw.id, person.label),
+                Who(gw.id, person.shown),
                 ["evokai:supervisor"],
                 agent_name="supervisor",
                 kind="llm",
@@ -2155,7 +2220,7 @@ class GatewayService:
             return []
         out = []
         for e in found.events:
-            key = f"gw:event:{person.key_id}:{e['control']}:{e['action']}:{found.fingerprint}"
+            key = f"gw:event:{person.counted}:{e['control']}:{e['action']}:{found.fingerprint}"
             if await self.svc.shared.set_once(key, "1", EVENT_ONCE_SECONDS):
                 out.append(e)
         return out
@@ -2178,14 +2243,14 @@ class GatewayService:
         now = self.svc.guard.clock()  # the guard's windows: one clock for every rate (tests pin it)
         minute = int(now // 60)
         what = "counts" if counts else "rate"
-        n = await self.svc.shared.incr(f"gw:{what}:{person.key_id}:{minute}", 120)
+        n = await self.svc.shared.incr(f"gw:{what}:{person.counted}:{minute}", 120)
         if n <= rate:
             return None
         enforce = policy.enforced("abuse.rate")
         if counts and not enforce:
             return None
         first = not counts and await self.svc.shared.set_once(
-            f"gw:rate-noted:{person.key_id}:{minute}", "1", 90
+            f"gw:rate-noted:{person.counted}:{minute}", "1", 90
         )
         if not counts and (enforce or first):
             record(
@@ -2230,7 +2295,11 @@ class GatewayService:
             cap = rules.cap(settings, person, field)
             if not cap:
                 continue
-            if await self._used_since(person.key_id, field, since) + under_way >= cap:
+            used = await self._used_since(person.counted, field, since)
+            if person.unproved:
+                # Another login nobody confirmed yet is no way round a cap its person used up.
+                used = max(used, await self._used_since(person.key_id, field, since))
+            if used + under_way >= cap:
                 return field, Block(
                     "gateway.cap",
                     429,
@@ -2273,14 +2342,14 @@ class GatewayService:
         weight = min(size // CHARS_PER_TOKEN, MAX_ESTIMATE)
         found.holds = new_id()
         under_way = await self.svc.shared.hold(
-            f"gw:under-way:{person.key_id}", found.holds, weight, HOLD_SECONDS
+            f"gw:under-way:{person.counted}", found.holds, weight, HOLD_SECONDS
         )
         over = await self._caps(person, settings, under_way)
         if over is None:
             return None
         await self.release(person, found)
         event = checks.gateway_event(
-            gw.id, person.label, "gateway.cap", over[0], {"provider": provider, "model": model}
+            gw.id, person.shown, "gateway.cap", over[0], {"provider": provider, "model": model}
         )
         self._later(self.svc.guard.store_events([event]))
         return over[1]
@@ -2288,10 +2357,10 @@ class GatewayService:
     async def release(self, person: GatewayPerson, found: checks.Checked) -> None:
         """A request ended: what it may have cost stops counting, what it cost is counted."""
         if found.holds:
-            await self.svc.shared.drop(f"gw:under-way:{person.key_id}", found.holds)
+            await self.svc.shared.drop(f"gw:under-way:{person.counted}", found.holds)
             found.holds = ""
             for key in self._used.keys():
-                if key.startswith(f"{person.key_id}:"):
+                if key.startswith(f"{person.counted}:"):
                     self._used.pop(key)
 
     async def over_cap(self, gw: m.Application, person: GatewayPerson) -> bool:
@@ -2334,8 +2403,8 @@ class GatewayService:
         try:
             await self.svc.store.gateway.add(
                 application_id=gw.id,
-                key_id=person.key_id,
-                person=person.label[:120],
+                key_id=person.counted,
+                person=person.shown[:120],
                 provider=provider,
                 model=model[:120],
                 outcome=outcome,

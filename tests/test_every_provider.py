@@ -308,6 +308,9 @@ async def test_a_company_knows_who_uses_microsoft_copilot(env: Env) -> None:
 
     said = json.dumps({"text": "hello there"}).encode()
     assert not (await gate.proxy.frame(up(fx.EMAIL), adapter, said)).drop
+    assert not adapter.proves(up(fx.EMAIL), b'{}\x1e{"type":6}\x1e')
+    assert adapter.proves(up(fx.EMAIL), b'{"type":1,"target":"update"}\x1e')
+    await gate.proxy.proved(up(fx.EMAIL), adapter)  # its server answered
     stranger = up("nobody" + "@" + "example.org")
     assert (await gate.proxy.frame(stranger, adapter, said)).drop
     assert [r.person for r in await gate.records()] == ["Ada"]

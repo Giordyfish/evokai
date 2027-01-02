@@ -254,6 +254,7 @@ def parse(
                 strict
                 and site.action == BLOCK
                 and site.entry not in kept
+                and site.entry not in catalogue.IDENTITY_ONLY
                 and in_catalogue(site.host, served)
             ):
                 raise SiteError("proxy_site_catalogue", f"{site.entry}: {TAKEN}")

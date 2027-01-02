@@ -65,6 +65,16 @@ TEXTS: dict[str, dict[str, str]] = {
             "🪄 Evokai · ✋ "
             "Request too large for the company policy (over {mb} MB): send less at once."
         ),
+        "busy": (
+            "🪄 Evokai · ✋ "
+            "Too many large requests are being checked now: this one was not sent. Try again in "
+            "a moment."
+        ),
+        "too_slow": (
+            "🪄 Evokai · ✋ "
+            "This text takes too long to check, so it was not sent: send less at once. If in "
+            "doubt: {contact}."
+        ),
         "contact": "IT",
         "mark.hidden": "{n} value hidden",
         "mark.hidden.n": "{n} values hidden",
@@ -152,6 +162,16 @@ TEXTS: dict[str, dict[str, str]] = {
             "🪄 Evokai · ✋ "
             "Richiesta troppo grande per la policy aziendale (oltre {mb} MB): inviane meno "
             "alla volta."
+        ),
+        "busy": (
+            "🪄 Evokai · ✋ "
+            "Troppe richieste grandi in controllo in questo momento: questa non è stata inviata. "
+            "Riprova tra poco."
+        ),
+        "too_slow": (
+            "🪄 Evokai · ✋ "
+            "Il controllo di questo testo richiede troppo tempo, quindi non è stato inviato: "
+            "inviane meno alla volta. Per dubbi: {contact}."
         ),
         "contact": "l'IT",
         "mark.hidden": "{n} dato nascosto",

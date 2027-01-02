@@ -3599,7 +3599,7 @@ export const en = {
   "gw.ownerOnly": "Only an owner changes the gateway's settings.",
   "gw.status": "State",
   "gw.models": "Allowed models",
-  "gw.modelsHint": "Model names or patterns, separated by commas (claude-*). Empty: every model of the enabled tools.",
+  "gw.modelsHint": "Model names or patterns, separated by commas (claude-*). Empty: every model of the enabled tools. A site that does not say which model it uses (such as Microsoft 365 Copilot or Gemini) is not checked.",
   "gw.caps": "Token caps per person",
   "gw.capsHint": "Input and output tokens per person, per day and per month (UTC). Empty: no cap.",
   "gw.perDay": "Per day",
