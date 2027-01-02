@@ -5,7 +5,8 @@ The application, its keys, agents, MCP servers, skills.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal
+from types import SimpleNamespace
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -34,12 +35,13 @@ from evokai.assistant.privacy import MAX_TTL_DAYS, lists_everyone, own_subject
 from evokai.audio.speech.markup import MarkupDef
 from evokai.audio.speech.voice_settings import check_voice_settings
 from evokai.audio.speech.waiting import WaitPhrasesDef, built_in_phrases, deployment_wait_phrases
+from evokai.capabilities import CapabilityError, check_settings
 from evokai.connectors import URL_SCHEME as CONNECTOR_URL
 from evokai.connectors import describe as describe_connectors
 from evokai.connectors import validate as validate_connector
 from evokai.connectors.base import check_env_names
 from evokai.connectors.catalog import mailbox_folders
-from evokai.core import outbound
+from evokai.core import linear, outbound
 from evokai.core.caps import (
     LEGACY,
     CapsSpec,
@@ -61,6 +63,7 @@ from evokai.identity.models import AppPrincipal
 from evokai.inheritance import EMPTY, defaults_of, of_application, resolve_agent
 from evokai.llm.policy import MAX_OUTPUT_TOKENS_RANGE
 from evokai.mcp import changes as tool_changes
+from evokai.mcp.registry import EVAL_ORIGINS, forwarded_origins, origin
 from evokai.mcp_admin.via import via_mcp
 from evokai.naming import MAX_DESCRIPTION, check_name, clean_description
 from evokai.privacy import Residency, residency_allows
@@ -369,6 +372,10 @@ async def patch_application(
     if current is None:
         raise NotFound()
     fields = application_fields(svc, current, body)
+    if body.eval_credential:
+        # It goes to the servers of today, never to one somebody adds later.
+        servers = await svc.store.mcp_servers.all(a.application_id)
+        fields["defaults"][EVAL_ORIGINS] = forwarded_origins(servers)
     if fields:
         await check_application_change(svc, current, fields)
         await svc.store.applications.update(a.application_id, by=audit.actor_of(a)[0], **fields)
@@ -409,6 +416,7 @@ def application_fields(svc: Services, current: Any, body: AppPatch) -> dict[str,
     Raises:
         BadRequest: A value that cannot be set, a system application kept longer than 30 days
             (400 ``system_ttl``), or its audit log kept less (400 ``system_audit_ttl``).
+        AppError: A judge model outside the application's data protection (400 ``residency``).
     """
     fields = body.model_dump(exclude_unset=True)
     _check_caps(body, fields, current)
@@ -468,7 +476,20 @@ def application_fields(svc: Services, current: Any, body: AppPatch) -> dict[str,
                 defaults.pop(key, None)
             else:
                 defaults[key] = value
+        if "eval_credential" in in_defaults:
+            defaults.pop(EVAL_ORIGINS, None)
         fields["defaults"] = defaults
+    if body.eval_judge_model:
+        changed = {c.key: getattr(current, c.key) for c in m.Application.__table__.columns}
+        if not svc.engine._allowed(
+            cast(Any, SimpleNamespace(**{**changed, **fields})), body.eval_judge_model
+        ):
+            raise AppError(
+                "The judge model is outside the application's models or data protection: "
+                f"{body.eval_judge_model}.",
+                code="residency",
+                status=400,
+            )
     return fields
 
 
@@ -774,6 +795,22 @@ async def put_agent(
     return await save_agent(name, body, svc, a, request, await _sent_description(request))
 
 
+def _check_reach(applies: AgentDef, body: AgentDef) -> None:
+    """Refuse a page pattern nothing can run, and a capability that sends a credential elsewhere.
+
+    Raises:
+        BadRequest: With what to change.
+    """
+    try:
+        linear.compiled(applies.client_tools.navigate.path_pattern)
+        for capability, use in body.capabilities.items():
+            check_settings(capability, use.config)
+    except linear.PatternError as e:
+        raise BadRequest(f"client_tools.navigate.path_pattern: {e}", code="bad_pattern") from e
+    except CapabilityError as e:
+        raise BadRequest(str(e), code="capability_settings") from e
+
+
 async def save_agent(
     name: str,
     body: AgentDef,
@@ -842,6 +879,7 @@ async def save_agent(
     if problems:
         raise NotGrantedInAgent(problems)
     _check_builtin_tools(app, body)
+    _check_reach(applies, body)
     outside = [
         x
         for x in dict.fromkeys(named)
@@ -1179,6 +1217,26 @@ def _mcp_shown(row: m.McpServerRecord) -> dict[str, Any]:
     return {"url": row.url, "auth": row.auth, "hasSecret": bool(row.secret_encrypted)}
 
 
+async def _keep_credential_home(svc: Services, a: AppPrincipal, url: str | None) -> None:
+    """A server added or moved by an operator does not get the owner's test credential.
+
+    A credential kept before its addresses were gets those of the servers there are now.
+    """
+    app = await svc.store.applications.get(a.application_id)
+    defaults = dict((app.defaults if app is not None else None) or {})
+    if not defaults.get("eval_credential"):
+        return
+    home = defaults.get(EVAL_ORIGINS)
+    if home is None:
+        home = forwarded_origins(list(await svc.store.mcp_servers.all(a.application_id)))
+    if a.role == "owner" and not a.via:
+        home = sorted({*home, origin(url)})
+    if home != defaults.get(EVAL_ORIGINS):
+        await svc.store.applications.update(
+            a.application_id, by=audit.actor_of(a)[0], defaults={**defaults, EVAL_ORIGINS: home}
+        )
+
+
 @router.put("/mcp-servers/{name}")
 async def put_mcp(
     name: str, body: McpServerBody, svc: Svc, a: Admin, request: Request
@@ -1270,6 +1328,8 @@ async def put_mcp(
         encrypted = svc.keyring.encrypt(body.secret)
     else:
         encrypted = kept
+    if body.auth == "forward_user":
+        await _keep_credential_home(svc, a, body.url)
     await svc.store.mcp_servers.put(
         a.application_id,
         name,
