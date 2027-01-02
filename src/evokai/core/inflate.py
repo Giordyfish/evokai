@@ -6,6 +6,7 @@ output is counted while it is written, whatever the format, and what would pass 
 
 from __future__ import annotations
 
+import importlib
 import sys
 import zipfile
 import zlib
@@ -67,12 +68,10 @@ def _brotli(data: bytes, limit: int) -> bytes:
 
 
 def _zstd(data: bytes, limit: int) -> bytes:
-    zstd: Any
     try:
-        if sys.version_info >= (3, 14):
-            from compression import zstd
-        else:
-            from backports import zstd  # ty: ignore[import-not-found]
+        # By name: each Python has only one of the two.
+        new = sys.version_info >= (3, 14)
+        zstd: Any = importlib.import_module("compression.zstd" if new else "backports.zstd")
     except ImportError as e:
         raise InflateError("this encoding cannot be opened here") from e
     out = bytearray()
