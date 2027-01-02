@@ -168,11 +168,11 @@ async def test_it_reads_what_the_provider_would() -> None:
     text = f'mail {EMAIL} --name "Ann "Bo" Lee" --key {SECRET} ' + "x" * 20_000 + " the end"
     stop = await boss.opinion(Action("Bash", {"command": text}), watch)
     assert stop is None
-    (read,), (prompt,) = model.read, model.prompts
-    assert EMAIL not in json.dumps(read) and SECRET not in read["action"]
+    (read, *_, last), (prompt, *_) = model.read, model.prompts
+    assert EMAIL not in json.dumps(model.read) and SECRET not in json.dumps(model.read)
     assert "Bo" not in read["action"] and "[NAME_" in read["action"]
-    assert len(read["action"]) < supervisor.MAX_ACTION + 100
-    assert "more characters" in read["action"] and "the end" in read["action"]
+    assert all(len(x["action"]) <= supervisor.MAX_ACTION for x in model.read)
+    assert read["part"] == "1 of 3" and "the end" in last["action"]
     assert "Never touch production." in prompt and "in Italian" in prompt
 
 

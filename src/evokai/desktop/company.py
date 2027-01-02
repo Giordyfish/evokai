@@ -719,6 +719,7 @@ class Company:
         except Exception:  # a file nobody foresaw: the other rules hold all the same
             log.exception("mcp_servers_not_read")
         self.svc.gateway.blocked_servers = self.servers.names if self.servers else {}
+        self.svc.gateway.allowed_servers = self.servers.allowed if self.servers else {}
 
     async def fetch_skill(self, name: str, version: int) -> list[dict[str, str]]:
         """The files of a company skill, from its server.

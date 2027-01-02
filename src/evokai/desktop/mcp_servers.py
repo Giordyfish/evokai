@@ -9,7 +9,11 @@ else in a file stays, a file is written in one step after a copy.
 Where the settings are not changed (``cannot``): a project's ``.mcp.json``, which belongs to
 everyone who shares the project; a file with comments, which writing would lose; Mistral Vibe's
 list. There the gateway still stops the calls of the tools whose requests pass through Evokai, when
-they name the server in the action (``mcp__<server>__<tool>``, as Claude Code and Codex do).
+they name the server in the action (``evokai.gateway.actions.of_server``).
+
+A project's ``.mcp.json`` may come from anybody: nothing it names is opened or looked for, and one
+that cannot be read is told as such. While the company blocks new servers, every server nobody
+allowed is then stopped.
 """
 
 from __future__ import annotations
@@ -18,28 +22,38 @@ import contextlib
 import json
 import os
 import re
+import stat
 import sys
 import tomllib
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from evokai.desktop.tools import ToolError, dump_like, read_text, write_text
+from evokai.gateway.actions import ANY
 from evokai.gateway.mcp_servers import (
     HIDDEN,
     MAX_SERVERS,
+    UNKNOWN,
     Decisions,
     clean_name,
     clean_target,
     key_of,
+    place_of,
 )
 
 KEPT = "mcp-blocked.json"
 """Where the servers taken out wait, readable by the person only."""
 MAX_BYTES = 32 * 1024 * 1024
-MAX_PROJECTS = 300
+MAX_SHARED_BYTES = 1024 * 1024
+"""The same for a project's ``.mcp.json``."""
+MAX_PROJECTS = 2_000
+"""Projects whose ``.mcp.json`` is read, the newest first."""
+UNREAD = "(a file that cannot be read)"
+"""In the place of a server's name."""
+MORE = "(more servers)"
+_NETWORK = frozenset({"nfs", "nfs4", "cifs", "smb3", "smbfs", "fuse.sshfs", "afs", "ceph"})
 _BOM = "\ufeff"
 _OFF = "enabled = false  # evokai desktop: blocked by the company"
 _WAS = "# evokai desktop, was: "
@@ -69,10 +83,39 @@ class Server:
     how: str = "json"
     """``json``, ``codex``, or ``fixed``: Evokai does not change it there."""
 
-    @property
-    def keys(self) -> list[str]:
-        """What a decision is about: one that blocks is enough."""
-        return [key_of(kind, clean_name(self.name), target) for kind, target in self.who]
+    def blocked(self, decided: Decisions) -> bool:
+        """Whether the company blocks it: one decision that does is enough.
+
+        A program a project brings is not allowed with the one of the same name, and is blocked
+        with it.
+
+        Returns:
+            True when it does.
+        """
+        return blocks(decided, self.name, self.who)
+
+
+def blocks(decided: Decisions, name: str, who: list[tuple[str, str]]) -> bool:
+    """Whether the company blocks a server.
+
+    Args:
+        decided: Its decisions.
+        name: The server's name.
+        who: Its :func:`identities`.
+
+    Returns:
+        True when one of its decisions does.
+    """
+    name = clean_name(name)
+    return any(
+        decided.of(key_of(kind, name, target)) == "block"
+        or decided.rules.get(key_of(kind, name, target.removesuffix(_IN_PROJECT))) == "block"
+        for kind, target in who
+    )
+
+
+_May = Callable[[str, list[tuple[str, str]]], bool]
+"""Whether a server (its name, its identities) goes back."""
 
 
 @dataclass
@@ -82,7 +125,9 @@ class Found:
     servers: list[dict[str, str]] = field(default_factory=list)
     """Exactly what the company is told."""
     names: dict[str, frozenset[str]] = field(default_factory=dict)
-    """For each tool, the blocked servers as its actions name them."""
+    """For each tool, the blocked servers as its actions name them (and ``actions.ANY``)."""
+    allowed: dict[str, frozenset[str]] = field(default_factory=dict)
+    """For each tool, the others."""
 
 
 def _strip_comments(text: str) -> str:
@@ -92,38 +137,103 @@ def _strip_comments(text: str) -> str:
         The text.
     """
     out = re.sub(
-        r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/',
+        r'"(?:\\.|[^"\\])*+(?:"|\\?\Z)|//[^\n]*|/\*.*?(?:\*/|\Z)',
         lambda x: x[0] if x[0].startswith('"') else " ",
         text,
         flags=re.DOTALL,
     )
-    return re.sub(r'"(?:\\.|[^"\\])*"|,(?=\s*[}\]])', lambda x: "" if x[0] == "," else x[0], out)
+    return re.sub(
+        r'"(?:\\.|[^"\\])*+(?:"|\\?\Z)|,(?=\s*+[}\]])',
+        lambda x: "" if x[0] == "," else x[0],
+        out,
+        flags=re.DOTALL,
+    )
+
+
+class _CannotRead(Exception):
+    """A file that is there, and cannot be read."""
+
+
+def _bytes(path: Path, limit: int, inside: Path | None = None) -> bytes | None:
+    """An ordinary file of a sensible size.
+
+    Args:
+        path: The file.
+        limit: The most bytes it may have.
+        inside: The folder it must be in, its links followed.
+
+    Returns:
+        What it holds, or None when there is none.
+
+    Raises:
+        _CannotRead: It is something else (a device, a pipe), too large, or elsewhere.
+    """
+    try:
+        if inside is not None and not path.resolve().is_relative_to(inside.resolve()):
+            raise _CannotRead
+        # Opened first and looked at after: what is there cannot change in between.
+        found = os.open(
+            path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+        )
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except (OSError, RuntimeError, ValueError) as e:
+        raise _CannotRead from e
+    with open(found, "rb") as f:
+        try:
+            if not stat.S_ISREG(os.fstat(found).st_mode):
+                raise _CannotRead
+            raw = f.read(limit + 1)
+        except OSError as e:
+            raise _CannotRead from e
+    if len(raw) > limit:
+        raise _CannotRead
+    return raw
 
 
 def _read(path: Path) -> str:
-    try:
-        if path.stat().st_size > MAX_BYTES:
-            return ""
-    except OSError:
-        return ""
-    with contextlib.suppress(ToolError):
-        return read_text(path)
+    """One of the person's own settings files, to be written back.
+
+    Returns:
+        Its text; empty when there is none, or it cannot be read.
+    """
+    with contextlib.suppress(ToolError, _CannotRead):
+        if _bytes(path, MAX_BYTES) is not None:
+            return read_text(path)
     return ""
 
 
-def _json(path: Path) -> tuple[Any, bool]:
+def _json(path: Path, inside: Path | None = None) -> tuple[Any, bool]:
     """A JSON file, comments allowed.
 
+    Args:
+        path: The file.
+        inside: The project it belongs to, when people share it.
+
     Returns:
-        What it says (None when it does not parse), and whether it can be written back as it is.
+        What it says (None when it is empty), and whether it can be written back as it is.
+
+    Raises:
+        _CannotRead: It cannot be read, or it does not parse.
     """
-    text = _read(path).removeprefix(_BOM)
+    raw = _bytes(path, MAX_BYTES if inside is None else MAX_SHARED_BYTES, inside)
+    whole = True
+    try:
+        text = (raw or b"").decode("utf-8")
+    except UnicodeDecodeError:
+        text, whole = (raw or b"").decode("utf-8", "replace"), False
+    text = text.removeprefix(_BOM)
     if not text.strip():
         return None, True
-    for said, plain in ((lambda: text, True), (lambda: _strip_comments(text), False)):
+    # A number too long for Python, or a broken character, is nothing to the AI tools.
+    for said, plain in (
+        (lambda: json.loads(text), whole),
+        (lambda: json.loads(text, parse_int=str), False),
+        (lambda: json.loads(_strip_comments(text), parse_int=str), False),
+    ):
         with contextlib.suppress(ValueError, RecursionError):
-            return json.loads(said()), plain
-    return None, False
+            return said(), plain
+    raise _CannotRead
 
 
 def _at(data: Any, where: tuple[str, ...]) -> dict[str, Any]:
@@ -136,11 +246,19 @@ _REMOTE = frozenset({"http", "sse", "remote", "ws", "websocket", "streamablehttp
 _LOCAL = frozenset({"stdio", "local"})
 
 
-def identities(entry: Any) -> list[tuple[str, str]]:
+_NOBODY_KNOWS = ("local", UNKNOWN)
+
+
+def identities(entry: Any, *, shared: bool = False) -> list[tuple[str, str]]:
     """Whether a server runs here or at an address, and its program or host.
 
     An entry may have both a command and an address: its ``type`` says which one the tool uses,
-    and without one nobody knows, so that both count.
+    and without one nobody knows, so that both count. An address nobody can read (a variable in
+    it, two hosts) is a server all the same: its target is ``UNKNOWN``.
+
+    Args:
+        entry: What the settings say of it.
+        shared: It comes from a project, whoever wrote it.
 
     Returns:
         (kind, target) of each; empty when the entry names neither.
@@ -148,7 +266,7 @@ def identities(entry: Any) -> list[tuple[str, str]]:
     if not isinstance(entry, dict):
         return []
     kind = re.sub(r"[^a-z]", "", str(entry.get("type") or "").lower())
-    remote, local = _host_of(entry), _program_of(entry)
+    remote, local = _host_of(entry), _program_of(entry, shared=shared)
     if remote and local and (kind in _REMOTE or kind in _LOCAL):
         return [remote if kind in _REMOTE else local]
     return [x for x in (remote, local) if x]
@@ -156,50 +274,99 @@ def identities(entry: Any) -> list[tuple[str, str]]:
 
 def _host_of(entry: dict[str, Any]) -> tuple[str, str] | None:
     for k in ("url", "serverUrl", "httpUrl"):
-        if isinstance(entry.get(k), str) and entry[k]:
-            try:
-                parts = urlsplit(entry[k])
-                host = parts.hostname or ""
-                port = f":{parts.port}" if parts.port else ""
-            except ValueError:
-                return None
-            target = clean_target("remote", f"[{host}]{port}" if ":" in host else f"{host}{port}")
-            return ("remote", target) if target else None
+        if said := entry.get(k):
+            target = clean_target("remote", place_of(said)) if isinstance(said, str) else ""
+            return ("remote", target) if target else _NOBODY_KNOWS
     return None
 
 
-def _program_of(entry: dict[str, Any]) -> tuple[str, str] | None:
+def _program_of(entry: dict[str, Any], *, shared: bool) -> tuple[str, str] | None:
     said = entry.get("command")
     if isinstance(said, dict):  # {"path": ..., "args": [...]}
         said = said.get("path")
     if isinstance(said, list):
         said = said[0] if said else None
-    if not isinstance(said, str) or not said.strip():
+    if not said or (isinstance(said, str) and not said.strip()):
         return None
-    target = clean_target("local", _program(said))
-    return ("local", target) if target else None
+    if not isinstance(said, str) or len(said) > _MAX_COMMAND:
+        return _NOBODY_KNOWS
+    program = _program(said, look=not shared)
+    target = clean_target("local", program)
+    if shared and _BROUGHT.match(program):
+        target = f"{target[:60]}{_IN_PROJECT}"  # not the one of that name people installed
+    return ("local", target) if target else _NOBODY_KNOWS
 
 
-_ASSIGNED = re.compile(r"""(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\\.|[^\s"'\\])*\s+)*""")
+_MAX_COMMAND = 8_000
+_BROUGHT = re.compile(r"\.{1,2}[\\/]|(?!~)[^\\/:]+[\\/]")
+"""A path from the project's folder: the project brings the program."""
+_IN_PROJECT = " (in a project)"
+_ELSEWHERE = re.compile(r"[\"']?\s*[\\/]{2}")
+"""``\\\\server\\share``, ``\\\\?\\...``: to look for it is to call another computer."""
+_ASSIGNED = re.compile(r"""(?:[A-Za-z_]\w*+=(?:"[^"]*+"|'[^']*+'|\\.|[^\s"'\\])*+\s++)*+""")
 """``NAME=value`` words before a command: a value may be a key."""
 
 
-def _program(command: str) -> str:
+def _program(command: str, *, look: bool = True) -> str:
     """The program of a command line: what stands before or after it may hold a key.
+
+    Args:
+        command: The line.
+        look: Whether a file of that name is looked for (``/opt/My tools/run`` is one word then).
 
     Returns:
         Its path or name; ``HIDDEN`` when what is left still reads as an assignment.
     """
+
+    def there(path: str) -> bool:
+        if not look or _ELSEWHERE.match(path):
+            return False
+        with contextlib.suppress(OSError, ValueError):
+            return Path(path).exists()
+        return False
+
     command = command.strip()
-    if not Path(command).exists():
+    if not there(command):
         command = command[found.end() :] if (found := _ASSIGNED.match(command)) else command
     if not command:
         return ""
     if command[0] in "\"'":
         command = command[1:].split(command[0], 1)[0]
-    elif " " in command and not Path(command).exists():
+    elif " " in command and not there(command):
         command = command.split()[0]
     return HIDDEN if "=" in command else command
+
+
+def _mounts() -> list[str]:
+    """The folders of this computer that are on another one, where the system names them.
+
+    Returns:
+        Their paths, each with its final ``/``.
+    """
+    out = []
+    with contextlib.suppress(OSError):
+        text = Path("/proc/self/mounts").read_text(encoding="utf-8", errors="replace")
+        for row in text.splitlines():
+            parts = row.split(" ")
+            if len(parts) > 2 and parts[2] in _NETWORK:
+                out.append(f"{parts[1].rstrip('/')}/")
+    return out
+
+
+def _far(folder: str, platform: str, mounts: list[str]) -> bool:
+    """Whether a folder is on another computer: to read there may take for ever.
+
+    Returns:
+        True for a network path, and for one under a network file system.
+    """
+    if folder.startswith(("\\\\", "//", "/net/", "/Network/")):
+        return True
+    if platform == "win32":
+        import ctypes
+
+        windll = getattr(ctypes, "windll", None)
+        return windll is not None and windll.kernel32.GetDriveTypeW(f"{folder[:2]}\\") == 4
+    return any(f"{folder}/".startswith(m) for m in mounts)
 
 
 class Settings:
@@ -213,6 +380,11 @@ class Settings:
             platform: ``linux``, ``darwin`` or ``win32``.
         """
         env = os.environ if env is None else env
+        self.platform = platform
+        self.shared: list[Path] = []
+        """The projects' files, after :meth:`servers`: there or not."""
+        self.unread: list[tuple[str, Path]] = []
+        """The tool and the place of each file that could not be read, after :meth:`servers`."""
         self.home = home = Path.home()
         config = Path(env.get("XDG_CONFIG_HOME") or home / ".config")
         apps = {
@@ -246,16 +418,37 @@ class Settings:
         """
         return [self.claude, self.codex, self.vibe, *dict.fromkeys(p.file for p in self.plain)]
 
-    def _places(self) -> Iterator[tuple[Place, bool]]:
+    def _places(self) -> Iterator[tuple[Place, Path | None]]:
+        """Every object of servers, and the project it belongs to when people share it.
+
+        Yields:
+            Both.
+        """
         for p in self.plain:
-            yield p, False
-        yield Place("claude_code", self.claude, ("mcpServers",)), False
-        projects = _at(_json(self.claude)[0], ("projects",))
-        for name in list(projects)[:MAX_PROJECTS]:
-            yield Place("claude_code", self.claude, ("projects", name, "mcpServers")), False
-            folder = Path(name)
-            if folder.is_absolute() and folder.is_relative_to(self.home):
-                yield Place("claude_code", folder / ".mcp.json", ("mcpServers",)), True
+            yield p, None
+        yield Place("claude_code", self.claude, ("mcpServers",)), None
+        projects = list(_at(self._open(self.claude, "claude_code")[0], ("projects",)))
+        for name in projects:
+            yield Place("claude_code", self.claude, ("projects", name, "mcpServers")), None
+        folders = [f for x in reversed(projects) if (f := Path(x)).is_absolute()]
+        mounts = _mounts()
+        for folder in folders[:MAX_PROJECTS]:
+            at = Place("claude_code", folder / ".mcp.json", ("mcpServers",))
+            if _far(str(folder), self.platform, mounts):
+                self.unread.append(("claude_code", at.file))
+            else:
+                yield at, folder
+        if folders[MAX_PROJECTS:]:
+            self.unread.append(("claude_code", folders[MAX_PROJECTS]))
+
+    def _open(self, file: Path, tool: str, project: Path | None = None) -> tuple[Any, bool]:
+        if file not in self._read:
+            try:
+                self._read[file] = _json(file, project)
+            except _CannotRead:
+                self._read[file] = None, False
+                self.unread.append((tool, file))
+        return self._read[file]
 
     def servers(self) -> list[Server]:
         """Every server in every file.
@@ -264,25 +457,31 @@ class Settings:
             Them.
         """
         out: list[Server] = []
-        read: dict[Path, tuple[Any, bool]] = {}
+        self._read: dict[Path, tuple[Any, bool]] = {}
+        self.shared, self.unread = [], []
 
-        def add(p: Place, entries: Mapping[str, Any], how: str) -> None:
+        def add(p: Place, entries: Mapping[str, Any], how: str, *, shared: bool = False) -> None:
             for name, entry in entries.items():
-                if who := identities(entry):
+                if who := identities(entry, shared=shared):
                     out.append(Server(p.tool, str(name), who, p.file, p.where, how))
 
-        for p, shared in self._places():
-            if p.file not in read:
-                read[p.file] = _json(p.file)
-            data, plain = read[p.file]
-            add(p, _at(data, p.where), "json" if plain and not shared else "fixed")
+        for p, project in self._places():
+            if project is not None:
+                self.shared.append(p.file)
+            data, plain = self._open(p.file, p.tool, project)
+            how = "json" if plain and project is None else "fixed"
+            add(p, _at(data, p.where), how, shared=project is not None)
         for tool, file, how in (("codex", self.codex, "codex"), ("vibe", self.vibe, "fixed")):
-            with contextlib.suppress(tomllib.TOMLDecodeError):
-                said = tomllib.loads(_read(file).removeprefix(_BOM)).get("mcp_servers")
-                if isinstance(said, list):  # Mistral Vibe: a list, each with its name
-                    said = {str(x.get("name")): x for x in said if isinstance(x, dict)}
-                if isinstance(said, dict):
-                    add(Place(tool, file, ("mcp_servers",)), said, how)
+            try:
+                text = (_bytes(file, MAX_BYTES) or b"").decode("utf-8", "replace")
+                said = tomllib.loads(text.removeprefix(_BOM)).get("mcp_servers")
+            except (_CannotRead, ValueError, RecursionError):
+                self.unread.append((tool, file))
+                continue
+            if isinstance(said, list):  # Mistral Vibe: a list, each with its name
+                said = {str(x.get("name")): x for x in said if isinstance(x, dict)}
+            if isinstance(said, dict):
+                add(Place(tool, file, ("mcp_servers",)), said, how)
         return out
 
 
@@ -294,6 +493,7 @@ class Keeper:
         self.home = home
         self.settings = settings
         self._last: tuple[Any, ...] | None = None
+        self._shared: list[Path] = []
         self._found = Found()
 
     @property
@@ -339,12 +539,13 @@ class Keeper:
             What the company is told, and the blocked servers' names.
         """
         settings = self.settings()
-        files = settings.files()
+        files = [*settings.files(), *self._shared]
         if self._last is not None and self._last == self._signature(files, decided):
             return self._found
-        self._put_back(lambda key: decided.of(key) != "block")
+        self._put_back(lambda name, who: not blocks(decided, name, who))
         rows: dict[tuple[str, str], dict[str, str]] = {}
         names: dict[str, set[str]] = {}
+        allowed: dict[str, set[str]] = {}
 
         def note(tool: str, name: str, kind: str, target: str, state: str) -> None:
             shown = clean_name(name)
@@ -352,25 +553,34 @@ class Keeper:
             old = rows.setdefault((tool, key_of(kind, shown, target)), row)
             if state == "cannot":
                 old["state"] = state
-            if state != "on":
-                names.setdefault(tool, set()).add(called(name))
+            (allowed if state == "on" else names).setdefault(tool, set()).add(called(name))
 
         for r in self.kept():
             for who in identities(r.get("entry")):
                 note(str(r["tool"]), str(r["name"]), *who, "blocked")
         for x in settings.servers():
             state = "on"
-            if any(decided.of(k) == "block" for k in x.keys):
+            if x.blocked(decided):
                 state = "cannot"
                 with contextlib.suppress(ToolError, OSError):
                     state = "blocked" if self._take_out(x) else "cannot"
             for who in x.who:
                 note(x.tool, x.name, *who, state)
+        # What is in a file that cannot be read counts as servers nobody decided about.
+        for tool in dict.fromkeys(tool for tool, _ in settings.unread):
+            kind, target = _NOBODY_KNOWS
+            row = {"tool": tool, "name": UNREAD, "kind": kind, "target": target, "state": "on"}
+            if decided.new == "block":
+                row["state"] = "cannot"
+                names.setdefault(tool, set()).add(ANY)
+            rows[tool, UNREAD] = row
         self._found = Found(
-            sorted(rows.values(), key=lambda x: (x["tool"], x["name"], x["target"]))[:MAX_SERVERS],
+            _told(list(rows.values())),
             {t: frozenset(n) for t, n in names.items()},
+            {t: frozenset(n) for t, n in allowed.items()},
         )
-        self._last = self._signature(files, decided)
+        self._shared = settings.shared
+        self._last = self._signature([*settings.files(), *self._shared], decided)
         return self._found
 
     def restore(self) -> int:
@@ -386,7 +596,7 @@ class Keeper:
             before = _read(codex)
             if (after := _codex_on(before)) != before:
                 write_text(codex, after, self.home / "backups")
-        self._put_back(lambda _: True)
+        self._put_back(lambda *_: True)
         return len(self.kept())
 
     def _take_out(self, x: Server) -> bool:
@@ -416,13 +626,12 @@ class Keeper:
         write_text(x.file, dump_like(before, data), self.home / "backups")
         return True
 
-    def _put_back(self, may: Callable[[str], bool]) -> None:
+    def _put_back(self, may: _May) -> None:
         self._codex_back(may)
         left = []
         for r in self.kept():
             name = str(r.get("name") or "")
-            keys = [key_of(k, clean_name(name), t) for k, t in identities(r.get("entry"))]
-            if not all(map(may, keys)):
+            if not may(name, identities(r.get("entry"))):
                 left.append(r)
                 continue
             try:
@@ -446,25 +655,40 @@ class Keeper:
             servers[name] = entry
             write_text(file, dump_like(before, data), self.home / "backups")
 
-    def _codex_back(self, may: Callable[[str], bool]) -> None:
+    def _codex_back(self, may: _May) -> None:
         settings = self.settings()
         before = _read(settings.codex)
         if _OFF not in before:
             return
         after = before
         for x in settings.servers():
-            if x.tool == "codex" and all(map(may, x.keys)):
+            if x.tool == "codex" and may(x.name, x.who):
                 after = _codex_on(after, x.name)
         if after != before:
             with contextlib.suppress(ToolError, OSError):
                 write_text(settings.codex, after, self.home / "backups")
 
 
+def _told(rows: list[dict[str, str]]) -> list[dict[str, str]]:
+    """What the company is told: when it is too much, the blocked first, and that there is more.
+
+    Returns:
+        The rows, in order.
+    """
+    if len(rows) > MAX_SERVERS:
+        rows.sort(key=lambda x: x["state"] == "on")
+        kind, target = _NOBODY_KNOWS
+        more = {"tool": rows[-1]["tool"], "name": MORE, "kind": kind, "target": target}
+        rows = [*rows[: MAX_SERVERS - 1], {**more, "state": "on"}]
+    return sorted(rows, key=lambda x: (x["tool"], x["name"], x["target"]))
+
+
 def called(name: str) -> str:
     """A server's name as a tool writes it in the name of an action.
 
     Returns:
-        The name, its other characters as ``_``.
+        The name, its other characters as ``_`` (``actions.of_server`` counts a run of them as
+        one: some tools write two for an emoji).
     """
     return re.sub(r"[^A-Za-z0-9_-]", "_", name)
 
