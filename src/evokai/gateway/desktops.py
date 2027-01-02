@@ -191,6 +191,20 @@ def _before_024(security: dict[str, Any] | None) -> dict[str, Any] | None:
     return {**said, "pii": {**said["pii"], "model": rest}}
 
 
+SETTINGS = (
+    "providers",
+    "blocked_tools",
+    "tool_rules",
+    "tokens_per_day",
+    "tokens_per_month",
+    "contact",
+    "proxy_messages",
+    force.SETTING,
+    ai_services.SETTING,
+)
+"""The gateway's settings a computer applies: it takes no other one from a server."""
+
+
 def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, Any]:
     """Everything a person's computer applies.
 
@@ -232,28 +246,15 @@ def rules_for(svc: Any, gw: m.Application, person: GatewayPerson) -> dict[str, A
             "security": _before_024(gw.security),
             "data_protection": gw.data_protection,
         },
-        "settings": {
-            k: settings[k]
-            for k in (
-                "providers",
-                "blocked_tools",
-                "tool_rules",
-                "tokens_per_day",
-                "tokens_per_month",
-                "contact",
-                "proxy_messages",
-                force.SETTING,
-                ai_services.SETTING,
-            )
-            if settings.get(k)
-        },
+        "settings": {k: settings[k] for k in SETTINGS if settings.get(k)},
         "models": profiles.models(gw, person),
         "own": rules.own(settings, person).for_computer(),
     }
     if (servers := profiles.servers(settings, person)).inventory:
         said["mcp"] = servers.model_dump()
     offered = skills.of(settings)
-    if mine := offered.for_person(settings, person):
+    mine = offered.for_person(settings, person)
+    if mine or offered.install == "auto":  # a person reads it before they join
         said["skills"] = {
             "install": offered.install,
             "items": [

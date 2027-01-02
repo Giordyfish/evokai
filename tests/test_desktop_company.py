@@ -427,7 +427,7 @@ async def test_the_companys_supervisor_is_asked_there_and_a_local_one_here(
         return "{}"
 
     desk.app.state.desktop.company.judge = there
-    boss.client = httpx.AsyncClient(
+    boss.near = httpx.AsyncClient(
         transport=httpx.MockTransport(
             lambda _: httpx.Response(200, json={"choices": [{"message": {"content": "here"}}]})
         )

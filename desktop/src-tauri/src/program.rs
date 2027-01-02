@@ -376,6 +376,13 @@ fn hear(app: &AppHandle, m: &Value) {
                 "La tua azienda ha installato skill nei tuoi strumenti. Apri Evokai per leggerle.",
             ),
         ),
+        Some("company") => notify(
+            app,
+            t(
+                "Your company's rules do something new on this computer. Open Evokai, page Program, to read it.",
+                "Le regole della tua azienda fanno qualcosa di nuovo su questo computer. Apri Evokai, pagina Programma, per leggerlo.",
+            ),
+        ),
         Some("reload") => notify(
             app,
             t(
