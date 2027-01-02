@@ -204,6 +204,15 @@ def test_a_network_written_badly_stops_the_start() -> None:
         Settings(proxy_clients=["the office"])
 
 
+async def test_without_a_list_nobody_comes_from_the_internet(tmp_path: Path) -> None:
+    async with stack(tmp_path) as s:
+        proxy = s.gate.proxy
+        for address in ("10.1.2.3", "192.168.1.9", "100.64.0.1", "127.0.0.1", "::1", "fd00::5"):
+            assert proxy.admits(address), address
+        for address in ("8.8.8.8", "::ffff:8.8.8.8", "2606:4700::1111", "", "a name"):
+            assert not proxy.admits(address), address
+
+
 async def test_no_connection_opens_to_a_host_nothing_may_go_to(tmp_path: Path) -> None:
     async with stack(tmp_path) as s:
         addon = EvokaiAddon(s.gate.proxy)

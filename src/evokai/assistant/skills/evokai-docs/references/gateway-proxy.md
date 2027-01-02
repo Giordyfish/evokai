@@ -466,7 +466,7 @@ PCs ── CONNECT, TCP port 3128 ───> │ own identity, the CA key, TCP p
   policy); internal when every PC comes through the company network or a VPN. TCP ingress hides the PC's address from
   the proxy: keep `EVOKAI_PROXY_ADDRESS_IDENTITY` off ([More than one replica](#more-than-one-replica)).
 - **Who may reach the port.** The proxy asks no password: whoever reaches it goes out from the address the providers'
-  allowlists trust. An external port needs the list of the company's networks, `EVOKAI_PROXY_CLIENTS`, or, where the
+  allowlists trust. Without a list it serves private addresses only. An external port needs the list of the company's networks, `EVOKAI_PROXY_CLIENTS`, or, where the
   ingress hides the PC's address, the same list on the ingress (Container Apps: IP restrictions).
 - **Its own identity, the CA key only there.** The proxy's managed identity reads the intermediate CA's key (a Key
   Vault secret, referenced as `EVOKAI_PROXY_CA_KEY`) and the secrets it needs to start: `EVOKAI_DATABASE_URL`,
@@ -494,7 +494,7 @@ PCs ── CONNECT, TCP port 3128 ───> │ own identity, the CA key, TCP p
 | `EVOKAI_PROXY_PORT` | `3128` | the explicit proxy's port |
 | `EVOKAI_PROXY_LISTEN_HOST` | `0.0.0.0` | the address it binds |
 | `EVOKAI_PROXY_CA_KEY`, `EVOKAI_PROXY_CA_CERT` | | the intermediate's key, and its certificate followed by the root (PEM or file path) |
-| `EVOKAI_PROXY_CLIENTS` | `[]` | JSON, the networks whose PCs may use the proxy: `["203.0.113.0/24"]`; empty means any address that reaches the port. It looks at the address the proxy sees |
+| `EVOKAI_PROXY_CLIENTS` | `[]` | JSON, the networks whose PCs may use the proxy: `["203.0.113.0/24"]`; empty means private addresses only, none of the internet. It looks at the address the proxy sees |
 | `EVOKAI_PROXY_MAX_BODY_MB` | `32` | the largest body read on an inspected path |
 | `EVOKAI_PROXY_PUBLIC_ADDRESS` | | `host:port` in the PAC |
 | `EVOKAI_PROXY_PAC_FALLBACK` | `block` | `block` or `direct` |

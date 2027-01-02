@@ -552,16 +552,14 @@ class ProxyService:
         """Whether a network address may use the proxy (``EVOKAI_PROXY_CLIENTS``).
 
         Returns:
-            True when it is in the list, or when there is none.
+            True when it is in the list; without one, when it is no address of the internet.
         """
-        if not self.clients:
-            return True
         try:
             ip = ipaddress.ip_address(address.partition("%")[0])
         except ValueError:
             return False
         ip = getattr(ip, "ipv4_mapped", None) or ip
-        return any(ip in net for net in self.clients)
+        return any(ip in net for net in self.clients) if self.clients else not ip.is_global
 
     def shut(self, method: str, host: str, path: str) -> bool:
         """Whether an administrator blocked a host that is opened only to learn who signed in.
