@@ -217,6 +217,7 @@ def of_a_program(before: str, value: str, after: str) -> bool:
     return _among_numbers(before, value, after) or _MEASURE.match(after) is not None
 
 
+VAT_DIGITS = 11
 _OFFICES = frozenset({*range(1, 101), 120, 121, 888, 999})
 """The tax offices that gave a VAT number: its digits from the eighth to the tenth."""
 _VAT = re.compile(
@@ -249,7 +250,7 @@ def vat_number(before: str, value: str, after: str = "") -> bool:
         True for a VAT number.
     """
     digits = re.sub(r"\D", "", value)
-    if len(digits) != 11 or not luhn_ok(digits) or run_number(before, value):
+    if len(digits) != VAT_DIGITS or not luhn_ok(digits) or run_number(before, value):
         return False
     named = value[:2].upper() == "IT" or _VAT.search(before) is not None
     if named:
@@ -258,14 +259,15 @@ def vat_number(before: str, value: str, after: str = "") -> bool:
     return int(digits[7:10]) in _OFFICES and not ("\t" in row and _STARTED_BY.search(row))
 
 
-_CARD_SIZES = (
-    (re.compile(r"4"), (16, 19)),
-    (re.compile(r"5[1-5]|2[2-7]"), (16,)),
-    (re.compile(r"3[47]"), (15,)),
-    (re.compile(r"3[068]"), (14, 16, 19)),
-    (re.compile(r"35|6011|65|62"), (16, 17, 18, 19)),
+_CARD = re.compile(
+    r"4(?:\d{15}|\d{18})|(?:5[1-5]|2[2-7])\d{14}|3[47]\d{13}|3[068](?:\d{12}|\d{14}|\d{17})"
+    r"|(?:35|62|65)\d{14,17}|6011\d{12,15}"
 )
-"""How many digits the cards of each network have."""
+"""How the cards of each network start, and how many digits they have."""
+CARD_DIGITS = 14
+"""The fewest digits a card has."""
+NO_CARD = "01789"
+"""The digits no card starts with: what is quick to rule out first."""
 _A_DAY = re.compile(r"(?<!\d)(?:19|20)\d\d-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])(?!\d)")
 
 
@@ -280,11 +282,9 @@ def card_number(value: str) -> bool:
         size and a date of a list of files (``4096 2026-01-31 12:30``), which passes by chance.
     """
     digits = re.sub(r"\D", "", value)
-    if value[:2].upper() == "IT" or not luhn_ok(digits):
+    if value[:2].upper() == "IT" or not _CARD.fullmatch(digits):
         return False
-    if _A_DAY.search(value):
-        return False
-    return any(p.match(digits) and len(digits) in sizes for p, sizes in _CARD_SIZES)
+    return luhn_ok(digits) and not _A_DAY.search(value)
 
 
 _DATE = re.compile(r"\d{2}([ .-])\d{2}\1\d{2}(?:\d{2})?")
@@ -593,14 +593,17 @@ def _first_number(text: str, start: int, end: int) -> Span | None:
         The whole run when it is one, else the longest part of it that ends before a space
         («4111 1111 1111 1111 3 rows»).
     """
-    while end > start:
-        raw = text[start:end]
-        if vat_number(text[max(0, start - AROUND) : start], raw, text[end : end + AROUND]):
-            return Span(start, end, "partita_iva", raw)
-        if card_number(raw):
+    raw = text[start:end]
+    # A long row of numbers is read again at each of its spaces: count first, check after.
+    while (digits := len(raw) - raw.count(" ") - raw.count("-")) >= VAT_DIGITS:
+        if digits - 2 * (raw[0] in "Ii") == VAT_DIGITS:
+            before, after = text[max(0, start - AROUND) : start], text[end : end + AROUND]
+            if vat_number(before, raw, after):
+                return Span(start, end, "partita_iva", raw)
+        elif digits >= CARD_DIGITS and raw[0] not in NO_CARD and card_number(raw):
             return Span(start, end, "card", raw)
-        cut = raw.rfind(" ")
-        end = start + cut if cut > 0 else start
+        raw = raw[: max(raw.rfind(" "), 0)]
+        end = start + len(raw)
     return None
 
 

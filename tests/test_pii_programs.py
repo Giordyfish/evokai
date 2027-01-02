@@ -6,6 +6,8 @@ what looks alike and is somebody's.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from evokai.gateway import levels, scan
@@ -381,3 +383,31 @@ def test_a_name_in_the_name_of_a_file_in_capitals() -> None:
     text = "Rosa Bianchi wrote it"
     e.model_found(text, View(text), [(0, 12, "person_name")])
     assert hidden("open CV_BIANCHI.pdf", e) == hidden("open CV BIANCHI.pdf", e) != []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "address: a.b" + " " * 200_000 + "x",
+        "1 " * 20_000,
+        "4 " * 20_000,
+        "address: " + "1 " * 20_000 + "x",
+    ],
+    ids=["spaces", "ones", "fours", "address"],
+)
+def test_a_long_odd_line_does_not_hold_the_others(text: str) -> None:
+    """A line anyone can write is read in a time in proportion to it."""
+    t0 = time.process_time()
+    hidden(text)
+    scan.find_pii(text, frozenset(PII_TYPES))
+    assert time.process_time() - t0 < 10  # minutes before, for the spaces
+
+
+@pytest.mark.parametrize("size", [14, 15, 16, 17, 18, 19])
+def test_a_card_is_found_among_other_numbers(size: int) -> None:
+    starts = {14: "36", 15: "34", 16: "51", 17: "62", 18: "65", 19: "4"}
+    body = starts[size] + "1" * (size - 1 - len(starts[size]))
+    card = next(body + c for c in "0123456789" if pii.luhn_ok(body + c))
+    text = f"1 2 3 {card} 7 8"
+    assert hidden(text) == [card]
+    assert scan.find_pii(text, frozenset(PII_TYPES)) == {"card": 1}
