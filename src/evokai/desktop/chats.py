@@ -58,6 +58,7 @@ from evokai.gateway import (
     uploads,
     wire,
 )
+from evokai.gateway.actions import Said, Watch
 from evokai.gateway.ai_services import Blocks
 from evokai.gateway.chatgpt_stream import QUIET, ChatGPTEvents, GuestLines, Turns
 from evokai.gateway.proxy import ca, catalogue
@@ -346,7 +347,7 @@ class OnePerson(ProxyService):
         """The sites a file went to with something hidden, whose AI was not told yet."""
         self.explained: dict[str, None] = {}
         """The conversations whose AI knows what a placeholder is."""
-        self.turns = Turns(self.values, self._shown)
+        self.turns = Turns(self.values, self._shown, lambda: self._says(openai.CHATGPT))
         """The answers ChatGPT sends on its WebSocket."""
         self.reload: Callable[[], None] = lambda: None
         """Told once that ChatGPT's page has to be loaded again."""
@@ -554,6 +555,33 @@ class OnePerson(ProxyService):
     def keep(self, values: dict[str, str]) -> None:
         """What a WebSocket's message hid comes back in its answers, and later."""
         self.values.remember(values)
+
+    def _says(self, host: str) -> Watch | None:
+        """The controls on the text of a chat's answers, for one that comes with no request here.
+
+        The engine asks, from a thread of its own; nothing is recorded, as the answer was read when
+        it came the first time.
+
+        Returns:
+            They, or None when no one is on.
+        """
+        try:
+            here = asyncio.get_running_loop()
+        except RuntimeError:
+            here = None
+        if here is self.home or not self.home.is_running():
+            return None
+        try:
+            who = asyncio.run_coroutine_threadsafe(self._who(None, None), self.home).result(5)
+        except TimeoutError:
+            log.warning("chat_policy_not_read")
+            return None
+        if who.gw is None:
+            return None
+        policy = self._policy(who.gw, who.person, *_place(host))
+        known = self.svc.guard.known_secrets
+        watch = Watch(policy, lambda *_: None, lambda *_: "", known)
+        return watch if watch.says else None
 
     def _shown(self, notice: str) -> None:
         with contextlib.suppress(RuntimeError):  # the service is stopping
@@ -1072,10 +1100,12 @@ class OnePerson(ProxyService):
             return wire.Answer(self.values, content_type, encoding, own=self.values.wrote)
         if "json" not in content_type.lower() or enc not in ("", "identity", "gzip", "deflate"):
             return None
+        watch = self._says(host) if conversation(host, path) else None
         return chat_formats.Reread(
             self.values,
             "" if enc == "identity" else enc,
             lock=self.values.lock,
+            said=Said(watch) if watch is not None else None,
         )
 
 

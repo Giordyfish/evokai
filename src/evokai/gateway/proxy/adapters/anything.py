@@ -108,7 +108,7 @@ def signed(req: Request) -> bool:
 
 
 def _inspection(body: wire.Body, surface: str, *, asks_: bool) -> Inspection:
-    data = {"texts": body.texts}
+    data = {"texts": body.texts, "names": body.names}
 
     def write(changed: dict[str, Any]) -> bytes:
         return body.write(changed["texts"])

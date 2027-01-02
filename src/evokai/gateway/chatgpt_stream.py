@@ -30,6 +30,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 from evokai.gateway import marks
+from evokai.gateway.actions import Said, Watch
 from evokai.gateway.masking import (
     TOKEN,
     Channels,
@@ -172,22 +173,44 @@ class _Drawn:
     """
 
     def __init__(
-        self, show: Callable[[Any, str, bool], str], values: dict[str, str], *, ended: bool = False
+        self,
+        show: Callable[[Any, str, bool], str],
+        values: dict[str, str],
+        *,
+        ended: bool = False,
+        said: Said | None = None,
     ) -> None:
         """Nothing was drawn yet.
 
         Args:
             show: A text a person reads, with its values back (by its name, and whether it is code).
             values: Placeholder to value.
-            ended: Whether nothing is added to it.
+            ended: Whether nothing is added to it: it is a saved one, which is read once more.
+            said: What the policy takes out of the answer's text, if anything.
         """
         self.show = show
         self.ended = ended
+        self.said = said
         self.values = values
         self.code: str | None = None
         self.copied: str | None = None
         self.texts: dict[str, str] = {}
         self._shown: dict[str, str] = {}
+
+    def _back(self, value: Any) -> Any:
+        """A part nobody describes, such as the address of a link, as a text the person reads.
+
+        Returns:
+            It, without what the policy takes out and with the values back.
+        """
+        if isinstance(value, list):
+            return [self._back(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self._back(v) for k, v in value.items()}
+        if not isinstance(value, str):
+            return value
+        value = value if self.said is None else self.said.whole(value)
+        return restore_said(value, self.values, marks.Locks(), lock=False, again=self.ended)
 
     def whole(self, said: dict[str, Any], mark: str) -> dict[str, Any]:
         """All of it at once.
@@ -217,24 +240,23 @@ class _Drawn:
             if op == "append" and self.copied is None:
                 return op, unescaped(value, self.values)
             self.copied = (self.copied or "") + value if op == "append" else value
-            new = unescaped(self.copied, self.values)
+            new = self.copied if self.said is None else self.said.whole(self.copied)
+            new = unescaped(new, self.values)
             same = op == "append" and new == self.copied
             return (op, value) if same else ("replace" if op == "append" else op, new)
         if path == "/constants" and isinstance(value, dict):
             if op != "append":
                 self.texts, self._shown = {}, {}
             self.texts.update({k: v for k, v in value.items() if isinstance(v, str)})
-            others = {
-                k: restore_any(v, self.values) for k, v in value.items() if k not in self.texts
-            }
+            others = {k: self._back(v) for k, v in value.items() if k not in self.texts}
             return op, others | self._changed(value)
         name = path.removeprefix("/constants/")
         if name != path and "/" not in name and isinstance(value, str):
             if op == "append" and name not in self.texts:
-                return op, restore(value, self.values)
+                return op, self._back(value)
             self.texts[name] = self.texts[name] + value if op == "append" else value
             return "replace" if op == "append" else op, self._changed([name])[name]
-        return op, restore_any(value, self.values)
+        return op, self._back(value)
 
     def _changed(self, given: Iterable[str]) -> dict[str, str]:
         """What the page gets for the texts just given, and for those they change.
@@ -291,13 +313,16 @@ class _Drawn:
         return found["head"] + inside + found["end"]
 
 
-def saved(message: dict[str, Any], values: dict[str, str], *, lock: bool) -> bool:
+def saved(
+    message: dict[str, Any], values: dict[str, str], *, lock: bool, said: Said | None = None
+) -> bool:
     """An answer of a conversation read again: its program shows what it did when it came.
 
     Args:
         message: The answer, changed in place.
         values: Placeholder to value (``marked``: the marks the answers had, by their id).
         lock: Whether the values get a lock.
+        said: What the policy takes out of the answer's text, if anything.
 
     Returns:
         Whether anything changed.
@@ -311,11 +336,11 @@ def saved(message: dict[str, Any], values: dict[str, str], *, lock: bool) -> boo
     if isinstance(dil, dict):
 
         def show(_name: Any, text: str, code: bool) -> str:
-            if code or not lock:
-                return restore(text, values)
-            return restore_said(text, values, marks.Locks())
+            text = text if said is None else said.whole(text)
+            locked = lock and not code
+            return restore_said(text, values, marks.Locks(), lock=locked, again=True)
 
-        new = _Drawn(show, values, ended=True).whole(dil, mark)
+        new = _Drawn(show, values, ended=True, said=said).whole(dil, mark)
         changed = new != dil
         dil.update(new)
     content = message.get("content")
@@ -400,7 +425,7 @@ class ChatGPTEvents:
         if isinstance(payload.get("message"), dict):
             # The older stream: every event has the whole text so far.
             self._note("whole", payload["message"])
-            new = restore_any(payload, self.r.values)
+            new = restore_any(self._without(payload), self.r.values, said=True)
             message = _Message(spoken=True)
             message.mark = self._older
             self._opening(new["message"], message)
@@ -409,10 +434,26 @@ class ChatGPTEvents:
         if "v" not in payload:
             # Such as ``input_message``: the person's own message, which the page then shows.
             self._note(f"type {_word(payload.get('type'))}")
-            back = restore_any(payload, self.r.values)
+            back = restore_any(payload, self.r.values, said=True)
             return raw if back == came else _written(name, back)
         new = self._delta(payload)
         return raw if new == came else _written(name, new)
+
+    def _without(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """An event with the whole text so far, without what the policy takes out of it.
+
+        Returns:
+            The event.
+        """
+        content = payload["message"].get("content")
+        parts = content.get("parts") if isinstance(content, dict) else None
+        if self.r.said is None or not isinstance(parts, list):
+            return payload
+        parts = [self.r.said.whole(p) if isinstance(p, str) else p for p in parts]
+        return {
+            **payload,
+            "message": {**payload["message"], "content": {**content, "parts": parts}},
+        }
 
     def left(self, name: str | None = "delta") -> bytes:
         """What is still held back when nothing more comes.
@@ -532,7 +573,7 @@ class ChatGPTEvents:
             op, value = drawn.patch(path.removeprefix(_DRAWN), op, value, message.mark)
         elif op == "append" and path == _PARTS:
             value = value if isinstance(value, list) else [value]
-            new = restore_any(value, self.r.values)
+            new = restore_any(value, self.r.values, said=True)
             if message.seen:  # else nobody knows how many it has
                 self._parts(value, new, message, channel, after=message.parts)
             value = new
@@ -562,7 +603,7 @@ class ChatGPTEvents:
             else:
                 out += self._tail(channel)  # its start was not seen: the app cuts what it has
         elif isinstance(value, dict | list | str):
-            new = restore_any(value, self.r.values)
+            new = restore_any(value, self.r.values, said=True)
             self._object(channel, path, value, new, message)
             value = new
         out.append({"p": path, "o": op, "v": value})
@@ -630,9 +671,10 @@ class ChatGPTEvents:
 
     def _draws(self, channel: int, message: _Message) -> _Drawn:
         def show(name: Any, text: str, code: bool) -> str:
+            text = text if self.r.said is None else self.r.said.whole(text)
             return self.ch.whole((channel, _DRAWN, name), text, lock=message.spoken and not code)
 
-        self._drawn[channel] = drawn = _Drawn(show, self.r.values)
+        self._drawn[channel] = drawn = _Drawn(show, self.r.values, said=self.r.said)
         return drawn
 
     def _forget(self, channel: int) -> None:
@@ -709,6 +751,7 @@ class ChatGPTEvents:
         if said is not None:
             self._raw[key] = said
             ready = said if ends else self._ready(key, said)
+            ready = ready if self.r.said is None else self.r.said.whole(ready)
             holder[name] = self.ch.whole(key, ready, lock=message.spoken)
         text = holder[name]
         if text and message.spoken and message.at in ("", key[1]) and self._mark(message):
@@ -761,7 +804,7 @@ class _TurnRestore(Restore):
     """What a turn's answer needs: its notice is looked for when there is a text to carry it."""
 
     def __init__(self, turns: Turns) -> None:
-        super().__init__(turns.values)
+        super().__init__(turns.values, watch=turns.watch())
         self.lock = getattr(turns.values, "lock", False)
         self.turns = turns
         self.events: ChatGPTEvents | None = None
@@ -808,13 +851,22 @@ class Turns:
 
     waiting = False
 
-    def __init__(self, values: dict[str, str], shown: Callable[[str], None]) -> None:
+    def __init__(
+        self,
+        values: dict[str, str],
+        shown: Callable[[str], None],
+        rules: Callable[[], Watch | None] = lambda: None,
+    ) -> None:
         """Start.
 
         Args:
             values: Placeholder to value.
             shown: Told the notice an answer carried here, so that it is not owed any more.
+            rules: The controls on an answer's text as they are now, for an answer whose message
+                nobody saw here.
         """
+        self.rules = rules
+        self._sent: Watch | None = None
         self.values = values
         self.shown = shown
         self._due: list[_Due] = []
@@ -829,6 +881,7 @@ class Turns:
         One that still waited in the same conversation, or for too long, is owed to the next answer.
         """
         with self._lock:
+            self._sent = r.watch if r is not None else None
             over = [
                 d
                 for d in self._due
@@ -841,6 +894,14 @@ class Turns:
         for due in over:
             if due.left:
                 due.owed()
+
+    def watch(self) -> Watch | None:
+        """The controls on the text of an answer that comes here: those of the last message sent.
+
+        Returns:
+            They, or None when no control is on.
+        """
+        return self._sent or self.rules()
 
     def follow(self, r: Restore, events: ChatGPTEvents) -> None:
         """The request's own answer began: it may name the conversation, or go on here."""
@@ -962,10 +1023,10 @@ class Turns:
                 if k == "encoded_item" and isinstance(v, str)
                 else self._other(v)
                 if isinstance(v, dict | list)
-                else restore_any(v, self.values, k)
+                else restore_any(v, self.values, k, said=k != "arguments")
                 for k, v in value.items()
             }
-        return restore_any(value, self.values)
+        return restore_any(value, self.values, said=True)
 
     def _frames(self, frames: list[Any]) -> list[Any]:
         out: list[Any] = []
@@ -1065,7 +1126,14 @@ def unescaped(text: str, values: dict[str, str]) -> str:
     Returns:
         The text.
     """
-    return _ESCAPED.sub(lambda m: values.get(m[0].replace("\\", ""), m[0]), text)
+    locks, out, at = marks.Locks(), [], 0
+    for m in _ESCAPED.finditer(text):
+        locks.see(text[at : m.start()])
+        value = None if locks.sends() else values.get(m[0].replace("\\", ""))
+        out += [text[at : m.start()], m[0] if value is None else value]
+        locks.see(marks.JOIN)
+        at = m.end()
+    return "".join([*out, text[at:]])
 
 
 _PLAIN = re.compile(r"\A🪄[^\n]{0,3}Evokai · [^\n]*\n(?:(?:🔒|👀|⚠️|✋)[^\n]*\n)*\n")
@@ -1093,7 +1161,7 @@ class GuestLines:
     def __init__(self, r: Restore) -> None:
         """Start an answer."""
         self.r = r
-        self.ch = Channels(r.values, lock=r.lock)
+        self.ch = Channels(r.values, r.said, lock=r.lock)
         self.mark = ""
         self.carried = False
         self.handed = False
@@ -1134,7 +1202,7 @@ class GuestLines:
             self.shape[f"{_word(said.get('type'))} {_word(said.get('mode'))}"] = None
         texts = said.get("dil")
         grown = said.get("markdown")
-        new = restore_any(said, self.r.values)
+        new = restore_any(said, self.r.values, said=True)
         if said.get("type") == "content":
             if isinstance(grown, str) and grown:
                 new["markdown"] = self._markdown(grown, whole=said.get("mode") == "replace")
@@ -1162,10 +1230,12 @@ class GuestLines:
         Returns:
             It, with the values and the notice.
         """
-        drawn = _Drawn(
-            lambda name, text, code: self.ch.whole(("dil", name), text, lock=not code),
-            self.r.values,
-        )
+
+        def show(name: Any, text: str, code: bool) -> str:
+            text = text if self.r.said is None else self.r.said.whole(text)
+            return self.ch.whole(("dil", name), text, lock=not code)
+
+        drawn = _Drawn(show, self.r.values, said=self.r.said)
         code, texts = said.get("code"), said.get("constants")
         begun = isinstance(texts, dict) and any(isinstance(v, str) and v for v in texts.values())
         if begun and isinstance(code, str) and _PROGRAM.match(code):

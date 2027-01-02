@@ -224,6 +224,8 @@ class Action:
     name: str
     args: Any
     """The arguments (an object), or the text of a tool that takes one."""
+    unread: bool = False
+    """What it does cannot be read: it is stopped where a control on actions is enforced."""
 
     @property
     def key(self) -> str:
@@ -249,8 +251,60 @@ def _arguments(raw: Any) -> Any:
         return {"command": raw} if raw else {}
 
 
-CALLS = frozenset({"function_call", "custom_tool_call", "local_shell_call", "shell_call"})
+CALLS = frozenset({
+    "function_call",
+    "custom_tool_call",
+    "local_shell_call",
+    "shell_call",
+    "apply_patch_call",
+    "computer_call",
+})
 """The items of a Responses answer that a tool on the person's computer carries out."""
+_THEIRS = frozenset({
+    "web_search_call",
+    "file_search_call",
+    "code_interpreter_call",
+    "image_generation_call",
+    "mcp_call",
+    "tool_search_call",
+})
+"""The ones the provider carries out itself."""
+
+
+def is_call(item: Any) -> bool:
+    """Whether an item of a Responses answer is an action of the person's tool.
+
+    Returns:
+        True for the known ones, and for one nobody knows that calls itself so.
+    """
+    kind = str(item.get("type")) if isinstance(item, dict) else ""
+    return kind in CALLS or (kind.endswith("_call") and kind not in _THEIRS)
+
+
+def called(name: Any, raw: Any) -> Action:
+    """An action whose arguments are JSON in a text.
+
+    Returns:
+        The action (``unread`` when they are not JSON).
+    """
+    args = _arguments(raw)
+    broken = isinstance(raw, str) and args == {"command": raw}
+    return Action(str(name or ""), args if raw else {}, unread=broken or not name)
+
+
+def completion_call(call: Any) -> Action:
+    """An action of a chat completions message: an entry of ``tool_calls``, or ``function_call``.
+
+    Returns:
+        The action (``unread`` in a shape nobody knows).
+    """
+    if not isinstance(call, dict):
+        return Action("", call, unread=True)
+    if isinstance(custom := call.get("custom"), dict):
+        return Action(str(custom.get("name") or ""), str(custom.get("input") or ""))
+    fn = call.get("function", call)
+    fn = fn if isinstance(fn, dict) else {}
+    return called(fn.get("name"), fn.get("arguments"))
 
 
 def action_of(item: dict[str, Any]) -> Action:
@@ -264,6 +318,13 @@ def action_of(item: dict[str, Any]) -> Action:
         return Action(str(item.get("name") or ""), str(item.get("input") or ""))
     if kind in ("local_shell_call", "shell_call"):
         return Action("shell", item.get("action") or {})
+    if kind == "apply_patch_call":
+        return Action("apply_patch", item.get("operation") or {})
+    if kind == "computer_call":
+        return Action("computer", item.get("action") or item.get("actions") or {})
+    if kind != "function_call":
+        rest = {k: v for k, v in item.items() if k not in ("id", "call_id", "status", "type")}
+        return Action(str(item.get("name") or kind), rest, unread=True)
     return Action(str(item.get("name") or ""), _arguments(item.get("arguments")))
 
 
@@ -284,17 +345,15 @@ def done_before(body: dict[str, Any]) -> list[str]:
         for b in blocks:
             if b.get("type") == "tool_use":
                 out.append(Action(str(b.get("name") or ""), b.get("input")).key)
-        for c in m.get("tool_calls") or []:
-            fn = c.get("function") if isinstance(c, dict) else None
-            if isinstance(fn, dict):
-                out.append(Action(str(fn.get("name") or ""), _arguments(fn.get("arguments"))).key)
+        legacy = [m["function_call"]] if isinstance(m.get("function_call"), dict) else []
+        out += [completion_call(c).key for c in [*(m.get("tool_calls") or []), *legacy]]
     items = body.get("input")
     for it in items if isinstance(items, list) else []:
         if not isinstance(it, dict):
             continue
         if it.get("role") == "user":
             out = []
-        elif str(it.get("type")) in CALLS:
+        elif is_call(it):
             out.append(action_of(it).key)
     return out
 
@@ -395,6 +454,16 @@ class Watch:
             )
             if blocks:
                 stop = Stop(control, rule)
+        if action.unread and stop is None:
+            stops = any(mode_of(self.policy, c) == "enforce" for c in ACTS)
+            self.record(
+                "tools.policy",
+                "action_not_read",
+                "blocked" if stops else "logged",
+                {"tool": action.name[:80]},
+            )
+            if stops:
+                stop = Stop("tools.policy", "action_not_read")
         self.before.append(action.key)
         return stop
 

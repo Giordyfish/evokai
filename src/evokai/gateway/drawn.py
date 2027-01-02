@@ -74,6 +74,11 @@ def restored(
             continue
         start = _units(text[: m.start()])
         locks.see(text[at : m.start()])
+        if locks.sends():  # the address of another site: a click would take the value there
+            locks.see(m[0])
+            out.append(text[at : m.end()])
+            at = m.end()
+            continue
         locked = lock and not any(a <= start < b for a, b in bare)
         new = (locks.before() if locked else "") + value
         locks.see(marks.JOIN)

@@ -35,7 +35,7 @@ from evokai.gateway.actions import AGENT_CONTROLS, Watch
 from evokai.gateway.force import RULE, name_of
 from evokai.gateway.levels import Level, open_
 from evokai.gateway.marks import Touched
-from evokai.gateway.masking import Masker, Plan, content_strings
+from evokai.gateway.masking import Masker, Plan, content_strings, loose
 from evokai.gateway.model_rules import Decision, ModelRule
 from evokai.guard import pii
 from evokai.guard.config import Effective, Mode, Notice
@@ -213,10 +213,10 @@ class Checked:
 # The new text of a request
 
 
-def _strings(content: Any) -> list[str]:
+def _strings(content: Any, role: Any = None) -> list[str]:
     if isinstance(content, str):
         return [content]
-    return content_strings(content)[0]
+    return content_strings(content, signed=role in (None, "assistant"))[0]
 
 
 def _new_messages(messages: Any, person: tuple[str, ...]) -> list[dict[str, Any]]:
@@ -257,7 +257,7 @@ def new_parts(body: dict[str, Any], kind: str) -> list[str]:
             s
             for m in _new_messages(body.get("messages"), ("user",))
             if m.get("role") in ("user", "assistant")
-            for s in _strings(m.get("content"))
+            for s in _strings(m.get("content"), m.get("role"))
         ]
     return openai_new_parts(body)
 
@@ -415,10 +415,10 @@ def chat_new_parts(body: dict[str, Any]) -> list[str]:
     parts: list[str] = []
     for m in _new_messages(body.get("messages"), ("user", "tool", "function")):
         if m.get("role") in ("user", "tool", "function", "assistant"):
-            parts += _strings(m.get("content"))
+            parts += _strings(m.get("content"), m.get("role"))
             if m.get("role") == "assistant":
                 parts += _strings(m.get("tool_calls"))
-    return parts
+    return parts + loose(body, "messages", content=True).texts()
 
 
 def last_messages(messages: list[Any]) -> list[Any]:
@@ -481,7 +481,8 @@ def unread_content(body: dict[str, Any]) -> dict[str, int]:
     else:
         items = body.get("input")
         new = items[last_items(items) :] if isinstance(items, list) else []
-    return dict(content_strings(new)[1])
+    beside = loose(body, "messages", "input", "instructions", content=True)
+    return dict(content_strings(new)[1] + beside.unread)
 
 
 def name_of_piece(piece: Any) -> str:

@@ -19,12 +19,25 @@ from evokai.gateway.masking import (
     _sse,
     _Texts,
     restore_any,
+    runs_commands,
     strip_notice,
 )
 
 GEMINI = "gemini"
 _SIGNED = frozenset({"thoughtsignature", "thought"})
-_PLAIN = frozenset({"videometadata", "mediaresolution", "partmetadata"})
+_PLAIN = frozenset({"videometadata", "mediaresolution"})
+_SETTINGS = frozenset({
+    "cachedcontent",
+    "contents",
+    "generatecontentrequest",
+    "generationconfig",
+    "model",
+    "safetysettings",
+    "systeminstruction",
+    "toolconfig",
+    "tools",
+})
+"""Fields of a request that say how to answer, or are read on their own."""
 _BYTES = {"inlinedata": "image", "filedata": "file"}
 
 
@@ -55,8 +68,17 @@ def _thinks(part: dict[str, Any]) -> bool:
     return part.get("thought") is True and not _field(part, "functioncall")[0]
 
 
-def _part(found: _Texts, part: dict[str, Any]) -> None:
-    if _thinks(part):
+def _signed(part: dict[str, Any], role: Any) -> bool:
+    """Whether a part of a request is a thought of the model that may not change.
+
+    Returns:
+        False for one the person's turn calls a thought, or with no signature: it is read.
+    """
+    return role == "model" and _thinks(part) and bool(_field(part, "thoughtsignature")[1])
+
+
+def _part(found: _Texts, part: dict[str, Any], role: Any = None) -> None:
+    if _signed(part, role):
         return
     for k, v in list(part.items()):
         name = _name(k)
@@ -92,8 +114,20 @@ def _texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
         found.add(body, key)
     for p in _parts(system):
         _part(found, p)
+    inner = _field(body, "generatecontentrequest")[1]
+    if isinstance(inner, dict):  # what a count of tokens may hold in place of the contents
+        more, stripped = _texts(inner)
+        found.more(more)
+    for k, v in body.items():
+        if _name(k) in _SETTINGS:
+            continue
+        if isinstance(v, dict | list):
+            found.walk(v, free=True)
+        elif isinstance(v, str):
+            found.add(body, k)
     for content in body.get("contents") or []:
         parts = _parts(content)
+        role = content.get("role") if isinstance(content, dict) else None
         if isinstance(content, dict) and content.get("role") == "model":
             for p in parts:
                 if isinstance(p.get("text"), str) and marks.LOCK in p["text"]:
@@ -106,8 +140,8 @@ def _texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
                         stripped = True
                     break
         for p in parts:
-            _part(found, p)
-    found.defined = defined.texts(body)
+            _part(found, p, role)
+    found.defined += defined.texts(body)
     return found, stripped
 
 
@@ -115,9 +149,15 @@ def readable(body: dict[str, Any]) -> bool:
     """Whether a request has the shape masking reads: anything else must not go on.
 
     Returns:
-        True for a list of turns, each with its parts, and no field written twice.
+        True for a list of turns, each with its parts, and no field written twice; also for a whole
+        request inside another, as a count of tokens may have it.
     """
     contents = body.get("contents")
+    key, inner = _field(body, "generatecontentrequest")
+    if key:
+        if not isinstance(inner, dict) or not readable(inner):
+            return False
+        contents = [] if contents is None else contents
     if not isinstance(contents, list) or len({_name(k) for k in body}) != len(body):
         return False
     for c in contents:
@@ -136,7 +176,9 @@ def _bytes(part: dict[str, Any]) -> dict[str, Any] | None:
         The block, with what tells it from another; None for a part that is read.
     """
     if _field(part, "inlinedata")[0]:
-        source = {"type": "base64", "data": _field(part, "inlinedata")[1]}
+        held = _field(part, "inlinedata")[1]
+        data = _field(held, "data")[1] if isinstance(held, dict) else held
+        source = {"type": "base64", "data": data}
         return {"type": "image", "source": source}
     if _field(part, "filedata")[0]:
         return {"type": "input_file", "file_id": _field(part, "filedata")[1]}
@@ -149,11 +191,12 @@ def as_messages(body: dict[str, Any]) -> dict[str, Any]:
     Returns:
         ``messages`` (the strings are the request's own).
     """
-    messages = []
+    inner = _field(body, "generatecontentrequest")[1]
+    messages = as_messages(inner)["messages"] if isinstance(inner, dict) else []
     for content in body.get("contents") or []:
         blocks: list[dict[str, Any]] = []
         for p in _parts(content):
-            if _thinks(p):
+            if content.get("role") == "model" and _thinks(p):
                 continue
             _, call = _field(p, "functioncall")
             _, result = _field(p, "functionresponse")
@@ -249,7 +292,9 @@ class GeminiEvents:
                 if not _thinks(p):
                     if tail := self._said(self.ch.flush(at)):
                         parts.append({"text": tail})
-                    p = restore_any(p, self.r.values)
+                    call = _field(p, "functioncall")[1]
+                    runs = isinstance(call, dict) and runs_commands(call.get("name"))
+                    p = restore_any(p, self.r.values, runs=runs)
                 parts.append(p)
             if (last or c.get("finishReason")) and (tail := self._said(self.ch.flush(at))):
                 parts.append({"text": tail})
