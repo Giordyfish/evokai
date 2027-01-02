@@ -380,13 +380,11 @@ def _empty(form: StreamObject) -> None:
     """Take away what a drawing draws, now that its pages have it.
 
     Pages share the lists of their drawings, and a page that does not call one may still name it:
-    its words would stay in the file for whoever opens it.
+    its words would stay in the file for whoever opens it. What the drawing says of itself stays,
+    to be read with the rest.
     """
-    box = form.get("/BBox")
-    form.clear()
-    form[NameObject("/Type")] = NameObject("/XObject")
-    form[NameObject("/Subtype")] = NameObject("/Form")
-    form[NameObject("/BBox")] = box if box is not None else ArrayObject([NumberObject(0)] * 4)
+    form.pop("/Filter", None)
+    form.pop("/DecodeParms", None)
     form._data = b""
     if hasattr(form, "decoded_self"):
         form.decoded_self = None

@@ -192,6 +192,15 @@ def test_a_page_that_shares_its_drawings_keeps_no_copy(where: str) -> None:
     assert TOKEN in now[0] and "nothing here" in now[1]
 
 
+def test_what_a_drawing_says_of_itself_is_still_read() -> None:
+    def signed(writer: pypdf.PdfWriter) -> None:
+        form = writer.pages[0]["/Resources"]["/XObject"]["/X"].get_object()
+        form[name("/Origin")] = g.DictionaryObject({name("/Title"): g.TextStringObject(MAIL)})
+
+    data = _edited(_calling(1, 1).replace(MAIL.encode(), b"x" * len(MAIL)), signed, whole=True)
+    _hidden(data)
+
+
 # What is beside the pages
 
 
