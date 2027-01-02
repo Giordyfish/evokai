@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-import yaml
+from evokai.core import yamls
 
 log = logging.getLogger("evokai.skills")
 
@@ -36,6 +36,10 @@ MAX_DESCRIPTION_CHARS = 1_024
 """A description (Anthropic's limit). It goes into every prompt: keep it to a sentence or two."""
 MAX_BODY_CHARS = 20_000
 """The body of SKILL.md (what ``skill_load`` returns), front matter excluded."""
+MAX_FRONT_CHARS = 20_000
+"""The front matter of SKILL.md."""
+MAX_FRONT_VALUES = 2_000
+"""Values in it, its aliases written out."""
 MAX_READ_CHARS = 20_000
 """Characters of a file one ``skill_load`` returns; a longer file is read in pages (``offset``)."""
 MAX_SKILL_BYTES = 1_000_000
@@ -265,8 +269,10 @@ def parse_skill_text(text: str) -> Skill | None:
     if not match:
         return None
     try:
-        meta = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
+        meta = (
+            yamls.load(match.group(1), max_chars=MAX_FRONT_CHARS, max_nodes=MAX_FRONT_VALUES) or {}
+        )
+    except yamls.YamlError:
         # A description with a colon in it is not valid YAML; read plain "key: value" lines.
         meta = {
             k.strip(): v.strip().strip("\"'")
@@ -275,8 +281,11 @@ def parse_skill_text(text: str) -> Skill | None:
         }
     if not isinstance(meta, dict):
         return None
-    name = str(meta.get("name") or "").strip()
-    description = " ".join(str(meta.get("description") or "").split())
+    said = [meta.get("name") or "", meta.get("description") or ""]
+    if any(isinstance(x, dict | list | set | tuple) for x in said):
+        return None  # a list is no name, and written out it may be endless
+    name = str(said[0]).strip()
+    description = " ".join(str(said[1]).split())
     if not name or not description:
         return None
     body = match.group(2).strip()
