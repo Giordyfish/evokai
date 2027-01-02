@@ -212,7 +212,7 @@ async def test_a_tax_code_typed_in_a_search_box_reaches_the_model_only_as_a_toke
     await env.chat(tok["token"], text="Cosa vedo?", page=page)
     (_, messages) = env.script.seen[-1]
     seen = str(messages)
-    assert "Open page: /customers?tab=all&q=" in seen
+    assert "Open page: <<untrusted:" in seen and "/customers?tab=all&q=" in seen
     assert CF not in seen.upper()
     assert TOKEN.search(seen)
 

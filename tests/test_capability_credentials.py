@@ -162,7 +162,7 @@ def test_a_missing_credential_leaves_the_capability_out(monkeypatch: Any) -> Non
     from evokai import capabilities as caps
 
     monkeypatch.delenv("PYLON_ACCESS_TOKEN", raising=False)
-    ctx = SimpleNamespace(secrets={})
+    ctx = SimpleNamespace(secrets={}, loaded={})
     try:
         harness.with_credentials(ctx, "pylon", {})  # ty: ignore[invalid-argument-type]
     except caps.CapabilityError as e:

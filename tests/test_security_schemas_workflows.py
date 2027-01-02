@@ -182,7 +182,9 @@ def test_choices_are_looked_at_once_and_repeats_found_in_one_pass() -> None:
     assert _seconds(run) < 5
     _, problems = wd.parse(defn([pick], ["a", "b", "a"]))
     assert [(p.path, p.code) for p in problems] == [("vars.rows[2].n", "twice")]
-    spaced: list[str] = ["{{" + " " * i + "vars.rows | pluck('n') }}" for i in range(wd.MAX_CHOICES + 1)]
+    spaced: list[str] = [
+        "{{" + " " * i + "vars.rows | pluck('n') }}" for i in range(wd.MAX_CHOICES + 1)
+    ]
     _, problems = wd.parse(defn(spaced, ["a"]))
     assert [p.message for p in problems] == ["more than 100 different lists of choices"]
 

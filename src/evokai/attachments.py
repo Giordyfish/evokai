@@ -408,6 +408,32 @@ def _text_of(kind: str, name: str, data: bytes) -> tuple[str | None, str | None]
         return None, "the file is damaged"
 
 
+def pdf_says_more(data: bytes) -> bool:
+    """Whether a PDF holds words its extracted text lacks.
+
+    A page that gave none (a picture, a broken page), a filled-in form, a comment.
+
+    Returns:
+        True when it does, or when it cannot be told.
+    """
+    from pypdf import PdfReader
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted and not reader.decrypt(""):
+            return True
+        for page in reader.pages:
+            if not (page.extract_text() or "").strip():
+                return True
+            for a in page.get("/Annots") or []:
+                note = a.get_object()
+                if note.get("/Contents") or note.get("/V") or "/Parent" in note:
+                    return True
+    except Exception:  # whatever the file does to the reader, it was not read
+        return True
+    return False
+
+
 def prepare(name: str, data: bytes, *, kinds: set[str], max_bytes: int) -> Prepared:
     """Check a file, strip its metadata and read its text.
 

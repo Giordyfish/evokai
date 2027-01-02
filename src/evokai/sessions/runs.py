@@ -23,9 +23,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 
@@ -60,6 +61,7 @@ from evokai.core.util import clip, new_id
 from evokai.db import models as m
 from evokai.db.repositories import Who
 from evokai.engine.agent import build_agent
+from evokai.engine.messages import restore_names
 from evokai.engine.state import FREE_SKILL_LOADS, RunState, Scope
 from evokai.engine.tools import EvokaiToolset, GuardedToolset, ToolSpec
 from evokai.grants import NotGranted, grants_of
@@ -157,6 +159,66 @@ class Resume:
     approve: bool
     waited_ms: int = 0
     channel: str = "openai"
+
+
+_MEDIA_TYPE = re.compile(r"[\w.+-]{1,64}/[\w.+-]{1,64}(?:; ?charset=[\w-]{1,32})?", re.A)
+
+
+def _resumed_texts(resume: Resume) -> list[tuple[str, str | None, tuple[str, ...]]]:
+    """The texts of a resumed step, to read for personal data before it is hidden.
+
+    Returns:
+        (text, tool, argument) as ``TurnGuard.learn`` takes them.
+    """
+    out: list[tuple[str, str | None, tuple[str, ...]]] = []
+
+    def walk(v: Any, tool: str, key: tuple[str, ...]) -> None:
+        if isinstance(v, str):
+            out.append((v, tool, key))
+        elif isinstance(v, dict):
+            for k, x in v.items():
+                walk(x, tool, (str(k), *key))
+        elif isinstance(v, list):
+            for x in v:
+                walk(x, tool, key)
+
+    for c in [*resume.ready, *resume.calls]:
+        walk(c.get("input") or {}, c["name"], ())
+    out += [(r["text"] or "", r["name"], ()) for r in resume.ready]
+    return out
+
+
+def _hidden(messages: list[ModelMessage], guard: TurnGuard, resume: Resume) -> list[ModelMessage]:
+    """The history with the personal data of the resumed step hidden from the model.
+
+    Its calls were kept with the real values, which only the tool may receive.
+
+    Returns:
+        The messages.
+    """
+    ids = {c["toolUseId"] for c in [*resume.ready, *resume.calls]}
+
+    def walk(v: Any, tool: str, key: tuple[str, ...] = ()) -> Any:
+        if isinstance(v, str):
+            return guard.protect_text(v, tool, key)
+        if isinstance(v, dict):
+            return {k: walk(x, tool, (str(k), *key)) for k, x in v.items()}
+        return [walk(x, tool, key) for x in v] if isinstance(v, list) else v
+
+    def part(p: Any) -> Any:
+        if isinstance(p, ToolCallPart) and p.tool_call_id in ids and isinstance(p.args, dict):
+            return replace(p, args=walk(p.args, p.tool_name))
+        if isinstance(p, ToolReturnPart) and p.tool_call_id in ready:
+            return replace(p, content=walk(p.content, p.tool_name))
+        return p
+
+    ready = {r["toolUseId"] for r in resume.ready}
+    return [
+        replace(x, parts=[part(p) for p in x.parts])
+        if any(getattr(p, "tool_call_id", None) in ids for p in x.parts)
+        else x
+        for x in messages
+    ]
 
 
 @dataclass
@@ -329,6 +391,8 @@ class AgentRunner:
         )
         await eng.guard.admit(guard)
         status, reason, result = "done", "end_turn", None
+        # A person's own runs count as running like their turns (``admit`` reads the count).
+        counted = guard.channel == "browser"
         modules = await guard.protected_modules(
             await resolve_modules(eng.store, app.id, agent, prompt_options)
         )
@@ -336,6 +400,8 @@ class AgentRunner:
         if modules:
             # Which modules at which versions; never their parameters.
             trace.root.set(**{"prompt.modules": [f"{x.name}@{x.version}" for x in modules]})
+        if counted:
+            await eng.guard.started(guard)
         try:
             result = await self._run(
                 app,
@@ -379,6 +445,8 @@ class AgentRunner:
             status, reason = "failed", "internal"
             raise
         finally:
+            if counted:
+                await eng.guard.finished(guard)
             await eng.mcp.end_run(run_id)
             await eng.holds.give(who, run_id)
             await guard.flush()
@@ -679,6 +747,8 @@ class AgentRunner:
         deferred = None
         if resume is not None:
             history.extend(self._resumed(resume, rs))
+            await guard.learn(_resumed_texts(resume))
+            rs.view = lambda msgs: restore_names(_hidden(msgs, guard, resume), rs.renamed)
             deferred = DeferredToolResults(approvals={c["toolUseId"]: True for c in resume.calls})
 
         steps = StepText()
@@ -1226,15 +1296,23 @@ class AgentRunner:
             body = await guard.untrusted(body, source)
             return guard.mark(await guard.protect(body), source)
 
+        # A role is one of two words, never text of whoever wrote the message.
         parts: list[str] = [
-            f"{x.get('role', 'user')}: {await data(str(x.get('text') or ''), 'input')}"
+            f"{'assistant' if x.get('role') == 'assistant' else 'user'}: "
+            f"{await data(str(x.get('text') or ''), 'input')}"
             for x in messages or []
         ]
         if text:
             parts.append(await data(text, "input"))
         for a in attachments:
-            body = await data(a.text, f"attachment:{a.name}", always=True)
-            parts.append(f"Attachment {a.name} ({a.media_type}):\n{body}")
+            # Whoever sent the file chose its name and type: data like its text, on one line.
+            name = " ".join("".join(c if c.isprintable() else " " for c in a.name).split())
+            kind = a.media_type if _MEDIA_TYPE.fullmatch(a.media_type) else "unknown type"
+            head = f"{name[:200]} ({kind})"
+            body = await data(
+                f"{head}\n\n{a.text}", f"attachment:{await guard.protect(name)}", always=True
+            )
+            parts.append(f"Attachment (name, type and text):\n{body}")
         return [UserPromptPart(content="\n\n".join(parts))]
 
     async def _record(
@@ -1291,6 +1369,9 @@ class AgentRunner:
         """
         store = self.engine.store
         title = (text or "Server run")[:80]
+        if guard is not None:
+            # Masked whole, then cut: an identifier across the cut is not left in half.
+            title = guard.for_storage([], (text or "Server run")[:1_000])[1][:80]
         sess = await store.sessions.get(who, conversation_id) if conversation_id else None
         if sess is not None:
             thread = await store.sessions.thread(sess.id)
