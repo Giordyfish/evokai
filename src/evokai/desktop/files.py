@@ -645,6 +645,8 @@ class Returned:
         """Read whole and changed in a thread of its own, so that nothing else waits for it."""
         self.held: list[bytes] | None = []
         self.size = 0
+        self.book = False
+        """It is a spreadsheet: its formulas have no sign before them."""
 
     @staticmethod
     def reads(content_type: str, encoding: str) -> bool:
@@ -730,6 +732,7 @@ class Returned:
             return b""
         data, self.held = b"".join([*self.held, left]), []
         file = File("", data)
+        self.book = b"xl/worksheets" in data or b"opendocument.spreadsheet" in data
         if file.image or not data:
             return data
         try:
@@ -743,6 +746,8 @@ class Returned:
             return data
 
     def _shown(self, texts: list[str]) -> list[str]:
+        if any(_asks_what_it_finds(t, book=self.book) for t in texts):
+            return texts  # a formula may take the value from any cell
         return [restored(t, self.values) for t in texts]
 
 
@@ -753,10 +758,36 @@ _ADDRESSES = re.compile(
     rf"|(?<=\"){_SCHEME}[^\"]*+|(?<='){_SCHEME}[^']*+"  # a value in quotes may have spaces
     rf"|\A{_SCHEME}[^\r\n]*+|{_SCHEME}[^\s\"'<>]*+"
     r"|\]\((?!\s*+<?(?:mailto|tel):)[^)\r\n]*+"  # where a link of a Markdown text goes
-    r"|\b(?:HYPERLINK|WEBSERVICE|IMAGE|IMPORT\w{2,8})\s*+\([^\r\n]*+"  # a formula that asks a site
 )
 _GOES_OUT = re.compile(rf"(?i)//|\\\\|{_SCHEME}|&(?:\#\w|colon|sol|bsol|tab|newline)|\bsrcdoc\b")
 _BASE = re.compile(r"(?i)<base\b")
+_ASKS = re.compile(r"(?i)\b(?:HYPERLINK|WEBSERVICE|IMAGE|IMPORT(?:DATA|FEED|HTML|RANGE|XML))\s*+\(")
+_ONE_ADDRESS = re.compile(r"\s*+(?:(?:\"{1,2}|')[^\"'\r\n]*+(?:\"{1,2}|'))?\s*+[,;)]")
+_FORMULA = re.compile(r"(?m)(?:^|[,;\t])[ \"']*+[=+@-]")
+
+
+def _asks_what_it_finds(text: str, *, book: bool) -> bool:
+    """Whether a spreadsheet's formula opens an address it puts together from other cells.
+
+    The words in quotes of a workbook's formula are texts of their own: what is left of one that
+    opens a fixed address is ``HYPERLINK( ,...)``.
+
+    Args:
+        text: A text of the file.
+        book: The file is a spreadsheet, not a text where a formula begins with a sign.
+
+    Returns:
+        True when it does.
+    """
+    for m in _ASKS.finditer(text):
+        line = text[text.rfind("\n", 0, m.start()) + 1 : m.start()][-2_000:]
+        line = line.removesuffix("_xlfn.")
+        begins = (
+            line[-1:] in "(,;&=+" and m[0][-2] != " " if book else _FORMULA.search(line) is not None
+        )
+        if begins and _ONE_ADDRESS.match(text, m.end()) is None:
+            return True
+    return False
 
 
 def restored(text: str, values: Mapping[str, str]) -> str:
