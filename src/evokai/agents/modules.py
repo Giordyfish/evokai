@@ -14,10 +14,10 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
-from jsonschema import Draft202012Validator
 from pydantic import BaseModel
 from pydantic_handlebars import (
     HandlebarsEnvironment,
@@ -27,8 +27,14 @@ from pydantic_handlebars import (
     check_template_compatibility,
 )
 
+# Private modules: the version is pinned (pyproject.toml).
+from pydantic_handlebars._compiler import Compiler
+from pydantic_handlebars._parser import parse
+
 from evokai.agents.templates import SESSION_SCHEMA
+from evokai.core import schemas
 from evokai.core.errors import BadRequest
+from evokai.core.linear import PatternError, compiled
 
 if TYPE_CHECKING:
     from evokai.agents.definitions import AgentDef
@@ -59,7 +65,45 @@ MAX_PATTERN = 100
 MAX_EACH = 2
 """``{{#each}}`` blocks in a module template (each loops at most ``MAX_ITEMS`` times)."""
 
-_HANDLEBARS = HandlebarsEnvironment(auto_escape=False, max_output_size=MAX_RENDERED)
+MAX_WORK = 200_000
+"""What one rendering may do: every pass of a loop counts one, and one for each part of its body.
+Loops that print nothing never meet ``MAX_RENDERED``."""
+MAX_CPU_SECONDS = 2.0
+"""The processor time one rendering may take (long helper calls count little in ``MAX_WORK``)."""
+
+
+class _BoundedCompiler(Compiler):
+    """The library's renderer, which stops a template that loops too much."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._work = 0
+        self._until = time.thread_time() + MAX_CPU_SECONDS
+
+    def _render_program(self, program: Any, scope: Any) -> str:
+        self._work += 1 + len(program.body)
+        if self._work > MAX_WORK or time.thread_time() > self._until:
+            raise HandlebarsRuntimeError("its loops do too much work")
+        return super()._render_program(program, scope)
+
+
+class _BoundedEnvironment(HandlebarsEnvironment):
+    """An environment whose templates render with ``_BoundedCompiler``."""
+
+    def _compile_fn(self, source: str) -> Any:
+        program = parse(source)
+        helpers = dict(self._helpers)
+
+        def template(context: Any = None) -> str:
+            compiler = _BoundedCompiler(
+                helpers, max_depth=self._max_depth, max_output_size=self._max_output_size
+            )
+            return compiler.render(program, {} if context is None else context)
+
+        return template
+
+
+_HANDLEBARS = _BoundedEnvironment(auto_escape=False, max_output_size=MAX_RENDERED)
 """Prompts are not HTML: values go in as they are."""
 LABEL_TABLES = " tables"
 """Where a label's context carries the agent's ``confirm_values`` (no template path names it)."""
@@ -120,6 +164,7 @@ a label too long gets its values shortened, never dropped."""
 LABELS.register_helper("count", _label_count)
 LABELS.register_helper("map", _label_map)
 LABELS.unregister_helper("log")  # it would write the call's arguments to the log
+_EACH = re.compile(r"\{\{~?\s{0,20}#\*?\s{0,20}each\b")
 _LEGACY = re.compile(r"\{\{|\}\}|\{(date|app)\}")
 _NESTED_QUANTIFIER = re.compile(r"\([^()]*[*+?}][^()]*\)\s*[*+?{]")
 """A quantified group that holds a quantifier (``(a+)+``): it can backtrack for minutes."""
@@ -276,8 +321,8 @@ def _check_property(name: str, prop: Any) -> None:
                     "quantified group that holds a quantifier."
                 )
             try:
-                re.compile(pattern)
-            except re.error as e:
+                compiled(pattern)
+            except PatternError as e:
                 raise ModuleSchemaError(
                     f"Parameter {name}: the pattern is not a valid expression."
                 ) from e
@@ -317,8 +362,37 @@ def _check_property(name: str, prop: Any) -> None:
         raise ModuleSchemaError(f"Parameter {name}: description must be a text.")
     if "default" in prop:
         schema = {k: v for k, v in prop.items() if k not in ("default", "description")}
-        if not Draft202012Validator(schema).is_valid(prop["default"]):
+        if _unfit(schema, prop["default"]):
             raise ModuleSchemaError(f"Parameter {name}: the default does not fit the parameter.")
+
+
+def _unfit(schema: dict[str, Any], value: Any) -> list[Any]:
+    """What a parameter schema has to say of a value.
+
+    A text past its ``maxLength`` is refused before its ``pattern`` runs on it.
+
+    Returns:
+        The errors, by their place.
+
+    Raises:
+        ModuleSchemaError: The schema cannot be applied (a pattern that takes too long).
+    """
+    props = schema.get("properties") or {}
+    given = value if isinstance(value, dict) else {}
+    long = [
+        name
+        for name, prop in props.items()
+        if isinstance(given.get(name), str)
+        and isinstance(prop.get("maxLength"), int)
+        and len(given[name]) > prop["maxLength"]
+    ]
+    if long:
+        short = {k: {x: y for x, y in v.items() if x != "pattern"} for k, v in props.items()}
+        schema = {**schema, "properties": short}
+    try:
+        return schemas.errors(schema, value)
+    except schemas.SchemaError as e:
+        raise ModuleSchemaError(f"The parameters cannot be checked: {e}.") from e
 
 
 def check_parameters_schema(schema: dict[str, Any]) -> None:
@@ -409,7 +483,7 @@ def check_module_template(
     Raises:
         BadRequest: ``module_template``, with what the check found.
     """
-    if text.count("{{#each") > MAX_EACH:
+    if len(_EACH.findall(text)) > MAX_EACH:
         raise BadRequest(
             f"Template: at most {MAX_EACH} each blocks in a module.", code="module_template"
         )
@@ -445,7 +519,7 @@ def validate_params(
             full[name] = prop["default"]
     if partial:
         schema = {k: v for k, v in schema.items() if k != "required"}
-    errors = sorted(Draft202012Validator(schema).iter_errors(full), key=lambda e: list(e.path))
+    errors = _unfit(schema, full)
     if errors:
         e = errors[0]
         if e.validator == "additionalProperties":

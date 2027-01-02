@@ -29,6 +29,8 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from functools import lru_cache
 from typing import Any
@@ -39,7 +41,11 @@ MAX_VALUE = 100_000
 ROOTS = frozenset({"input", "steps", "run", "step", "trigger", "event", "now", "vars"})
 """The names an expression may start from."""
 
-_TEMPLATE = re.compile(r"\{\{(.*?)\}\}", re.DOTALL)
+MAX_SAID = 100
+"""The most problems of one template that are said."""
+MAX_INT_BITS = 2_048
+"""The largest whole number an operator may give."""
+
 _TOKEN = re.compile(
     r"""
     (?P<ws>\s+)
@@ -307,6 +313,8 @@ def _arith(op: str, a: Any, b: Any) -> Any:
             return _bounded(a + b)
     if not (_number(a) and _number(b)):
         raise ExpressionError(f"'{op}' needs numbers")
+    if any(isinstance(x, int) and x.bit_length() > MAX_INT_BITS for x in (a, b)):
+        raise ExpressionError(f"'{op}' got a number too large")
     if op == "+":
         return a + b
     if op == "-":
@@ -398,8 +406,83 @@ def evaluate_text(text: str, ctx: dict[str, Any]) -> Any:
 
     Returns:
         The value.
+
+    Raises:
+        ExpressionError: It cannot be parsed or evaluated, whatever the reason.
     """
-    return evaluate(compile_expression(text), ctx)
+    try:
+        return evaluate(compile_expression(text), ctx)
+    except ExpressionError:
+        raise
+    except (TypeError, ValueError, ArithmeticError, RecursionError) as e:
+        raise ExpressionError(f"it cannot be evaluated ({type(e).__name__})") from None
+
+
+@dataclass
+class Reads:
+    """What a template looks at."""
+
+    roots: set[str] = field(default_factory=set)
+    """The names its expressions start from."""
+    steps: set[str] = field(default_factory=set)
+    """The steps it names, however it names them (``steps.x``, ``steps['x']``)."""
+    any_step: bool = False
+    """It may read any step: ``steps`` as a whole, or by a name worked out while it runs."""
+
+
+def reads(value: Any, without: tuple[str, ...] = ()) -> Reads:
+    """What a template reads, from its parsed expressions.
+
+    Args:
+        value: The template: a string, or strings inside objects and lists.
+        without: A path that does not count, from its root (``steps``, ``x``, ``output``).
+
+    Returns:
+        It. An expression that does not parse reads nothing: it fails when it is rendered.
+    """
+    out = Reads()
+
+    def path(node: Node) -> list[Any] | None:
+        keys: list[Any] = []
+        while node[0] == "get" and node[2][0] == "lit":
+            keys.append(node[2][1])
+            node = node[1]
+        return [node[1], *reversed(keys)] if node[0] == "var" else None
+
+    def look(node: Any) -> None:
+        if not isinstance(node, tuple) or not node:
+            return
+        if node[0] == "lit":
+            return
+        if node[0] in {"get", "var"} and (keys := path(node)) is not None:
+            if without and tuple(keys[: len(without)]) == without:
+                return
+            out.roots.add(keys[0])
+            if keys[0] == "steps":
+                if len(keys) > 1:
+                    out.steps.add(str(keys[1]))
+                else:
+                    out.any_step = True
+            return
+        for part in node if isinstance(node[0], tuple) else node[1:]:
+            look(part)  # a list's items and a filter's arguments are a tuple of nodes
+
+    def walk(v: Any) -> None:
+        if isinstance(v, str):
+            for expr in expressions_in(v):
+                try:
+                    look(compile_expression(expr))
+                except ExpressionError:
+                    continue
+        elif isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+
+    walk(value)
+    return out
 
 
 # filters
@@ -416,7 +499,10 @@ def _default(v: Any, fallback: Any = "") -> Any:
 def _join(v: Any, sep: Any = ", ") -> str:
     if not isinstance(v, list):
         return _string(v)
-    return str(sep).join(_string(x) for x in v)
+    sep = _string(sep)
+    if len(sep) * len(v) > MAX_VALUE:
+        raise ExpressionError(f"a value longer than {MAX_VALUE} was built")
+    return sep.join(_string(x) for x in v)
 
 
 def _string(v: Any) -> str:
@@ -523,19 +609,34 @@ FILTERS: dict[str, Any] = {
 # templates
 
 
+def _parts(text: str) -> Iterator[tuple[int, int]]:
+    """Where the ``{{ ... }}`` parts of a template string are, in one pass.
+
+    Yields:
+        The start and the end of each, braces included.
+    """
+    at = 0
+    while (start := text.find("{{", at)) >= 0:
+        end = text.find("}}", start + 2)
+        if end < 0:
+            return
+        at = end + 2
+        yield start, at
+
+
 def expressions_in(text: str) -> list[str]:
     """The ``{{ ... }}`` parts of a template string.
 
     Returns:
         Their expressions.
     """
-    return [m.group(1) for m in _TEMPLATE.finditer(text)]
+    return [text[start + 2 : end - 2] for start, end in _parts(text)]
 
 
 def check_template(value: Any) -> list[tuple[str, str]]:
     """Every expression of a template that does not parse.
 
-    A template is a string, or strings inside objects and lists.
+    A template is a string, or strings inside objects and lists. At most ``MAX_SAID`` are said.
 
     Returns:
         (path inside the value, message) for each problem.
@@ -544,13 +645,18 @@ def check_template(value: Any) -> list[tuple[str, str]]:
 
     def walk(v: Any, path: str) -> None:
         if isinstance(v, str):
-            if "{{" in v and not _TEMPLATE.search(v):
+            if len(out) >= MAX_SAID:
+                return
+            parts = expressions_in(v)
+            if "{{" in v and not parts:
                 out.append((path, "an opening '{{' without its closing '}}'"))
-            for expr in expressions_in(v):
+            for expr in parts:
                 try:
                     compile_expression(expr)
                 except ExpressionError as e:
-                    out.append((path, f"{{{{ {expr.strip()} }}}}: {e}"))
+                    out.append((path, f"{{{{ {expr.strip()[:MAX_EXPRESSION]} }}}}: {e}"))
+                    if len(out) >= MAX_SAID:
+                        return
         elif isinstance(v, dict):
             for k, x in v.items():
                 walk(x, f"{path}.{k}" if path else str(k))
@@ -573,16 +679,38 @@ def render(value: Any, ctx: dict[str, Any]) -> Any:
     if isinstance(value, str):
         if "{{" not in value:
             return value
-        whole = _TEMPLATE.fullmatch(value.strip())
-        if whole is not None:
-            return evaluate_text(whole.group(1), ctx)
-        out = _TEMPLATE.sub(lambda m: _string(evaluate_text(m.group(1), ctx)), value)
-        return _bounded(out)
+        bare = value.strip()
+        if next(_parts(bare), None) == (0, len(bare)):
+            return evaluate_text(bare[2:-2], ctx)
+        out: list[str] = []
+        size = at = 0
+        for start, end in _parts(value):
+            out += [value[at:start], printed(evaluate_text(value[start + 2 : end - 2], ctx))]
+            size += len(out[-1])
+            if size > MAX_VALUE:
+                break
+            at = end
+        return _bounded("".join([*out, value[at:]]))
     if isinstance(value, dict):
         return {k: render(v, ctx) for k, v in value.items()}
     if isinstance(value, list):
         return [render(v, ctx) for v in value]
     return value
+
+
+def printed(value: Any) -> str:
+    """A value as a template prints it (objects and lists as JSON); never evaluated.
+
+    Returns:
+        The text.
+
+    Raises:
+        ExpressionError: It cannot be printed.
+    """
+    try:
+        return _string(value)
+    except (TypeError, ValueError, RecursionError) as e:
+        raise ExpressionError(f"a value cannot be printed ({type(e).__name__})") from None
 
 
 def render_text(value: Any, ctx: dict[str, Any]) -> str:
@@ -591,4 +719,4 @@ def render_text(value: Any, ctx: dict[str, Any]) -> str:
     Returns:
         The text.
     """
-    return _string(render(value, ctx))
+    return printed(render(value, ctx))

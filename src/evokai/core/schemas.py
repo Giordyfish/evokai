@@ -3,8 +3,9 @@
 A schema can ask for more than a comparison. ``$ref`` may name any address, which ``jsonschema``
 fetches by itself; ``pattern`` may take Python's ``re`` minutes on a few characters, holding the
 whole process; references may call each other until nothing is left. Here nothing is ever fetched,
-only references inside the schema itself are followed, patterns run on RE2 (whose time is linear in
-the text), and the schema of a remote server gets a fixed time to do its work.
+only references inside the schema itself are followed, patterns never run on ``re`` (see
+``evokai.core.linear``), and every schema gets a fixed time to do its work: a remote server's a
+short one, past which what costs too much is left out; an application's own a longer one.
 
 Every use of ``jsonschema`` on a schema that comes from outside the code goes through this module.
 """
@@ -13,26 +14,29 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any
 
 import attrs
-import re2
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError
 from jsonschema.validators import extend
 from referencing import Registry
 
+from evokai.core.linear import MAX_PATTERN as LINEAR_PATTERN
+from evokai.core.linear import Pattern, PatternError, compiled
 from evokai.core.util import TtlCache
 
 MAX_BYTES = 200_000
 """The longest remote schema that is looked at, as JSON."""
 SECONDS = 0.25
 """What the schema of a remote server may take."""
+OWN_SECONDS = 2.0
+"""What an application's own schema may take, on one value."""
 REMEMBERED = 600
 """Seconds a verdict on a remote schema is kept: a slow one costs its time once."""
 MAX_PATTERN = 1_000
@@ -54,62 +58,73 @@ class _Late(Exception):
     """The time is over."""
 
 
-_until: ContextVar[float | None] = ContextVar("evokai_schema_until", default=None)
-"""When the schema at work must have ended; None: it is one of an application's own."""
+_until: ContextVar[float] = ContextVar("evokai_schema_until")
+"""When the schema at work must have ended."""
+_remote: ContextVar[bool] = ContextVar("evokai_schema_remote", default=False)
+"""Whether the schema at work is a remote server's."""
 
 
 def _in_time() -> None:
-    until = _until.get()
-    if until is not None and time.monotonic() > until:
+    if time.monotonic() > _until.get():
         raise _Late
 
 
-def _options() -> re2.Options:
-    out = re2.Options()
-    out.log_errors = False
-    out.max_mem = 1 << 20
-    return out
+@contextmanager
+def _budget(seconds: float, *, remote: bool) -> Generator[None]:
+    until = _until.set(time.monotonic() + seconds)
+    whose = _remote.set(remote)
+    try:
+        yield
+    finally:
+        _remote.reset(whose)
+        _until.reset(until)
 
 
-_OPTIONS = _options()
 _verdicts: TtlCache[bytes, str] = TtlCache(max_items=5_000, ttl_seconds=REMEMBERED)
 """Why a remote schema is not used, by its hash; empty: it is."""
 
 
 @lru_cache(maxsize=512)
-def _compiled(pattern: str) -> Any:
-    """A pattern as RE2 runs it.
+def _compiled(pattern: str) -> Pattern | None:
+    """A pattern ready to run.
 
     Returns:
-        It, or None when RE2 cannot (a lookaround, a backreference, too large).
+        It, or None when it is not a regular expression.
     """
     try:
-        return re2.compile(pattern, _OPTIONS)
-    except (re2.error, UnicodeError):
+        return compiled(pattern)
+    except PatternError:
         return None
 
 
 def _matches(pattern: Any, text: str) -> bool | None:
     """Whether a pattern is found in a text.
 
-    An application's own pattern RE2 cannot run is run by ``re``, as every other pattern an
-    application writes; a remote server's is not run at all.
+    An application's own pattern RE2 cannot run gets a time limit, and past it the schema is not
+    applied; a remote server's is not run at all.
 
     Returns:
         The answer, or None when the pattern was not run.
+
+    Raises:
+        SchemaError: An application's own pattern takes too long.
     """
     _in_time()
     if not isinstance(pattern, str):
         return None
-    remote = _until.get() is not None
+    remote = _remote.get()
     if remote and (len(pattern) > MAX_PATTERN or len(text) > MAX_PATTERN_TEXT):
         return None
+    if len(pattern) > LINEAR_PATTERN:
+        raise SchemaError("a pattern of the schema is too long")
     found = _compiled(pattern)
+    if found is None or (remote and not found.linear):
+        return None
     try:
-        if found is not None:
-            return found.search(text) is not None
-        return None if remote else re.search(pattern, text) is not None
-    except (UnicodeError, re.error, re2.error):
+        return found.search(text)
+    except PatternError:
+        raise SchemaError("a pattern of the schema takes too long to run") from None
+    except UnicodeError:
         return None
 
 
@@ -170,6 +185,68 @@ def _not_run(*_: Any) -> Iterator[ValidationError]:
     yield from ()
 
 
+def _evaluated(validator: Any, instance: Any, schema: Any) -> set[str]:
+    """The names of an object that a schema looks at, those its valid parts look at included.
+
+    ``jsonschema`` has the same walk, but with every pattern on ``re``.
+
+    Returns:
+        The names.
+    """
+    _in_time()
+    if not isinstance(schema, dict):
+        return set()
+    out: set[str] = set()
+    for key in ("$ref", "$dynamicRef"):
+        if (ref := schema.get(key)) is not None:
+            there = validator._resolver.lookup(ref)
+            at = validator.evolve(schema=there.contents, _resolver=there.resolver)
+            out |= _evaluated(at, instance, there.contents)
+    out |= (schema.get("properties") or {}).keys() & instance.keys()
+    for pattern in schema.get("patternProperties") or {}:
+        out |= {name for name in instance if _matches(pattern, name)}
+
+    def fits(value: Any, part: Any) -> bool:
+        return next(iter(validator.descend(value, part)), None) is None
+
+    for key in ("additionalProperties", "unevaluatedProperties"):
+        if (part := schema.get(key)) is not None:
+            out |= {name for name, value in instance.items() if fits(value, part)}
+    for name, part in (schema.get("dependentSchemas") or {}).items():
+        if name in instance:
+            out |= _evaluated(validator, instance, part)
+    for key in ("allOf", "oneOf", "anyOf"):
+        for part in schema.get(key) or []:
+            if fits(instance, part):
+                out |= _evaluated(validator, instance, part)
+    if "if" in schema:
+        held = fits(instance, schema["if"])
+        if held:
+            out |= _evaluated(validator, instance, schema["if"])
+        branch = "then" if held else "else"
+        if branch in schema:
+            out |= _evaluated(validator, instance, schema[branch])
+    return out
+
+
+def _unevaluated(
+    validator: Any, wanted: Any, instance: Any, schema: Any
+) -> Iterator[ValidationError]:
+    if not validator.is_type(instance, "object"):
+        return
+    known = _evaluated(validator, instance, schema)
+    extra = [
+        name
+        for name, value in instance.items()
+        if name not in known
+        and next(iter(validator.descend(value, wanted, path=name)), None) is not None
+    ]
+    if extra:
+        names = ", ".join(repr(name) for name in sorted(extra))
+        be = "was" if len(extra) == 1 else "were"
+        yield ValidationError(f"Unevaluated properties are not allowed ({names} {be} unexpected)")
+
+
 def _timed(check: Callable[..., Any]) -> Callable[..., Iterator[ValidationError]]:
     def run(validator: Any, value: Any, instance: Any, schema: Any) -> Iterator[ValidationError]:
         _in_time()
@@ -186,6 +263,7 @@ _KEYWORDS: dict[str, Any] = {
     "patternProperties": _pattern_properties,
     "additionalProperties": _additional,
     "uniqueItems": _unique,
+    "unevaluatedProperties": _unevaluated,
 }
 
 
@@ -218,8 +296,13 @@ def _only_local(schema: Any) -> None:
         SchemaError: There is one.
     """
     todo: list[tuple[Any, bool]] = [(schema, False)]  # (value, whether its keys are names)
+    seen: set[tuple[int, bool]] = set()  # a part may be there many times, or hold itself
     while todo:
         part, names = todo.pop()
+        if isinstance(part, (list, dict)):
+            if (id(part), names) in seen:
+                continue
+            seen.add((id(part), names))
         if isinstance(part, list):
             todo += [(item, False) for item in part]
         elif isinstance(part, dict):
@@ -246,6 +329,8 @@ def _run(kind: Any, schema: Any, value: Any) -> list[ValidationError]:
         return list(kind(schema, registry=Registry()).iter_errors(value))
     except _Late:
         raise SchemaError("the schema takes too long to apply") from None
+    except SchemaError:
+        raise
     except Exception as e:
         # What a library says may hold a part of the schema or of the value.
         raise SchemaError(f"the schema cannot be applied ({type(e).__name__})") from None
@@ -266,7 +351,8 @@ def check(schema: Any) -> None:
 
     :class:`SchemaError` when it is not a valid schema, or refers to another document.
     """
-    _well_formed(_OWN, schema)
+    with _budget(OWN_SECONDS, remote=False):
+        _well_formed(_OWN, schema)
 
 
 def errors(schema: dict[str, Any], value: Any) -> list[ValidationError]:
@@ -274,10 +360,11 @@ def errors(schema: dict[str, Any], value: Any) -> list[ValidationError]:
 
     Returns:
         The errors, by their place in the value. :class:`SchemaError` when the schema
-        cannot be applied.
+        cannot be applied, or takes too long.
     """
     _only_local(schema)
-    return _sorted(_run(_OWN, schema, value))
+    with _budget(OWN_SECONDS, remote=False):
+        return _sorted(_run(_OWN, schema, value))
 
 
 def remote_errors(schema: Any, value: Any) -> list[ValidationError]:
@@ -295,11 +382,8 @@ def remote_errors(schema: Any, value: Any) -> list[ValidationError]:
         cannot be used (see :func:`check_remote`).
     """
     check_remote(schema)
-    token = _until.set(time.monotonic() + SECONDS)
-    try:
+    with _budget(SECONDS, remote=True):
         return _sorted(_run(_REMOTE, schema, value))
-    finally:
-        _until.reset(token)
 
 
 def check_remote(schema: Any) -> None:
@@ -317,14 +401,12 @@ def check_remote(schema: Any) -> None:
     key = hashlib.sha256(text).digest()
     why = _verdicts.get(key)
     if why is None:
-        token = _until.set(time.monotonic() + SECONDS)
         try:
-            _well_formed(_REMOTE, schema)
+            with _budget(SECONDS, remote=True):
+                _well_formed(_REMOTE, schema)
             why = ""
         except SchemaError as e:
             why = str(e)
-        finally:
-            _until.reset(token)
         _verdicts.set(key, why)
     if why:
         raise SchemaError(why)
