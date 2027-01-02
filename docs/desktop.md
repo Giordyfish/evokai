@@ -371,7 +371,7 @@ It is a choice of its own: it holds whatever you chose for messages, and for *Un
 rules hold instead.
 
 - **A file Evokai cannot read goes only with your yes**, and so does one with pictures, scanned pages, pages whose words are
-  only drawn, or other files inside: the window says which. No answer means no. The yes is for that file, on that site, that
+  only drawn, earlier versions that cannot be read, or other files inside: the window says which. No answer means no. The yes is for that file, on that site, that
   time.
 - **A file the AI makes** has your values back when you download it, in the same formats. A value cut in two by the
   file's own layout may stay a placeholder, and so do the values in a preview the site draws somewhere else: Gemini shows a

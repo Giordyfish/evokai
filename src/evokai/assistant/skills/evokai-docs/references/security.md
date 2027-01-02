@@ -818,6 +818,8 @@ In a gateway the first two follow `input.unread`, in every message of the reques
 - **What is painted is gone**: a painted copy is a new file, without the metadata, the comments, the colour profile or the
   points beneath. A picture with see-through points is sent on white, as it was read. A phone's photo with more pictures
   behind it (MPO: a depth map, a second lens) is sent as a new file with the first one only.
+- **What a picture says of itself does not go**: one with nothing to cover keeps its points, and loses the place, the
+  camera, the author, the comments and the small copy inside its file. A photo taken sideways is sent upright.
 - **Codes are covered by their shape**: one letter read wrong breaks the check digits of an IBAN or a tax code, so in a
   picture what looks like one is covered even when it does not add up.
 - **What is remembered** is where the findings are, not the text, in the memory of the process, so a picture is read once in a
