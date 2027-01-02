@@ -17,6 +17,7 @@ import html
 import io
 import re
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -36,7 +37,17 @@ from pypdf.generic import (
 )
 
 from evokai.guard import pdf_forms
-from evokai.guard.texts import Document, Unreadable, Values, counts, operations, removed, spread
+from evokai.guard.texts import (
+    TOKEN,
+    Document,
+    Unreadable,
+    Values,
+    counts,
+    operations,
+    removed,
+    spread,
+    whole_in,
+)
 
 MAX_PAGES = 2000
 _DAMAGED = (PyPdfError, KeyError, ValueError, TypeError, AttributeError, RecursionError)
@@ -44,9 +55,15 @@ _ONE = threading.Lock()
 """PDFium works on one document at a time: two threads in it end the program."""
 _WORDS = frozenset(
     "/Author /Title /Subject /Keywords /Contents /RC /V /DV /TU /URI /Alt /ActualText /E /T /F /UF "
-    "/Desc /Name /Reason /Location /ContactInfo /Opt".split()
+    "/Desc /Name /Reason /Location /ContactInfo /Opt /Subj /CA /AC /JS".split()
 )
 """Where a PDF keeps words outside its pages."""
+_LONG_WORDS = frozenset({"/V", "/DV", "/RC", "/JS"})
+"""The places where the words may be a stream instead."""
+_PRIVATE = ("/Metadata", "/PieceInfo", "/Thumb")
+"""The same page or the same facts a second time: for a program, or small. A file that changes is
+written without them."""
+_PLAYED = frozenset({"/Sound", "/Movie", "/Screen", "/RichMedia", "/3D"})
 _NOT_FACTS = frozenset({"/CreationDate", "/ModDate", "/Trapped"})
 """What a file says of itself in no words."""
 _FIXED, _SERIF, _ITALIC = 1, 2, 64
@@ -58,8 +75,17 @@ _RUN = 4
 """Letters in a row the PDF draws and does not name: fewer are signs, more are words."""
 _FEW, _LINES = 40, 400
 """A page with fewer letters than this and more lines than that may have its words drawn."""
-_REVISIONS = 3
+_REVISIONS = 30
 """Older versions of itself a file may keep, that are read."""
+_SECONDS = 30.0
+"""What reading them may take. Those left are said."""
+MAX_DRAWN = 2_000_000
+"""What the pages of a file may draw: letters, lines and pictures."""
+MAX_OPEN = 400_000_000
+"""What the streams of a file may hold, opened, when they are searched."""
+_ROWS, _ROW, _SHAPES = 3, 8, 60
+"""Words drawn as lines: shapes of the size of letters, this many on a row, on this many rows, and
+this many of them on the page. A logo has fewer."""
 
 
 @dataclass
@@ -106,7 +132,7 @@ def _rewritten(data: bytes, change: Callable[[list[str]], list[str]], values: Va
     if unseen:
         unread["page"] += unseen
     # They go only with the file as it is: a changed one is written again without them.
-    texts += _older(data, texts)
+    texts += _older(data, texts, unread)
     new = change(list(texts))
     if len(new) != len(texts):
         raise ValueError("a change keeps the number of the texts")
@@ -142,7 +168,8 @@ def _texts(data: bytes) -> tuple[list[str], int, Counter[str]]:
     try:
         if len(pdf) > MAX_PAGES:
             raise Unreadable("size")
-        pages = [_read(pdf[i], unread).text for i in range(len(pdf))]
+        drawn = Counter[str]()
+        pages = [_read(pdf[i], unread, drawn).text for i in range(len(pdf))]
     except pdfium.PdfiumError as e:
         raise Unreadable("damaged") from e
     finally:
@@ -182,7 +209,10 @@ def _flat(data: bytes) -> tuple[bytes, int]:
     """
     reader = _reader(data)
     try:
+        pdf_forms.bounded(reader)
         notes = pdf_forms.beside(reader)
+    except pdf_forms.TooMany as e:
+        raise Unreadable("size") from e
     except _DAMAGED as e:
         raise Unreadable("damaged") from e
     try:
@@ -197,36 +227,105 @@ def _flat(data: bytes) -> tuple[bytes, int]:
     return out.getvalue(), unseen
 
 
-def _older(data: bytes, texts: list[str]) -> list[str]:
+def _older(data: bytes, texts: list[str], unread: Counter[str]) -> list[str]:
     """What the older versions of a PDF, kept in it when it was changed, have and it has not.
+
+    Args:
+        data: The file.
+        texts: What the file has now.
+        unread: What was not read, to which what they hold is added: the versions that were not
+            read, and the pictures that are not in the file any more.
 
     Returns:
         Their lines.
     """
     ends = [m.end() for m in re.finditer(rb"%%EOF", data)][:-1]
+    if ends and b"/Linearized" in data[:1024]:
+        ends = ends[1:]  # the first part of a file made to be read while it arrives
     lines: dict[str, None] = {}
-    for end in ends[-_REVISIONS:]:
+    begun = time.thread_time()
+    for n, end in enumerate(reversed(ends)):
+        if n >= _REVISIONS or time.thread_time() - begun > _SECONDS:
+            unread["version"] += len(ends) - n
+            break
         try:
-            old, _, _ = _texts(data[:end])
-        except Unreadable:  # the first part of a file made to be read while it arrives
+            open_, unseen = _flat(data[:end])
+            old, _, more = _texts(open_)
+        except Unreadable:
+            unread["version"] += 1
             continue
+        more["page"] += unseen
+        unread |= more  # the most of each: what is still there is counted already
         lines |= dict.fromkeys(line for text in old for line in text.split("\n") if line.strip())
+    if not ends and (left := _left(data)):
+        unread["version"] += left
     now = {line for text in texts for line in text.split("\n")}
     return [line for line in lines if line not in now]
+
+
+def _left(data: bytes) -> int:
+    """Whether a file still has words that none of its pages calls.
+
+    Returns:
+        1 when it does.
+    """
+    reader = _reader(data)
+    try:
+        used: set[int] = set()
+        for _ in _holders(reader.trailer, used):
+            pass
+        numbers = {n for found in reader.xref.values() for n in found} | set(reader.xref_objStm)
+        room = MAX_OPEN
+        for number in numbers - used:
+            found = reader.get_object(number)
+            if not isinstance(found, StreamObject) or "/Subtype" in found or "/Type" in found:
+                continue
+            content = pdf_forms.opened(found)
+            room -= len(content)
+            if room < 0 or _SHOWN.search(content):
+                return 1
+    except _DAMAGED:
+        return 0  # nobody finds them either
+    return 0
+
+
+_SHOWN = re.compile(rb"[)>\]]\s{0,20}T[jJ](?![^\x00\s])")
+"""What writes words in a page."""
 
 
 # The pages
 
 
-def _read(page: Any, unread: Counter[str]) -> _Page:
+def _read(page: Any, unread: Counter[str], drawn: Counter[str] | None = None) -> _Page:
+    """Read a page.
+
+    Args:
+        page: The page.
+        unread: What was not read, which is added to.
+        drawn: What the pages before drew, which is added to.
+
+    Returns:
+        Its texts.
+
+    Raises:
+        Unreadable: The pages draw more than anybody reads.
+    """
+    drawn = Counter() if drawn is None else drawn
     words = page.get_textpage()
     read = _Page()
     area = max(1.0, page.get_width() * page.get_height())
     before: _Piece | None = None
     lines = 0
-    for found in page.get_objects(max_depth=8):
+    shapes: list[_Shape] = []
+    for found in page.get_objects(max_depth=pdf_forms.MAX_NESTED + 2):
+        drawn["all"] += 1
+        if drawn["all"] > MAX_DRAWN:
+            raise Unreadable("size")
         if found.type == raw.FPDF_PAGEOBJ_PATH:
-            lines += max(0, raw.FPDFPath_CountSegments(found.raw))
+            segments = max(0, raw.FPDFPath_CountSegments(found.raw))
+            lines += segments
+            if (shape := _shape(found, segments)) is not None:
+                shapes.append(shape)
         if found.type == raw.FPDF_PAGEOBJ_IMAGE:
             left, bottom, right, top = found.get_bounds()
             whole = (right - left) * (top - bottom) > _ALONE * area
@@ -243,11 +342,68 @@ def _read(page: Any, unread: Counter[str]) -> _Page:
                 read.pieces.append(_Piece(between))
         read.pieces.append(piece)
         before = piece
-    drawn = lines > _LINES and len(re.sub(r"\s", "", read.text)) < _FEW
-    if drawn or _unnamed(words):
+    few = lines > _LINES and len(re.sub(r"\s", "", read.text)) < _FEW
+    if few or _drawn_words(shapes, read.pieces) or _unnamed(words):
         unread["page"] += 1
     words.close()
     return read
+
+
+_Shape = tuple[float, float, float, float, int]
+"""Where a shape is, and how many letters it may be."""
+
+
+def _shape(found: Any, segments: int) -> _Shape | None:
+    """A path that may be a letter, or a line of them.
+
+    Returns:
+        Its place, or None when it is something else.
+    """
+    if segments < 6:
+        return None
+    fill, stroke = ctypes.c_int(), ctypes.c_int()
+    raw.FPDFPath_GetDrawMode(found.raw, fill, stroke)
+    if not fill.value:
+        return None
+    left, bottom, right, top = found.get_bounds()
+    high, wide = top - bottom, right - left
+    if not 2 < high < 30:
+        return None
+    if wide < 1.5 * high:
+        return left, bottom, right, top, 1
+    return (left, bottom, right, top, segments // 15) if segments >= 15 * _ROW else None
+
+
+def _drawn_words(shapes: list[_Shape], pieces: list[_Piece]) -> bool:
+    """Whether a page has lines of words drawn as shapes, whatever letters it has beside them.
+
+    The points of a chart are alike and the houses of a map are not in rows: here the shapes of a
+    row have different widths.
+
+    Returns:
+        True when it does.
+    """
+    if sum(s[4] for s in shapes) < _SHAPES:
+        return False
+    # Some programs put the letters over the shapes, for people to search and copy them.
+    said = {
+        (x, y)
+        for p in pieces
+        if p.object is not None and p.right - p.left < 5_000 and p.top - p.bottom < 500
+        for x in range(int(p.left // 8), int(p.right // 8) + 1)
+        for y in range(int(p.bottom // 8), int(p.top // 8) + 1)
+    }
+    rows: dict[int, list[_Shape]] = {}
+    for s in shapes:
+        if (int((s[0] + s[2]) // 16), int((s[1] + s[3]) // 16)) not in said:
+            rows.setdefault(round(s[1]), []).append(s)
+    letters = [
+        sum(s[4] for s in row)
+        for row in rows.values()
+        if len({round(s[2] - s[0], 1) for s in row}) >= _ROW / 2 or any(s[4] >= _ROW for s in row)
+    ]
+    full = [n for n in letters if n >= _ROW]
+    return len(full) >= _ROWS and sum(full) >= _SHAPES
 
 
 def _unnamed(words: Any) -> bool:
@@ -475,13 +631,17 @@ def _reader(data: bytes) -> pypdf.PdfReader:
     return reader
 
 
-def _holders(start: Any) -> Iterator[DictionaryObject]:
+def _holders(start: Any, seen: set[int] | None = None) -> Iterator[DictionaryObject]:
     """Every dictionary of the file that can be reached.
+
+    Args:
+        start: From where.
+        seen: The numbers of the objects, which are added to.
 
     Yields:
         Each once.
     """
-    seen: set[int] = set()
+    seen = set() if seen is None else seen
     left: list[Any] = [start]
     while left:
         at = left.pop()
@@ -506,6 +666,23 @@ def _word(value: Any) -> str | None:
     return None
 
 
+def _long_word(value: Any) -> str | None:
+    """The words of a field or a note when they are a stream.
+
+    Returns:
+        Them, or None when it is no stream.
+    """
+    if not isinstance(value, StreamObject):
+        return None
+    data = pdf_forms.opened(value)
+    if data.startswith((b"\xfe\xff", b"\xff\xfe")):
+        return data.decode("utf-16", "replace")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("latin-1")
+
+
 def _words(holder: DictionaryObject, facts: Any) -> Iterator[tuple[Any, Any, str]]:
     """The words a dictionary holds, also in its lists.
 
@@ -525,7 +702,9 @@ def _words(holder: DictionaryObject, facts: Any) -> Iterator[tuple[Any, Any, str
             it = it.get_object() if isinstance(it, IndirectObject) else it
             if isinstance(it, ArrayObject) and deep < 3:
                 left += [(it, i, v, deep + 1) for i, v in enumerate(it)]
-            elif (word := _word(it)) is not None:
+            elif (word := _word(it)) is not None or (
+                key in _LONG_WORDS and (word := _long_word(it)) is not None
+            ):
                 yield at, where, word
 
 
@@ -551,6 +730,12 @@ def _beside(reader: pypdf.PdfReader, unread: Counter[str]) -> list[str]:
         for holder in _holders(reader.trailer):
             if "/EF" in holder or "/XFA" in holder:
                 unread["file"] += 1
+            if _played(holder):
+                unread["media"] += 1
+            if "/PieceInfo" in holder:  # taken out as soon as anything changes, like the next
+                words, whole = _private(holder["/PieceInfo"])
+                texts |= dict.fromkeys(words)
+                unread["file"] += whole
             if "/Metadata" in holder:
                 # Taken out as soon as anything changes: see _said.
                 texts |= dict.fromkeys(_facts(holder["/Metadata"]))
@@ -558,6 +743,24 @@ def _beside(reader: pypdf.PdfReader, unread: Counter[str]) -> list[str]:
     except (PyPdfError, ValueError, TypeError, AttributeError, RecursionError) as e:
         raise Unreadable("damaged") from e
     return list(texts)
+
+
+def _played(holder: DictionaryObject) -> bool:
+    kind = holder.get("/Subtype")
+    return isinstance(kind, str) and kind in _PLAYED and "/Rect" in holder
+
+
+def _private(info: Any) -> tuple[list[str], bool]:
+    """What a program keeps of its own in a PDF: a drawing program, the whole document.
+
+    Returns:
+        Its words, and whether there is a stream, which only that program reads.
+    """
+    words, whole = [], False
+    for holder in _holders(info):
+        whole = whole or isinstance(holder, StreamObject)
+        words += [w for v in holder.values() if (w := _word(v)) and w.strip()]
+    return words, whole
 
 
 def _said(data: bytes, said: dict[str, str]) -> bytes:
@@ -570,12 +773,14 @@ def _said(data: bytes, said: dict[str, str]) -> bytes:
         Unreadable: The file is damaged.
     """
     try:
-        writer = pypdf.PdfWriter(clone_from=_reader(data))
+        reader = _reader(data)
+        for holder in _holders(reader.trailer):
+            for key in _PRIVATE:  # before the copy, which takes only what something still names
+                holder.pop(key, None)
+        writer = pypdf.PdfWriter(clone_from=reader)
         facts = writer._info.get_object() if writer._info is not None else None
         for root in (writer.root_object, facts):
             for holder in _holders(root):
-                # The same facts as the author and the title, a second time and in XML.
-                holder.pop("/Metadata", None)
                 for at, where, word in _words(holder, facts):
                     if said.get(word, word) != word:
                         at[where] = TextStringObject(said[word])
@@ -608,3 +813,70 @@ def _check(data: bytes, old: list[str], new: list[str], pages: int, values: Valu
     left, may = counts(everything, gone), counts(expected, gone)
     if any(left[w] > may[w] for w in gone):
         raise Unreadable("layout")
+    taken = {values.get(t, "") for t in set(TOKEN.findall("\n".join(new)))} if values else gone
+    said = "\n".join(now)
+    if (taken := {w for w in taken if len(w) >= _LONG and w not in said}) and _holds(data, taken):
+        raise Unreadable("layout")
+
+
+_LONG = 4
+
+
+def _holds(data: bytes, words: set[str]) -> bool:
+    """Look for words in every string and every stream of a file, wherever they may be.
+
+    Returns:
+        True when one is there.
+
+    Raises:
+        Unreadable: The file holds too much.
+    """
+    room = MAX_OPEN
+    try:
+        for holder in _holders(_reader(data).trailer):
+            said = [w for v in holder.values() for w in _strings(v)]
+            if isinstance(holder, StreamObject) and not _look(holder):
+                content = pdf_forms.opened(holder)
+                room -= len(content)
+                if room < 0:
+                    raise Unreadable("size")
+                # Letters of two bytes lose the empty one.
+                said.append(content.replace(b"\x00", b"").decode("latin-1"))
+                if not content.isascii():
+                    said.append(content.decode("utf-8", "replace"))
+            if whole_in("\n".join(said), words):
+                return True
+    except _DAMAGED as e:
+        raise e if isinstance(e, Unreadable) else Unreadable("damaged") from e
+    return False
+
+
+def _strings(value: Any) -> Iterator[str]:
+    """The strings of a value: itself, or those of a list that is written in its place.
+
+    Yields:
+        Each.
+    """
+    left = [value]
+    while left:
+        at = left.pop()
+        if isinstance(at, ArrayObject):
+            left.extend(v.get_object() if isinstance(v, IndirectObject) else v for v in at)
+            left = [v for v in left if isinstance(v, (ArrayObject, str, bytes))]
+        elif (word := _word(at)) is not None:
+            yield word
+
+
+def _look(stream: StreamObject) -> bool:
+    """Whether a stream is a picture, a font or the colors of one.
+
+    Returns:
+        True when it holds no words.
+    """
+    kind = stream.get("/Subtype")
+    return (
+        kind in {"/Image", "/Type1C", "/CIDFontType0C", "/OpenType"}
+        or "/Length1" in stream
+        or "/N" in stream
+        or stream.get("/Type") in {"/XRef", "/ObjStm"}
+    )

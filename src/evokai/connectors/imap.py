@@ -38,11 +38,27 @@ from evokai.connectors.mailbox import (
     digest,
     encode_ref,
 )
-from evokai.connectors.text import html_text
 from evokai.core import outbound
-from evokai.mailbox.imap import capabilities, fetch_new, fetch_raw, folder_arg, quoted, select
+from evokai.mailbox.imap import (
+    capabilities,
+    fetch_new,
+    fetch_raw,
+    folder_arg,
+    open_imap,
+    quoted,
+    select,
+)
 from evokai.mailbox.ledger import Entry
-from evokai.mailbox.message import OWN_HEADER, Inbound, one_line, parse, thread_reply
+from evokai.mailbox.message import (
+    OWN_HEADER,
+    Inbound,
+    body_text,
+    message_of,
+    one_line,
+    parse,
+    people,
+    thread_reply,
+)
 from evokai.mailbox.smtp import NotSent, SmtpOutbound, smtp_send
 from evokai.mcp.client import McpTool
 
@@ -87,13 +103,7 @@ def _body(msg: EmailMessage, limit: int) -> tuple[str, list[str]]:
         (text, attachment names).
     """
     attachments = [p.get_filename() or "attachment" for p in msg.iter_attachments()]
-    part = msg.get_body(preferencelist=("plain", "html"))
-    if part is None:
-        return "", attachments
-    text = part.get_content()
-    if part.get_content_type() == "text/html":
-        text = html_text(text)
-    return str(text)[:limit], attachments
+    return body_text(msg)[:limit], attachments
 
 
 def keyword(category: str) -> str:
@@ -125,8 +135,8 @@ def read_view(msg: EmailMessage, limit: int) -> dict[str, Any]:
     text, attachments = _body(msg, limit)
     return {
         "from": str(msg.get("From", "")),
-        "to": str(msg.get("To", "")),
-        "cc": str(msg.get("Cc", "")),
+        "to": people(msg, "To"),
+        "cc": people(msg, "Cc"),
         "subject": str(msg.get("Subject", "")),
         "date": str(msg.get("Date", "")),
         "text": text,
@@ -139,8 +149,7 @@ Factory = Callable[["ImapConfig"], Any]
 
 
 def _connect(cfg: ImapConfig) -> Any:
-    cls = imaplib.IMAP4_SSL if cfg.ssl else imaplib.IMAP4
-    conn = cls(cfg.host, cfg.port, timeout=cfg.timeout_seconds)
+    conn = open_imap(cfg.host, cfg.port, tls=cfg.ssl, timeout=cfg.timeout_seconds)
     user = cfg.username or secret(cfg.username_env, "IMAP connector")
     conn.login(user, secret(cfg.password_env, "IMAP connector"))
     return conn
@@ -252,7 +261,7 @@ class ImapConnector(MailboxConnector):
             raw = fetch_raw(conn, uid)
             if raw is None:
                 raise LookupError("no such message")
-            msg = email.message_from_bytes(raw, policy=email.policy.default)
+            msg = message_of(raw)
             return {
                 "uid": uid,
                 "ref": self._ref(folder, validity, uid, raw, str(msg.get("Message-ID", ""))),
@@ -281,7 +290,10 @@ class ImapConnector(MailboxConnector):
         for uid in (data[0] or b"").split()[-limit:][::-1]:
             _, parts = conn.uid("FETCH", uid, "(BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])")
             raw = next((p[1] for p in parts if isinstance(p, tuple)), b"")
-            h = email.message_from_bytes(raw, policy=email.policy.default)
+            try:
+                h = message_of(raw)
+            except ValueError:  # made to be slow: the others are still listed
+                h = EmailMessage()
             out.append({
                 "uid": uid.decode(),
                 "from": str(h.get("From", "")),

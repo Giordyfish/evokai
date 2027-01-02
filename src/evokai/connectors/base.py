@@ -10,20 +10,23 @@ confirmations). Every connector:
 - reads its secrets from environment variables named in the configuration (keys ending in
   ``_env``); a configuration that carries a secret in clear is refused, and so is a variable
   reserved to the deployment (``RESERVED_ENV_PREFIXES``) or, once the operator lists them in
-  ``EVOKAI_CONNECTOR_SECRET_ENVS``, one not on the list (the admin API requires the list);
+  ``EVOKAI_CONNECTOR_SECRET_ENVS``, one not on the list (the admin API requires the list). An
+  entry of the list may name the application and the server a variable is for (``Binding``);
 - limits what it reaches (tables, operations and hosts, folders) and how much it returns.
 """
 
 from __future__ import annotations
 
 import fnmatch
+import hashlib
+import hmac
 import json
 import logging
 import os
 import re
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, model_validator
@@ -137,18 +140,79 @@ def reserved_env(name: str) -> bool:
     return any(upper.startswith(p) for p in RESERVED_ENV_PREFIXES)
 
 
-def _listed(name: str, allow: list[str]) -> bool:
-    return any(fnmatch.fnmatchcase(name, pattern.strip()) for pattern in allow if pattern.strip())
+@dataclass(frozen=True)
+class Binding:
+    """An entry of ``EVOKAI_CONNECTOR_SECRET_ENVS``.
+
+    ``NAME``, ``NAME@application``, ``NAME:host`` or ``NAME@application:host``; the name and the
+    host may be patterns.
+
+    Without an application the variable is for all of them; without a host it may be sent to any
+    server a configuration names.
+    """
+
+    name: str
+    application: str | None = None
+    host: str | None = None
+
+    @classmethod
+    def of(cls, entry: str) -> Binding:
+        """Read an entry.
+
+        Returns:
+            It.
+        """
+        left, _, host = entry.strip().partition(":")
+        name, _, application = left.partition("@")
+        return cls(name.strip(), application.strip() or None, host.strip().lower() or None)
+
+    def names(self, name: str) -> bool:
+        """Whether it is about a variable.
+
+        Returns:
+            True when the name matches.
+        """
+        return bool(self.name) and fnmatch.fnmatchcase(name, self.name)
+
+    def serves(self, application: str | None, host: str | None) -> bool:
+        """Whether an application may send the variable to a server (None: not known, not asked).
+
+        Returns:
+            True when nothing in the entry says otherwise.
+        """
+        if self.application and application is not None and self.application != application:
+            return False
+        if self.host and host is not None:
+            return fnmatch.fnmatchcase(host.lower().rstrip("."), self.host)
+        return True
 
 
-def env_refusal(name: str, allow: list[str], *, listed_only: bool) -> str | None:
+def granted_to(name: str, allow: list[str], application: str) -> bool:
+    """Whether the operator lists a variable for one application by its name.
+
+    Returns:
+        True with an entry such as ``NAME@application``.
+    """
+    return any(b.names(name) and b.application == application for b in map(Binding.of, allow))
+
+
+def env_refusal(
+    name: str,
+    allow: list[str],
+    *,
+    listed_only: bool,
+    application: str | None = None,
+    host: str | None = None,
+) -> str | None:
     """Why a connector may not read an environment variable, if it may not.
 
     Args:
         name: The variable a configuration names.
-        allow: ``EVOKAI_CONNECTOR_SECRET_ENVS`` (names, or patterns such as ``CRM_*``).
+        allow: ``EVOKAI_CONNECTOR_SECRET_ENVS`` (``Binding``).
         listed_only: Refuse a name the list does not have even when the list is empty (a
             configuration saved through the admin API).
+        application: The slug of the application whose configuration it is, when known.
+        host: The server the value is sent to, when the configuration chooses it.
 
     Returns:
         The reason, or None when it may.
@@ -157,8 +221,13 @@ def env_refusal(name: str, allow: list[str], *, listed_only: bool) -> str | None
         return f"{name!r} is not an environment variable name"
     if reserved_env(name):
         return f"{name} is reserved to the deployment and never given to a connector"
-    if (allow or listed_only) and not _listed(name, allow):
+    if not allow and not listed_only:
+        return None
+    found = [b for b in map(Binding.of, allow) if b.names(name)]
+    if not found:
         return f"{name} is not in EVOKAI_CONNECTOR_SECRET_ENVS"
+    if not any(b.serves(application, host) for b in found):
+        return f"{name} is listed in EVOKAI_CONNECTOR_SECRET_ENVS for another application or server"
     return None
 
 
@@ -181,14 +250,24 @@ def env_names(config: Any) -> list[str]:
     return found
 
 
-def check_env_names(config: Any, allow: list[str], *, listed_only: bool) -> None:
+def check_env_names(
+    config: Any, allow: list[str], *, listed_only: bool, application: str | None = None
+) -> None:
     """Refuse a configuration that names an environment variable a connector may not read.
+
+    Args:
+        config: The configuration.
+        allow: ``EVOKAI_CONNECTOR_SECRET_ENVS``.
+        listed_only: As ``env_refusal``.
+        application: The slug of the application it belongs to, when known.
 
     Raises:
         BadRequest: With every refused name and why (``connector_env``).
     """
     problems = [
-        r for n in env_names(config) if (r := env_refusal(n, allow, listed_only=listed_only))
+        r
+        for n in env_names(config)
+        if (r := env_refusal(n, allow, listed_only=listed_only, application=application))
     ]
     if problems:
         raise BadRequest(
@@ -223,6 +302,19 @@ def secret(name: str | None, what: str) -> str:
             extra={"env": name, "hint": "list it in EVOKAI_CONNECTOR_SECRET_ENVS"},
         )
     return value
+
+
+_DIGEST_KEY = os.urandom(32)
+
+
+def digest(*parts: str) -> str:
+    """A key for something remembered that only who holds all its parts may have again.
+
+    Returns:
+        A keyed hash (the key is the process's own).
+    """
+    text = json.dumps(parts).encode()
+    return hmac.new(_DIGEST_KEY, text, hashlib.sha256).hexdigest()
 
 
 class ConnectorConfig(BaseModel):

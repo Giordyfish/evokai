@@ -19,6 +19,7 @@ import io
 import json
 import re
 import secrets
+import time
 import zipfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
@@ -43,6 +44,7 @@ _MAGIC = {
     b"MM\x00*": "tif",
     b"{\\rtf": "rtf",
 }
+_PHOTOS = frozenset({b"heic", b"heix", b"hevc", b"mif1", b"msf1", b"avif", b"avis"})
 IMAGES = frozenset("png jpg jpeg gif bmp tif tiff webp heic heif avif svg".split())
 _NAMES = ("file_name", "filename", "fileName", "FileName", "name", "title")
 _TYPES = ("mime_type", "mimeType", "fileMimeType", "media_type", "contentType", "content_type")
@@ -106,7 +108,7 @@ class File:
             found = "bmp"
         if self.data[:4] == b"RIFF" and self.data[8:12] == b"WEBP":
             found = "webp"
-        if self.data[4:12] in {b"ftypheic", b"ftypmif1", b"ftypavif"}:
+        if self.data[4:8] == b"ftyp" and self.data[8:12] in _PHOTOS:
             found = "heic"
         if found == "zip" and (said in documents.ARCHIVES or not said):
             found = said
@@ -388,9 +390,15 @@ def too_long(req: Request, length: int, told: Announced) -> File | None:
     if not _alone(req, kind):
         return None
     name = _said(req.header("content-disposition")) or told.find(length, kind_of(kind))[0]
-    # The site tries again by itself: the same address is the same file.
-    session = f"{req.host}{req.path}?{req.header('x-goog-upload-offset')} {length}"
+    # The site tries again by itself: the same address is the same file, for a while. Gemini has
+    # one address for every file, and two scans of the same size are as long as each other.
+    now = int(time.monotonic() // _AGAIN)
+    session = f"{req.host}{req.path}?{req.header('x-goog-upload-offset')} {length} {now} {name}"
     return File(name, b"", False, kind_of(kind), session, long_for=length)
+
+
+_AGAIN = 600
+"""Seconds a yes for a file nobody can read holds for the same one."""
 
 
 def _alone(req: Request, kind: str) -> bool:
@@ -716,14 +724,16 @@ def _inside(holder: Any, key: Any, value: str) -> tuple[File, str] | None:
     name = beside[named] if (named := _named(holder)) else ""
     kind = documents.extension(name)
     # A short text is a key or an id, unless a file's name is beside it and it is called a file.
-    words = kind in documents.TEXTS and str(key).lower() in _HOLD
-    if not value or len(value) < (4 if words else _SMALL * 4 // 3):
+    held = bool(name) and str(key).lower() in _HOLD
+    words = held and kind in documents.TEXTS
+    long = len(value) >= _SMALL * 4 // 3
+    if not value or not (long or (words and len(value) >= 4)):
         return None
     try:
         # A look at its beginning first: a message may hold many long texts.
-        start = base64.b64decode(re.sub(r"\s+", "", value[:120])[:64].translate(_SAFE) + "==")
-        known = start.startswith(tuple(_MAGIC)) or start[:4] == b"RIFF" or b"%PDF-" in start
-        if not (known or head or words):
+        start = re.sub(r"\s+", "", value[:1500])[:1400].translate(_SAFE).rstrip("=")
+        known = bool(File("", base64.b64decode(start[: len(start) // 4 * 4])).kind)
+        if not (known or head or held):
             return None
         data = _bytes(value)
     except (binascii.Error, ValueError):
@@ -731,12 +741,31 @@ def _inside(holder: Any, key: Any, value: str) -> tuple[File, str] | None:
         if not head:
             return None
         return File(name, b"\x00" + value.encode("utf-8", "replace")), head
-    if words and not known and not head and not documents.words(data):
+    if words and not (known or head or documents.words(data) or _encoded(value, data)):
         return None
     safe = "-" in value or "_" in value
     file = File(name, data, kind=_KINDS.get(_said_kind(beside, head), ""), safe=safe)
     file.raw = value if _coded(file).decode() != value else ""
     return file, head
+
+
+_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _encoded(value: str, data: bytes) -> bool:
+    """Whether a text that is not UTF-8 once opened is a file, and not words that look like base64.
+
+    The letters of plain words open to bytes that no text has. A file in an older encoding has
+    none, and one of two bytes a letter starts with its mark or is long.
+
+    Returns:
+        True for a file.
+    """
+    if data.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
+        return True
+    if _CONTROL.search(data):
+        return len(value) >= _SMALL * 4 // 3 and not re.search(r"\S[ \t]\S", value)
+    return len(value) >= 16 or value.endswith("=")
 
 
 _SAFE = str.maketrans("-_", "+/")

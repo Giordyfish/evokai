@@ -190,6 +190,10 @@ A document without access groups is found by every session of the application (w
 chunks of documents the caller may read are ever searched, so a restricted document never reaches the model, the
 citations or the usage of a caller outside its groups.
 
+A source of a base (an address, a connector) may have groups of its own. They go to every document it brings, also to
+those already there when the groups of the source change. A document whose groups somebody set by hand keeps them, and a
+sync never opens one. Saving a base without the `access` of a source leaves it as it was.
+
 ## Agents
 
 ```yaml

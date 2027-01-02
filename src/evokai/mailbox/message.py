@@ -25,6 +25,22 @@ BULK = {"bulk", "junk", "list", "auto_reply"}
 OWN_HEADER = "X-Evokai-Channel"
 UNNAMED = "none"
 """``authenticated_by`` entry for a server whose Authentication-Results names no authserv-id."""
+MAX_HEADERS = 256_000
+"""The longest heading of a message or of one of its parts, in characters."""
+MAX_FIELD = 16_000
+"""The longest header read whole (the library's own reader slows down with the square of it)."""
+MAX_STRUCTURED = 4_000
+"""The same for the sender and for what describes a part, which are slower still."""
+MAX_WORK = 200_000_000
+"""The squares of the headers that describe the parts, all together."""
+MAX_PARTS = 1_000
+READ_WHOLE = {
+    "from": MAX_STRUCTURED,
+    **dict.fromkeys(("subject", "date", "message-id", "in-reply-to", "references"), MAX_FIELD),
+}
+_PART_HEADER = re.compile(rb"^content-[a-z-]{1,40}:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*", re.I | re.M)
+NO_POLICY = {"none", "bestguesspass", "temperror", "permerror"}
+"""DMARC results that say nothing of the message: the domain has no policy, or none was read."""
 
 
 @dataclass
@@ -56,10 +72,59 @@ def _ids(value: str | None) -> list[str]:
     return re.findall(r"<[^<>\s]+>", value or "")
 
 
+def _written(msg: EmailMessage, *names: str) -> list[str]:
+    """Headers as they were written, each on one line: no encoded word is decoded.
+
+    Returns:
+        Their values, in order.
+    """
+    wanted = {n.lower() for n in names}
+    return [re.sub(r"[\r\n]+", " ", str(v)) for k, v in msg.raw_items() if str(k).lower() in wanted]
+
+
 def _addresses(msg: EmailMessage, *headers: str) -> list[str]:
-    values = [str(v) for h in headers for v in msg.get_all(h) or []]
-    found = [a.lower() for _, a in email.utils.getaddresses(values) if "@" in a]
+    found = [a.lower() for _, a in email.utils.getaddresses(_written(msg, *headers)) if "@" in a]
     return list(dict.fromkeys(found))
+
+
+def people(msg: EmailMessage, header: str) -> str:
+    """A list of people as it is shown: a very long one is shown as it was written, and cut.
+
+    Returns:
+        The text.
+    """
+    raw = ", ".join(_written(msg, header))
+    return raw[:MAX_FIELD] if len(raw) > MAX_FIELD else str(msg.get(header, ""))
+
+
+def message_of(data: bytes) -> EmailMessage:
+    """A raw message, refused when it is made to be slow to read.
+
+    Returns:
+        It.
+
+    Raises:
+        ValueError: Headers too long, or too many parts.
+    """
+    work = 0
+    for found in _PART_HEADER.finditer(data):  # the library reads these while it parses
+        size = found.end() - found.start()
+        work += size * size
+        if size > MAX_STRUCTURED or work > MAX_WORK:
+            raise ValueError("the message's headers are too long")
+    msg = email.message_from_bytes(data, policy=email.policy.default)
+    assert isinstance(msg, EmailMessage)  # ruff: ignore[assert] (policy.default builds one)
+    for i, part in enumerate(msg.walk()):
+        if i >= MAX_PARTS:
+            raise ValueError("the message has too many parts")
+        total = 0
+        for name, value in part.raw_items():
+            size = len(str(value))
+            total += size
+            # Lists of people are read by a linear reader, and the others are not read at all.
+            if total > MAX_HEADERS or size > READ_WHOLE.get(str(name).lower(), MAX_HEADERS):
+                raise ValueError("the message's headers are too long")
+    return msg
 
 
 def _date(msg: EmailMessage) -> str:
@@ -90,21 +155,33 @@ def body_text(msg: EmailMessage) -> str:
     part = msg.get_body(preferencelist=("plain", "html"))
     if part is None:
         return ""
-    text = str(part.get_content())
+    try:
+        text = str(part.get_content())
+    except (LookupError, ValueError):  # a charset nobody knows
+        data = part.get_payload(decode=True)
+        text = data.decode("utf-8", "replace") if isinstance(data, bytes) else ""
     return html_text(text) if part.get_content_type() == "text/html" else text
 
 
 def parse(data: bytes, max_chars: int) -> Inbound:
-    """Read a raw message.
+    """Read a raw message (a long one takes time: use a thread).
 
     Returns:
         The message.
 
     Raises:
-        ValueError: Not a message (no sender).
+        ValueError: Not a message (no sender), or one that cannot be read.
     """
-    msg = email.message_from_bytes(data, policy=email.policy.default)
-    assert isinstance(msg, EmailMessage)  # ruff: ignore[assert] (policy.default builds one)
+    try:
+        return _parse(data, max_chars)
+    except ValueError:
+        raise
+    except Exception as e:  # whatever the library trips on: anybody can write to a mailbox
+        raise ValueError(f"the message cannot be read ({type(e).__name__})") from e
+
+
+def _parse(data: bytes, max_chars: int) -> Inbound:
+    msg = message_of(data)
     name, addr = email.utils.parseaddr(str(msg.get("From", "")))
     if not addr or "@" not in addr:
         raise ValueError("the message has no sender")
@@ -151,14 +228,84 @@ def _aligned(domain: str, sender_domain: str) -> bool:
     return bool(d) and (d == s or s.endswith("." + d) or d.endswith("." + s))
 
 
+def _results(header: str) -> list[list[str]]:
+    """An ``Authentication-Results`` header in its parts, and each part in words (RFC 8601).
+
+    Comments go, and what is between quotes becomes one mark: a sender writes their address as
+    they like, and the receiving server copies it here.
+
+    Returns:
+        The words of each part, or nothing when a quote or a comment never closes.
+    """
+    parts: list[list[str]] = [[]]
+    word, depth, quote, skip = "", 0, False, False
+    for ch in header:
+        if skip:
+            skip = False
+        elif ch == "\\" and (quote or depth):
+            skip = True
+        elif quote:
+            quote = ch != '"'
+        elif ch == "(":
+            # A comment inside a word joins nothing: the mark makes the word no domain.
+            word += "\0" if word and not depth else ""
+            depth += 1
+        elif depth:
+            depth -= ch == ")"
+        elif ch == '"':
+            quote, word = True, word + "\1"
+        elif ch == ";" or ch.isspace():
+            if word:
+                parts[-1].append(word.rstrip("\0"))
+            word = ""
+            if ch == ";":
+                parts.append([])
+        else:
+            word += ch
+    if quote or depth:
+        return []
+    if word:
+        parts[-1].append(word.rstrip("\0"))
+    return parts
+
+
+_DOMAIN = re.compile(r"[\w.-]{1,255}")
+
+
+def _props(words: list[str]) -> dict[str, str] | None:
+    """What a result says of itself (``header.d=...``).
+
+    Returns:
+        Names and values, lower case; None for a result that is not plainly written.
+    """
+    out: dict[str, str] = {}
+    for w in words:
+        name, sep, value = w.lower().partition("=")
+        if not sep or name in out:
+            return None
+        out[name] = value
+    return out
+
+
+def _domain(value: str) -> str:
+    """The domain of a property's value (after the ``@``, if it has one).
+
+    Returns:
+        It, or nothing when it is not a domain.
+    """
+    domain = value.rpartition("@")[2]
+    return domain if _DOMAIN.fullmatch(domain) else ""
+
+
 def authenticated(msg: EmailMessage | None, sender: str, servers: list[str]) -> bool:
     """Whether a trusted server reported the message as authentic for its From address.
 
     The topmost ``Authentication-Results`` header (RFC 8601) whose authserv-id is one of
     ``servers`` is read (``none`` stands for a server that writes no authserv-id): the receiving
     server adds it above what the message carried, and removes headers that claim its own id. It
-    must say ``dmarc=pass``, or ``dkim=pass`` with ``header.d`` (or ``header.i``) aligned to the
-    From domain, or ``spf=pass`` with ``smtp.mailfrom`` aligned.
+    must say ``dmarc=pass`` with ``header.from`` the From domain, or ``dkim=pass`` with
+    ``header.d`` (or ``header.i``) aligned to it, or ``spf=pass`` with ``smtp.mailfrom`` aligned.
+    A DMARC that failed is the last word.
 
     Returns:
         True when it passed.
@@ -167,34 +314,38 @@ def authenticated(msg: EmailMessage | None, sender: str, servers: list[str]) -> 
         return False
     trusted = {x.lower() for x in servers}
     domain = sender.rpartition("@")[2].lower()
-    for header in msg.get_all("Authentication-Results") or []:
-        text = re.sub(r"\([^()]*\)", " ", str(header))
-        first, _, rest = text.partition(";")
-        server = (first.split() or [""])[0].lower()
+    for header in _written(msg, "Authentication-Results"):
+        parts = _results(header)
+        first = parts[0] if parts else []
+        server = first[0].lower() if first else ""
         if "=" in server:
             # No authserv-id: the header starts with a result (Exchange Online writes it so).
-            server, rest = UNNAMED, text
+            server = UNNAMED
+        else:
+            parts = parts[1:]
         if server not in trusted:
             continue
-        for result in rest.split(";"):
-            words = result.split()
-            if not words or "=" not in words[0]:
+        passed, refused = False, False
+        for words in parts:
+            method, sep, value = words[0].lower().partition("=") if words else ("", "", "")
+            if not sep:
                 continue
-            method, _, value = words[0].lower().partition("=")
-            if value != "pass":
+            if method == "dmarc" and value != "pass":
+                refused = refused or value not in NO_POLICY
+            props = _props(words[1:])
+            if value != "pass" or props is None:
                 continue
-            props = dict(w.lower().split("=", 1) for w in words[1:] if "=" in w)
             if method == "dmarc":
-                return _aligned(props.get("header.from", domain), domain)
-            if method == "dkim":
-                signer = props.get("header.d") or props.get("header.i", "").rpartition("@")[2]
-                if signer and _aligned(signer, domain):
-                    return True
-            if method == "spf":
-                mailfrom = props.get("smtp.mailfrom", "").rpartition("@")[2]
-                if mailfrom and _aligned(mailfrom, domain):
-                    return True
-        return False
+                by = _domain(props.get("header.from", ""))
+                refused = refused or (bool(props.get("header.from")) and not _aligned(by, domain))
+            elif method == "dkim":
+                by = _domain(props.get("header.d") or props.get("header.i", ""))
+            elif method == "spf":
+                by = _domain(props.get("smtp.mailfrom", ""))
+            else:
+                continue
+            passed = passed or _aligned(by, domain)
+        return passed and not refused
     return False
 
 

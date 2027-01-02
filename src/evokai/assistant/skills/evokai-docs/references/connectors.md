@@ -81,6 +81,10 @@ A connector's configuration names environment variables; the operator decides wh
   configuration saved through the admin API (the console, `PUT /v1/admin/mcp-servers/{name}`) may name only listed
   variables, and with an empty list none. Once the list is set, a connector reads nothing else at run time either,
   whichever way its configuration was saved.
+- **An entry can say who it is for**: `SHOP_DB_DSN@shop` is given to the application with the slug `shop` only, and
+  `SHOP_MAIL_PASSWORD@shop:imap.shop.example` only to that application and, in an
+  [e-mail channel](../channels/README.md#secrets), only for that server. An entry without `@` is for every
+  application: with several of them, name the application.
 - **Reserved variables are never given**, whatever the list says: Evokai's own settings and keys (`EVOKAI_*`), cloud
   credentials (`AWS_*`, `AZURE_*`, `ARM_*`, `MSI_*`, `IDENTITY_*`, `ECS_*`, `GOOGLE_APPLICATION_CREDENTIALS`), model
   and speech providers' keys (`OPENAI_*`, `ANTHROPIC_*`, `GEMINI_*`, `MISTRAL_*`, `HF_*`, `ELEVENLABS_*`, ...),

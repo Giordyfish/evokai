@@ -21,7 +21,12 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field, model_validator
 
-from evokai.knowledge.extract import Block, Extracted
+from evokai.knowledge.extract import Block, Extracted, Unreadable
+
+MAX_CHUNKS = 50_000
+"""The most passages of one document."""
+MAX_TEXT = 200_000_000
+"""The most characters of all its passages, headers repeated."""
 
 SEP = "\n\n"
 
@@ -121,10 +126,11 @@ class Chunker:
         """The document's passages, in order.
 
         Returns:
-            Chunks.
+            Chunks (``Unreadable``: more of them than a document may have).
         """
         self.text = doc.text()
         self.out: list[Chunk] = []
+        self.size = 0
         self.stack: list[tuple[int, str]] = []
         self.buf: list[_Span] = []
         self.last: Chunk | None = None
@@ -173,6 +179,9 @@ class Chunker:
             kind=kind,
         )
         self.out.append(chunk)
+        self.size += len(chunk.text)
+        if len(self.out) > MAX_CHUNKS or self.size > MAX_TEXT:
+            raise Unreadable("the document is too long: cut it into several")
         self.last = chunk if kind == "text" else None
 
     def _overlap_start(self, start: int) -> int:
@@ -248,10 +257,17 @@ class Chunker:
         rows = text.split("\n")
         header, body = rows[0], rows[1:]
         part: list[str] = []
+        size = 0
         offset = span.start + len(header) + 1
+        if len(header) > self.s.max_chars // 2:
+            # Repeated with every passage: one as long as them is a passage too, and its start
+            # stands for it in the others.
+            for a, b in _cut(header, span.start, self.s.max_chars):
+                self._emit(a, b, "table", [span.block.page])
+            header = header[: self.s.max_chars // 2].rstrip() + "…"
         part_start = offset
         for row in body:
-            if part and len(header) + sum(len(r) + 1 for r in part) + len(row) > self.s.max_chars:
+            if part and len(header) + size + len(row) > self.s.max_chars:
                 self._emit(
                     part_start,
                     offset - 1,
@@ -259,8 +275,9 @@ class Chunker:
                     [span.block.page],
                     text="\n".join([header, *part]),
                 )
-                part, part_start = [], offset
+                part, part_start, size = [], offset, 0
             part.append(row)
+            size += len(row) + 1
             offset += len(row) + 1
         if part:
             self._emit(

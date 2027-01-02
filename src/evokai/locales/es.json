@@ -100,6 +100,7 @@
     "channel.cancelled": "Cancelado.",
     "channel.connect": "Conectar {provider}",
     "channel.connectText": "Para hacerlo necesito acceso a tu cuenta de {provider}. Conéctala y vuelve a pedírmelo.",
+    "channel.connectPrivately": "Para hacerlo necesito acceso a tu cuenta de {provider}. Escríbeme en un chat privado y pídemelo allí: el enlace para conectarla es solo para ti.",
     "channel.connected": "{provider} está conectado. Ya puedes volver a pedírmelo.",
     "channel.unknownUser": "No puedo responderte aquí: tu cuenta no está habilitada para este asistente.",
     "channel.tooMany": "Demasiados mensajes en poco tiempo. Inténtalo más tarde.",

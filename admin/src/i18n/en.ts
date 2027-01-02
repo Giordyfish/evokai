@@ -1741,6 +1741,7 @@ export const en = {
   'kb.linkHint': 'Your address of a document, for example with {documentId} and {page}. Empty: a signed link to the file, valid for a few minutes.',
   'kb.retention': 'Delete documents not updated for (days)',
   'kb.retentionHint': 'Empty: documents are kept.',
+  'kb.sourceGroups': 'Only these groups read what {name} brings: {groups}',
   'kb.sourcesTitle': 'Sources to sync',
   'kb.urls': 'Addresses',
   'kb.urlsHint': 'One per line, on these domains: {domains}.',

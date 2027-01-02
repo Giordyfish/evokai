@@ -1211,7 +1211,13 @@ async def put_mcp(
         validate_connector(body.connector, body.config)
         # Through the API a connector names only the variables the operator listed, and never
         # reads a file: the operator's config file is where a document path may come from.
-        check_env_names(body.config, svc.settings.connector_secret_envs, listed_only=True)
+        app = await svc.store.applications.get(a.application_id)
+        check_env_names(
+            body.config,
+            svc.settings.connector_secret_envs,
+            listed_only=True,
+            application=app.slug if app else "",
+        )
         if (body.config or {}).get("spec_file"):
             raise BadRequest(
                 "spec_file is only for the operator's config file: give spec_url or spec.",

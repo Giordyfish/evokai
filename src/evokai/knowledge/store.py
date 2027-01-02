@@ -48,6 +48,38 @@ class Hit:
     score: float
 
 
+def same_source(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether two entries of a base's sources are the same address, or the same connector.
+
+    Returns:
+        True when they are.
+    """
+    return all(a.get(k) == b.get(k) for k in ("kind", "url", "server"))
+
+
+def carried(
+    sources: list[dict[str, Any]], before: list[dict[str, Any]] | None
+) -> list[dict[str, Any]]:
+    """A base's new sources, each with the groups its documents got from it until now.
+
+    ``applied`` is the service's own note: the next sync tells by it the documents that have the
+    source's groups from those somebody gave others.
+
+    Returns:
+        The sources.
+    """
+    out = []
+    for src in sources:
+        new = {k: v for k, v in src.items() if k != "applied"}
+        old = next((x for x in before or [] if same_source(x, new)), None)
+        if old is not None and "applied" in old:
+            new["applied"] = old["applied"]
+        elif old is not None and (old.get("access") or []) != (new.get("access") or []):
+            new["applied"] = list(old.get("access") or [])
+        out.append(new)
+    return out
+
+
 def _words(text: str) -> list[str]:
     text = unicodedata.normalize("NFKD", text.lower())
     text = "".join(c for c in text if not unicodedata.combining(c))
@@ -412,11 +444,19 @@ class KnowledgeRepository:
                 row = b(id=new_id(), application_id=application_id, name=name, **fields)
                 s.add(row)
             else:
+                if "sources" in fields:
+                    fields["sources"] = carried(fields["sources"], row.sources)
                 for k, v in fields.items():
                     setattr(row, k, v)
                 row.updated_at = utcnow()
             await s.flush()
             return row
+
+    async def set_sources(self, kb_id: str, sources: list[dict[str, Any]]) -> None:
+        """Keep what a sync notes on a base's sources."""
+        b = m.KnowledgeBase
+        async with self.db.session() as s:
+            await s.execute(sa.update(b).where(b.id == kb_id).values(sources=sources))
 
     async def delete_base(self, kb: m.KnowledgeBase) -> None:
         """Delete a base with its documents, files and passages."""
@@ -516,6 +556,35 @@ class KnowledgeRepository:
                     )
                 )
 
+    async def update_document(
+        self, document_id: str, data: bytes | None = None, **fields: Any
+    ) -> bool:
+        """Change some columns of a document, and replace its file when data is given.
+
+        Only what is named is written: what somebody changed meanwhile (its groups) stays, and a
+        document deleted meanwhile does not come back.
+
+        Returns:
+            False when the document is gone.
+        """
+        d = m.KnowledgeDocument
+        async with self.db.session() as s:
+            found = await s.execute(
+                sa
+                .update(d)
+                .where(d.id == document_id)
+                .values(updated_at=utcnow(), **fields)
+                .returning(d.application_id)
+            )
+            application_id = found.scalar_one_or_none()
+            if application_id is None:
+                return False
+            if data is not None:
+                f = m.KnowledgeFile
+                await s.execute(sa.delete(f).where(f.document_id == document_id))
+                s.add(f(document_id=document_id, application_id=application_id, data=data))
+            return True
+
     async def set_status(
         self, document_id: str, status: str, reason: str | None = None, **fields: Any
     ) -> None:
@@ -557,10 +626,13 @@ class KnowledgeRepository:
         chunks: list[Chunk],
         vectors: list[list[float]],
         **fields: Any,
-    ) -> None:
+    ) -> bool:
         """Swap a document's passages for new ones and mark it ready, in one transaction.
 
         A failure leaves the previous passages in place.
+
+        Returns:
+            False when the document was deleted meanwhile: nothing is written.
         """
         index = await self.index()
         rows = [
@@ -585,11 +657,7 @@ class KnowledgeRepository:
         ]
         d = m.KnowledgeDocument
         async with self.db.session() as s:
-            await s.execute(
-                sa.delete(m.KnowledgeChunk).where(m.KnowledgeChunk.document_id == doc.id)
-            )
-            await index.write(s, rows, vectors, kb.language)
-            await s.execute(
+            found = await s.execute(
                 sa
                 .update(d)
                 .where(d.id == doc.id)
@@ -601,7 +669,15 @@ class KnowledgeRepository:
                     ingested_at=utcnow(),
                     **fields,
                 )
+                .returning(d.id)
             )
+            if found.scalar_one_or_none() is None:
+                return False
+            await s.execute(
+                sa.delete(m.KnowledgeChunk).where(m.KnowledgeChunk.document_id == doc.id)
+            )
+            await index.write(s, rows, vectors, kb.language)
+            return True
 
     async def delete_document(self, doc: m.KnowledgeDocument) -> None:
         """Delete a document with its file and passages."""

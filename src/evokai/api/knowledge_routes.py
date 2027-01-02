@@ -23,7 +23,7 @@ from evokai.identity.models import AppPrincipal
 from evokai.knowledge.chunking import ChunkSettings
 from evokai.knowledge.search import RetrievalSettings
 from evokai.knowledge.service import DOC_CONNECTORS, Found
-from evokai.knowledge.store import LANGUAGES
+from evokai.knowledge.store import LANGUAGES, same_source
 from evokai.protection import protection
 from evokai.services import Services
 
@@ -48,6 +48,25 @@ class SourceDef(BaseModel):
     title: str | None = Field(default=None, max_length=300)
     access: list[Group] = Field(default_factory=list, max_length=50)
     """Access groups of the documents it brings."""
+
+
+def _sources(new: list[SourceDef], old: m.KnowledgeBase | None) -> list[dict[str, Any]]:
+    """A base's sources as they are stored: one sent without its groups keeps those it has.
+
+    Leaving ``access`` out never opens a source to everyone; an empty list, sent, does.
+
+    Returns:
+        The sources.
+    """
+    out = []
+    for s in new:
+        row = s.model_dump(exclude_none=True)
+        if "access" not in s.model_fields_set:
+            before = (old.sources if old else None) or []
+            kept = next((x for x in before if same_source(x, row)), {})
+            row["access"] = list(kept.get("access") or [])
+        out.append(row)
+    return out
 
 
 class KnowledgeBaseBody(BaseModel):
@@ -139,7 +158,8 @@ def base_view(kb: m.KnowledgeBase, counts: dict[str, int] | None = None) -> dict
         "retrieval": RetrievalSettings.model_validate(kb.retrieval or {}).model_dump(),
         "access": kb.access or [],
         "linkTemplate": kb.link_template,
-        "sources": kb.sources or [],
+        # ``applied`` is the sync's own note.
+        "sources": [{k: v for k, v in s.items() if k != "applied"} for s in kb.sources or []],
         "retentionDays": kb.retention_days,
         "documents": sum(v for k, v in c.items() if k != "chunks"),
         "ready": c.get("ready", 0),
@@ -279,7 +299,7 @@ async def put_base(
         "retrieval": body.retrieval.model_dump(),
         "access": body.access,
         "link_template": body.linkTemplate,
-        "sources": [s.model_dump(exclude_none=True) for s in body.sources],
+        "sources": _sources(body.sources, old),
         "retention_days": body.retentionDays,
     }
     before = base_view(old) if old else None
@@ -499,7 +519,9 @@ async def patch_document(
         doc.access = body.access
     if body.metadata is not None:
         doc.meta = body.metadata
-    await svc.store.knowledge.save_document(doc)
+    await svc.store.knowledge.update_document(
+        doc.id, title=doc.title, access=doc.access, meta=doc.meta
+    )
     after = document_view(svc, doc)
     await audit.record(
         request, a, "knowledge.document.patch", target=f"{name}/{doc.source}"[:300],
