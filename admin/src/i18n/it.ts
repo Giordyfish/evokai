@@ -4499,6 +4499,7 @@ export const it: Messages = {
   'dd.p.application': 'Ora non dà niente: l\'applicazione è spenta o non c\'è più.',
   'dd.p.gone': 'Ora non dà niente: l\'applicazione non lo ha più.',
   'dd.p.owner': 'Ora non dà niente: chi l\'ha condiviso non è più proprietario dell\'applicazione.',
+  'dd.p.changed': 'Ora non dà niente: l\'indirizzo, la configurazione o l\'accesso del server sono cambiati dopo la condivisione. Chi possiede la sua applicazione lo controlla e lo condivide di nuovo.',
   'dd.p.silent': 'Ora non dà niente: il server non risponde, o nessuno degli strumenti scelti c\'è più.',
   'dd.tools': 'Strumenti',
   'dd.stop': 'Non condividere più',
