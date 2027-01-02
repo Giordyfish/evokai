@@ -43,8 +43,8 @@ def _open(cfg: SmtpOutbound) -> smtplib.SMTP:
         if cfg.starttls and not cfg.ssl:
             s.starttls(context=context)
         if cfg.password_env:
-            user = cfg.username or secret(cfg.username_env, "SMTP")
-            s.login(user, secret(cfg.password_env, "SMTP"))
+            user = cfg.username or secret(cfg.username_env, "SMTP", host=cfg.host.lower())
+            s.login(user, secret(cfg.password_env, "SMTP", host=cfg.host.lower()))
     except BaseException:
         s.close()
         raise

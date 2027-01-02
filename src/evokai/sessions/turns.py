@@ -844,7 +844,8 @@ class TurnEngine:
             async with few:
                 await self._check_message(guard, msg)
 
-        await all_of(*(check(x) for x in threads.history))
+        with guard.reading_history(len(threads.history)):
+            await all_of(*(check(x) for x in threads.history))
 
     async def _check_message(self, guard: TurnGuard, msg: ThreadMessage) -> None:
         msg.content = [await self._checked_block(guard, msg.role, b) for b in msg.content]
@@ -899,6 +900,7 @@ class TurnEngine:
         if hit is not None and hit[0] > now:
             return text if hit[1] is None else hit[1]
         out: str = text
+        unsure = guard.unsure
         if kind != "user":
             tool = kind.removeprefix("tool:") if kind.startswith("tool:") else None
             out = await guard.untrusted(text, kind, tool=tool)
@@ -913,6 +915,8 @@ class TurnEngine:
                 out = REMOVED_TEXT
             elif len(parts) == 1:
                 out = clean[0].text
+        if guard.unsure != unsure:
+            return out  # the classifier did not read it: it is asked again the next time
         while len(self._checked) >= MAX_REMEMBERED:
             self._checked.pop(next(iter(self._checked)))
         self._checked[key] = (now + 3600, None if out == text else out)

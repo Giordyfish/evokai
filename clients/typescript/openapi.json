@@ -1685,7 +1685,7 @@
         "description": "One rule (see the module).",
         "properties": {
           "action": {
-            "maxLength": 500,
+            "maxLength": 2000,
             "minLength": 1,
             "title": "Action",
             "type": "string"

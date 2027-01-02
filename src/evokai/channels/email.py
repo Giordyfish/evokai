@@ -93,8 +93,8 @@ def imap_connect(cfg: ImapInbound) -> Any:
         The connection (``imaplib.IMAP4``).
     """
     conn = open_imap(cfg.host, cfg.port, tls=cfg.ssl, timeout=cfg.timeout_seconds)
-    user = cfg.username or secret(cfg.username_env, "IMAP")
-    conn.login(user, secret(cfg.password_env, "IMAP"))
+    user = cfg.username or secret(cfg.username_env, "IMAP", host=cfg.host.lower())
+    conn.login(user, secret(cfg.password_env, "IMAP", host=cfg.host.lower()))
     return conn
 
 

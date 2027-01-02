@@ -269,6 +269,29 @@ def target_end(text: str, at: int) -> int | None:
     return m.end() if m else None
 
 
+_ADDRESS = re.compile(
+    r"(?:[a-z][a-z0-9+.-]*:)?//|(?:https?|ftps?|wss?|file|mailto|data|javascript|vbscript|blob):"
+)
+
+
+def _is_address(url: str) -> bool:
+    """Whether what only looks like a link leads to another place.
+
+    ``[10:32]: Mario`` and ``[ERROR]: java.io.IOException: ...`` are lines of a text.
+
+    Returns:
+        True for the address of a site, a mailbox or something a browser runs.
+    """
+    written = html.unescape(url)
+    if _CONTROL.search(written) or INVISIBLE.search(written):
+        return True
+    for it in (written, _MD_ESCAPE.sub(r"\1", written)):  # not every reader knows the escapes
+        plain = normalize(it, decode=False).text.replace(" ", "").replace("\\", "/").lower()
+        if _ADDRESS.match(plain):
+            return True
+    return False
+
+
 def _inline(text: str) -> Iterator[Link]:
     """The links and the images written as ``[text](address)``, one in another included.
 
@@ -292,7 +315,7 @@ def _inline(text: str) -> Iterator[Link]:
         else:  # not one by the book: a reader less strict may still follow it
             loose = _UNFINISHED.match(text, m.end())
             url, end = (loose[1], loose.end()) if loose else ("", m.end())
-            if not url:
+            if not _is_address(url):
                 continue
         image = text[start] == "!"
         said = text[start + 1 + image : m.start()] if start < m.start() else ""
@@ -306,7 +329,8 @@ def links(text: str) -> list[Link]:
         Links in text order; a link in another one's text is listed too.
     """
     found = list(_inline(text))
-    found += [Link(m.start(1), m.end(1), m[2], False, "") for m in _DEFINED.finditer(text)]
+    defined = (m for m in _DEFINED.finditer(text) if _is_address(m[2]))
+    found += [Link(m.start(1), m.end(1), m[2], False, "") for m in defined]
     found += [Link(m.start(), m.end(), m[1], False, "") for m in _AUTOLINK.finditer(text)]
     found.sort(key=lambda x: (x.start, -x.end))
     starts, ends = [x.start for x in found], list(accumulate((x.end for x in found), max))

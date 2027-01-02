@@ -121,7 +121,7 @@ def _matches(pattern: Any, text: str) -> bool | None:
     if found is None or (remote and not found.linear):
         return None
     try:
-        return found.search(text)
+        return found.plain(text) if remote else found.search(text)
     except PatternError:
         raise SchemaError("a pattern of the schema takes too long to run") from None
     except UnicodeError:

@@ -11,6 +11,7 @@ admit, check_input, for_model (spotlight, tokens), output filter, check_call, to
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import hashlib
 import hmac
@@ -18,7 +19,7 @@ import logging
 import re
 import time
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -207,6 +208,8 @@ class TurnGuard:
     _pii: dict[str, dict[str, int]] = field(default_factory=dict)
     _pii_unread_noted: bool = False
     _classifier_left: int | None = None
+    unsure: int = 0
+    """Texts the classifier could not read, or not whole."""
     _classifier_noted: set[tuple[str, str]] = field(default_factory=set)
     app: Any = None
     """The application, for its rules on models."""
@@ -409,7 +412,8 @@ class TurnGuard:
                     return InputDecision(text, blocked="input.injection")
         scope = s.scope
         if p.on("scope") and scope and scope.deny:
-            hit = next((d for d in scope.deny if d.strip() and _topic(d).search(norm.text)), None)
+            found = ((d, _speaks_of(d, norm.text)) for d in scope.deny if d.strip())
+            hit, sure = next(((d, yes) for d, yes in found if yes is not False), (None, None))
             if hit:
                 enforce = p.enforced("scope")
                 self.record(
@@ -417,7 +421,7 @@ class TurnGuard:
                     "denied_topic",
                     "blocked" if enforce else "logged",
                     snippet=text,
-                    details={"topic": hit[:80]},
+                    details={"topic": hit[:80], **({} if sure else {"unchecked": True})},
                     direction="input",
                 )
                 if enforce:
@@ -539,6 +543,24 @@ class TurnGuard:
         telemetry.record(
             "guard_classifier_latency", result.latency_ms, classifier=cid, outcome=outcome
         )
+
+    @contextlib.contextmanager
+    def reading_history(self, texts: int) -> Generator[None]:
+        """Read what came before with an allowance of its own, and leave the new message's whole.
+
+        Args:
+            texts: How many messages: each may use what it had in its own turn.
+
+        Yields:
+            Nothing.
+        """
+        s = self.policy.settings.injection
+        most = s.classifier_max_chars if s and s.classifier_max_chars is not None else 24_000
+        before, self._classifier_left = self._classifier_left, most * max(1, texts)
+        try:
+            yield
+        finally:
+            self._classifier_left = before
 
     def _capped(
         self,
@@ -711,6 +733,7 @@ class TurnGuard:
         self, control: str, cid: str, rule: str, details: dict[str, Any], tool: str | None
     ) -> None:
         """Note a classifier problem once per turn (low severity: the turn went on)."""
+        self.unsure += 1
         if (rule, cid) in self._classifier_noted:
             return
         self._classifier_noted.add((rule, cid))
@@ -1987,6 +2010,28 @@ def _topic(word: str) -> linear.Pattern:
             pass
     said = re.escape(normalize(word, decode=False).text)
     return linear.compiled(rf"(?:^|[^\pL\pM\pN_]){said}(?:$|[^\pL\pM\pN_])", ignore_case=True)
+
+
+def _speaks_of(topic: str, text: str) -> bool | None:
+    """Whether a text speaks of a denied topic.
+
+    Returns:
+        The answer; None when the topic's own expression takes too long to say.
+    """
+    pattern = _topic(topic)
+    try:
+        if pattern.linear or len(text) <= linear.MAX_SLOW_TEXT:
+            return pattern.search(text)
+        # One RE2 cannot run reads a long text a stretch at a time, each with some of the last.
+        step = linear.MAX_SLOW_TEXT - _LAP
+        return any(
+            pattern.search(text[i : i + linear.MAX_SLOW_TEXT]) for i in range(0, len(text), step)
+        )
+    except linear.PatternError:
+        return None
+
+
+_LAP = 1_000
 
 
 class Guard:

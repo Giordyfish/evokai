@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import functools
+import contextlib
+import hashlib
 import io
 import logging
+from collections import OrderedDict
 from typing import Any
 
 log = logging.getLogger("evokai.guard")
@@ -31,8 +33,23 @@ def _pictures(node: Any, depth: int = _DEEP) -> bool:
     return False
 
 
-@functools.lru_cache(maxsize=128)
+_known: OrderedDict[bytes, bool] = OrderedDict()
+"""What was found for the last files, each by its digest: never the files themselves."""
+MAX_KNOWN = 1_000
+
+
 def _unread(data: bytes) -> bool:
+    key = hashlib.sha256(data).digest()
+    if (known := _known.get(key)) is not None:
+        return known
+    found = _known[key] = _look(data)
+    while len(_known) > MAX_KNOWN:
+        with contextlib.suppress(KeyError):  # another thread took it away
+            _known.popitem(last=False)
+    return found
+
+
+def _look(data: bytes) -> bool:
     from pypdf import PdfReader
 
     from evokai.knowledge.extract import NoTextLayer, Unreadable, extract

@@ -344,8 +344,8 @@ async def test_a_change_made_while_a_document_is_downloaded_stays(env: Env) -> N
         return drive
 
     env.svc.knowledge.connector = connector
-    await store.set_sources(kb.id, [{"kind": "connector", "server": "drive"}])
-    kb = some(await store.base(env.app_id, "norme"))
+    drives = [{"kind": "connector", "server": "drive"}]
+    kb = await store.put_base(env.app_id, "norme", sources=drives)
     await env.svc.knowledge.sync(kb)
     await env.svc.knowledge.drain()
     (doc,) = await store.documents(kb.id)

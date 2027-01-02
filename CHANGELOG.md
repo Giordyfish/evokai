@@ -44,7 +44,10 @@ all its gateway, its proxy, its channels or its public pages. What was corrected
 - **Evokai Desktop with a company**: joining by sign-in needs the server's `EVOKAI_PUBLIC_URL` to be the address people type. Before
   joining, and when they change, the person reads that a supervisor is on, which skills arrive by themselves and the instructions.
 - **The console asks to sign in again** after the update, and Evokai Desktop's pages open from Evokai Desktop.
-- **Mail servers** of a channel show a valid certificate: for one signed by yourselves set `SSL_CERT_FILE`.
+- **Mail servers** of a channel show a valid certificate: for one signed by yourselves set `SSL_CERT_FILE`. One on a private
+  address must be in `EVOKAI_OUTBOUND_PRIVATE_ALLOW`.
+- **Several replicas updated one at a time**: until the last one is new, a console page may be told `console_header` by an old one.
+  Reload it when the update is over.
 - **Connectors**: GitHub, Logfire and StackOne go only to the provider's own hosts (GitHub Enterprise needs a custom
   connector), `ssh_args` is refused, and `evokai connectors serve` answers only JSON from its own pages.
 - **Roles**: some changes of an operator now ask for an owner, as do the model rules of a gateway. See

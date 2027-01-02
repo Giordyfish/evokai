@@ -521,7 +521,7 @@ class KnowledgeService:
                             out["removed"] += 1
                 src["applied"] = list(src.get("access") or [])
         if sources != (kb.sources or []):
-            await self.repo.set_sources(kb.id, sources)
+            await self.repo.note_applied(kb.id, sources)
         return out
 
     # ── ingestion ────────────────────────────────────────────────────────────────────────────────

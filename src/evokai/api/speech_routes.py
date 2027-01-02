@@ -152,6 +152,22 @@ async def _cap(
     return held
 
 
+class _Held(StreamingResponse):
+    """An answer whose cost is held until it ends, or until nobody is there to read it."""
+
+    def __init__(
+        self, svc: Services, s: SessionPrincipal, held: str, *args: Any, **kw: Any
+    ) -> None:
+        super().__init__(*args, **kw)
+        self._give = lambda: svc.engine.holds.give(s.who, held)
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await asyncio.shield(self._give())
+
+
 async def _record(
     svc: Services, s: SessionPrincipal, sess: Any, agent: Any, kind: str, engine: str, **fields: Any
 ) -> None:
@@ -301,13 +317,6 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
     before, next_text = before.strip()[-CONTEXT_CHARS:], next_text.strip()[:CONTEXT_CHARS]
     memory.remember(key, speech_id, None, spoken, made_by)
 
-    async def held_stream() -> AsyncIterator[bytes]:
-        try:
-            async for part in stream():
-                yield part
-        finally:
-            await asyncio.shield(svc.engine.holds.give(s.who, held))
-
     async def stream() -> AsyncIterator[bytes]:
         from evokai.audio.voice.oneshot import (
             Aligner,
@@ -425,8 +434,13 @@ async def speech(body: SpeechRequest, svc: Svc, s: Sess) -> StreamingResponse:
             "done", {"durationMs": duration, "characters": len(said), "estimated": not caps.words}
         )
 
-    return StreamingResponse(
-        held_stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"}
+    return _Held(
+        svc,
+        s,
+        held,
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -706,15 +720,20 @@ async def _stream(
     caps = stt_caps(engine)
     streaming = caps.realtime or engine
     extra = {"hint": hint.strip()} if hint and hint.strip() else {}
+    held = None
     try:
         await svc.models.check(app, f"stt:{engine}", [*extra.values()], unread=True)
         held = await _cap(svc, app, s, sess, usd_per_ms * cap_ms, cap_ms / 1000 + HOLD_TTL)
         service = make_stt(streaming, language=language, sample_rate=rate, **extra)
     except AppError as e:
+        if held is not None:
+            await asyncio.shield(svc.engine.holds.give(s.who, held))
         await ws.send_json({"type": "error", "code": e.code, "message": e.message})
         await ws.close(code=4429 if e.code == "limit" else 4500)
         return
     except Exception as e:
+        if held is not None:
+            await asyncio.shield(svc.engine.holds.give(s.who, held))
         log.warning("speech_engine_failed", extra={"engine": engine, "error": type(e).__name__})
         await ws.send_json({
             "type": "error",
@@ -756,9 +775,13 @@ async def _stream(
         emit=out.put_nowait,
     )
     processors: list[FrameProcessor] = [utterances, service, Catch(put)]
-    if detect:
-        processors.insert(0, VADProcessor(vad_analyzer=_vad_analyzer(rate, params)))
-    worker, task = await run_pipeline(processors, rate)
+    try:
+        if detect:
+            processors.insert(0, VADProcessor(vad_analyzer=_vad_analyzer(rate, params)))
+        worker, task = await run_pipeline(processors, rate)
+    except BaseException:
+        await asyncio.shield(svc.engine.holds.give(s.who, held))
+        raise
     sender = asyncio.create_task(send())
     received = 0
     ended: str | None = None

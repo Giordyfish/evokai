@@ -452,11 +452,26 @@ class KnowledgeRepository:
             await s.flush()
             return row
 
-    async def set_sources(self, kb_id: str, sources: list[dict[str, Any]]) -> None:
-        """Keep what a sync notes on a base's sources."""
+    async def note_applied(self, kb_id: str, synced: list[dict[str, Any]]) -> None:
+        """Keep what a sync notes on a base's sources, and nothing else.
+
+        Somebody may have changed them while it ran: theirs stay.
+
+        Args:
+            kb_id: The base.
+            synced: The sources as the sync had them, each with the groups it applied.
+        """
         b = m.KnowledgeBase
         async with self.db.session() as s:
-            await s.execute(sa.update(b).where(b.id == kb_id).values(sources=sources))
+            q = sa.select(b).where(b.id == kb_id).with_for_update()
+            row = (await s.execute(q)).scalar_one_or_none()
+            if row is None:
+                return
+            out = []
+            for src in row.sources or []:
+                mine = next((x for x in synced if same_source(x, src)), {})
+                out.append({**src, **({"applied": mine["applied"]} if "applied" in mine else {})})
+            row.sources = out
 
     async def delete_base(self, kb: m.KnowledgeBase) -> None:
         """Delete a base with its documents, files and passages."""

@@ -157,7 +157,7 @@ class AskRule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str | None = Field(default=None, max_length=60)
     """A short name for traces and the console (default ``<level>:<position>``)."""
-    action: str = Field(min_length=1, max_length=500)
+    action: str = Field(min_length=1, max_length=2_000)
     """The tool's name, a whole-value pattern (``*``, ``?``), or several separated by commas: a
     limit over time then counts the calls of all of them together."""
     argument: str | None = Field(default=None, max_length=200)
