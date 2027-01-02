@@ -126,7 +126,7 @@ dev = [
     "onnx>=1.24.0",
     "fakeredis>=2.42.0",
     "pytest-recording>=0.15",
-    "vcrpy>=9.4",
+    "vcrpy>=10.0.0",
     "pytest-xdist>=3.9.0",
     # The standard skills' scripts (src/evokai/skills_library), tested here: the versions of the Azure
     # Container Apps Python code interpreter they run on (read in a live session, 13/12/2026).
