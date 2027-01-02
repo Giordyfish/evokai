@@ -12,10 +12,12 @@ passes as it came, so the worst case is a placeholder shown in the answer, never
 from __future__ import annotations
 
 import json
+import re
 import zlib
 from typing import Any
 
 from evokai.gateway import defined, marks
+from evokai.gateway.actions import Said
 from evokai.gateway.chatgpt_stream import ChatGPTEvents, saved, without_plain
 from evokai.gateway.masking import (
     FORMATS,
@@ -29,9 +31,11 @@ from evokai.gateway.masking import (
     _Texts,
     _unlock,
     covered,
+    loose,
     restore,
     restore_any,
     restore_said,
+    runs_commands,
     strip_notice,
 )
 
@@ -68,15 +72,15 @@ def _claude_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     found = _Texts()
     marked = _unmark(body, "prompt")
     if isinstance(body.get("prompt"), str):
-        found.add(body, "prompt")
+        found.add(body, "prompt", always=True)
     for a in body.get("attachments") or []:
         if isinstance(a, dict):
             for key in ("extracted_content", "file_name"):
                 if key in a:
-                    found.add(a, key)
+                    found.add(a, key, always=True)
     for style in body.get("personalized_styles") or []:
         if isinstance(style, dict) and isinstance(style.get("prompt"), str):
-            found.add(style, "prompt")
+            found.add(style, "prompt", always=True)
     found.defined = defined.texts(body)
     return found, marked
 
@@ -113,8 +117,80 @@ def _any(data: Any, r: Restore) -> Any:
 # ChatGPT
 
 
+_APP = frozenset({
+    "action",
+    "asset_pointer",
+    "author",
+    "channel",
+    "client_contextual_info",
+    "client_prepare_state",
+    "content_type",
+    "conversation_mode",
+    "conversation_origin",
+    "id",
+    "kind",
+    "library_file_id",
+    "mime_type",
+    "mimeType",
+    "model",
+    "recipient",
+    "role",
+    "selected_github_repos",
+    "selected_sources",
+    "serialization_metadata",
+    "source",
+    "status",
+    "supported_encodings",
+    "system_hints",
+    "thinking_effort",
+    "timezone",
+    "turnstile",
+    "type",
+})
+"""Fields of ChatGPT's page that are its own: names, numbers, what its page can do."""
+_OWN = re.compile(r"(?:^|_)(?:id|ids|token|state|hash|version|slug|override)$|[a-z]Ids?$")
+
+
+def _written(found: _Texts, value: Any) -> None:
+    """Every text of a value but the app's own: also in a field that did not exist before."""
+    for k in list(value) if isinstance(value, dict) else range(len(value)):
+        if isinstance(k, str) and (k in _APP or _OWN.search(k)):
+            continue
+        if isinstance(value[k], dict | list):
+            _written(found, value[k])
+        elif isinstance(value[k], str):
+            found.add(value, k, always=True)
+
+
+_WORD = re.compile(r"(?!\D*(?:\d\D*){7})[\w$.:/-]{1,40}")
+"""A word an app says to its server, such as ``auto``."""
+
+
+def beside(body: dict[str, Any], *, clear: bool = False) -> list[str]:
+    """What the newest message of a ChatGPT request says out of its parts, such as a quoted passage.
+
+    Args:
+        body: The request.
+        clear: Take it out: the message is refused.
+
+    Returns:
+        The texts.
+    """
+    last = body["messages"][-1]
+    found = _Texts()
+    _written(found, {k: v for k, v in body.items() if k != "messages"})
+    said = _Texts()
+    _written(said, last.get("metadata") or {} if clear else {**last, "content": None})
+    if clear:
+        for obj, key, *_ in said.refs:
+            obj[key] = obj[key] if _WORD.fullmatch(obj[key]) else ""
+    return [t for t in [*found.texts(), *said.texts()] if t and not _WORD.fullmatch(t)]
+
+
 def _chatgpt_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
-    """The parts of the messages sent (the new one; the history stays on ChatGPT's servers).
+    """What the messages sent hold (the new one; the history stays on ChatGPT's servers).
+
+    A passage of an answer somebody quotes is beside their words, and has the values the page shows.
 
     Returns:
         The texts, and whether the mark was taken out of a message edited and sent again.
@@ -127,13 +203,7 @@ def _chatgpt_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
         for i, part in enumerate(parts if isinstance(parts, list) else []):
             if isinstance(part, str):
                 marked |= _unmark(parts, i)
-                found.add(parts, i)
-            elif isinstance(part, dict) and isinstance(part.get("text"), str):
-                found.add(part, "text")
-        meta = message.get("metadata") if isinstance(message, dict) else None
-        for a in (meta.get("attachments") or []) if isinstance(meta, dict) else []:
-            if isinstance(a, dict) and isinstance(a.get("name"), str):
-                found.add(a, "name")
+    _written(found, body)
     return found, marked
 
 
@@ -149,7 +219,7 @@ def _guest_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     found = _Texts()
     marked = _unmark(body, "prompt")
     if isinstance(body.get("prompt"), str):
-        found.add(body, "prompt")
+        found.add(body, "prompt", always=True)
     rest: list[str] = body.get("rest") or []
     for i, text in enumerate(rest):
         new = without_plain(marks.without_under(strip_notice(text)))
@@ -189,9 +259,7 @@ def _completions_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
                 said[key] = new
                 stripped = True
         found.walk(message)
-    for key in ("prompt", "suffix"):
-        if isinstance(body.get(key), str):
-            found.add(body, key)
+    found.more(loose(body, "messages"))
     found.defined = defined.texts(body)
     return found, stripped
 
@@ -203,6 +271,10 @@ class CompletionsEvents:
         """Start an answer."""
         self.r = r
         self.ch = Channels(r.values, r.said, lock=r.lock)
+        self._runs: set[Any] = set()
+        """The actions whose tool runs commands."""
+        self._custom: set[Any] = set()
+        """The ones of a tool that takes a text."""
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One chunk.
@@ -230,13 +302,25 @@ class CompletionsEvents:
                     if not calls:
                         delta.pop("tool_calls")
                 for call in calls:
-                    fn = call.get("function") if isinstance(call, dict) else None
-                    if isinstance(fn, dict):
-                        key = (i, "call", call.get("index"))
-                        self._text(fn, "arguments", key, ends=ends, escape=True)
+                    if isinstance(call, dict):
+                        self._call(call, (i, "call", call.get("index")), ends=ends)
+                older = (i, "call", None)
+                if ends and older in self.ch._held:
+                    delta.setdefault("function_call", {"arguments": ""})
+                if isinstance(delta.get("function_call"), dict):
+                    self._call({"function": delta["function_call"]}, older, ends=ends)
             elif "text" in choice:
                 self._text(choice, "text", (i, "text"), ends=ends)
         return _sse(name, payload)
+
+    def _call(self, call: dict[str, Any], key: Any, *, ends: bool) -> None:
+        """A piece of an action: its arguments are JSON, or the text of a tool that takes one."""
+        for shape, field, escape in (("function", "arguments", True), ("custom", "input", False)):
+            said = call.get(shape)
+            if isinstance(said, dict):
+                if runs_commands(said.get("name")):
+                    self._runs.add(key)
+                self._text(said, field, key, ends=ends, escape=escape, action=True)
 
     def _list(self, parts: list[Any], key: Any, *, ends: bool) -> None:
         """A text in typed parts, as Mistral's reasoning models send it."""
@@ -257,9 +341,11 @@ class CompletionsEvents:
         """
         here = {c.get("index") for c in calls if isinstance(c, dict)}
         return [
-            {"index": key[2], "function": {"arguments": ""}}
+            {"index": key[2], "custom": {"input": ""}}
+            if key in self._custom
+            else {"index": key[2], "function": {"arguments": ""}}
             for key in list(self.ch._held)
-            if key[0] == choice and key[1] == "call" and key[2] not in here
+            if key[:2] == (choice, "call") and key[2] is not None and key[2] not in here
         ]
 
     def _text(
@@ -271,15 +357,18 @@ class CompletionsEvents:
         ends: bool,
         escape: bool = False,
         notice: bool = False,
+        action: bool = False,
     ) -> None:
-        value = obj.get(field)
+        value, runs = obj.get(field), key in self._runs
+        if action and not escape:
+            self._custom.add(key)
         text = (
-            self.ch.push(key, value, escape=escape, said=not escape)
+            self.ch.push(key, value, escape=escape, said=not action, runs=runs)
             if isinstance(value, str)
             else ""
         )
         if ends:
-            text += self.ch.flush(key, escape=escape)
+            text += self.ch.flush(key, escape=escape, runs=runs)
         if text and notice:
             text = self.r.take_notice() + text
         if isinstance(value, str) or text:
@@ -292,19 +381,46 @@ def _completion(data: Any, r: Restore) -> Any:
     Returns:
         The answer.
     """
-    if (r.said is not None or r.lock) and isinstance(data, dict):
-        for choice in data.get("choices") or []:
-            message = choice.get("message") if isinstance(choice, dict) else None
-            if isinstance(message, dict) and isinstance(message.get("content"), str):
-                message["content"] = r.text(message["content"], record=True)
-    data = restore_any(data, r.values)
     choices = data.get("choices") if isinstance(data, dict) else None
+    texts: list[tuple[Any, Any, str]] = []
+    """Where each text a person reads is, and it: its values have a way of their own."""
     for choice in choices if isinstance(choices, list) else []:
         message = choice.get("message") if isinstance(choice, dict) else None
-        if isinstance(message, dict) and isinstance(message.get("content"), str):
-            message["content"] = r.take_notice() + message["content"]
-            break
+        if not isinstance(message, dict):
+            if isinstance(choice, dict) and isinstance(choice.get("text"), str):
+                choice["text"] = r.text(choice["text"], record=True)
+            continue
+        said = message.get("content")
+        if isinstance(said, str):
+            texts.append((message, "content", r.text(said, record=True)))
+        parts = said if isinstance(said, list) else []
+        texts += [
+            (p, "text", r.text(p["text"], record=True))
+            for p in parts
+            if isinstance(p, dict) and isinstance(p.get("text"), str)
+        ]
+        for key, value in message.items():
+            if key in ("tool_calls", "function_call"):
+                message[key] = _calls(value, r)
+            elif key != "content":
+                message[key] = restore_any(value, r.values, said=True)
+    for n, (holder, key, text) in enumerate(texts):
+        holder[key] = (r.take_notice() if not n else "") + text
     return data
+
+
+def _calls(value: Any, r: Restore) -> Any:
+    """The actions of a message, with the values back.
+
+    Returns:
+        Them.
+    """
+    if isinstance(value, list):
+        return [_calls(v, r) for v in value]
+    named = value if isinstance(value, dict) else {}
+    named = named.get("function") or named.get("custom") or named
+    runs = isinstance(named, dict) and runs_commands(named.get("name"))
+    return restore_any(value, r.values, runs=runs)
 
 
 FORMATS.update({
@@ -314,6 +430,9 @@ FORMATS.update({
     ELSEWHERE: Format(_guest_texts, ChatGPTEvents, _any),
     COMPLETIONS: Format(_completions_texts, CompletionsEvents, _completion),
 })
+
+
+_ADDRESS = re.compile(r"\s*(?:https?:)?//", re.IGNORECASE)
 
 
 class Reread:
@@ -328,6 +447,7 @@ class Reread:
         encoding: str,
         *,
         lock: bool = False,
+        said: Said | None = None,
     ) -> None:
         """Start an answer.
 
@@ -335,7 +455,9 @@ class Reread:
             values: Placeholder to value.
             encoding: Empty, ``gzip`` or ``deflate``.
             lock: Whether the answers' values get a lock (``marks.Locks``).
+            said: What the policy takes out of an answer's text, as when it came.
         """
+        self.said = said
         self.lock = lock
         self.values = values
         self.decompresses = encoding in ("gzip", "deflate")
@@ -384,24 +506,42 @@ class Reread:
             Its JSON (unchanged when nothing was hidden, or in another shape).
         """
         marked = getattr(self.values, "marked", {})
-        if not TOKEN.search(text) and not any(i in text for i in marked):
+        if self.said is None and not TOKEN.search(text) and not any(i in text for i in marked):
             return text
         try:
             data = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             return text
         found = False
         for holder, key in _own_messages(data):
             new = covered(holder[key])
             found = found or new != holder[key]
             holder[key] = new
-        for holder, key in _answers(data) if self.lock else ():
-            new = restore_said(holder[key], self.values, marks.Locks())
+        for holder, key in _answers(data):
+            new = holder[key] if self.said is None else self.said.whole(holder[key])
+            new = restore_said(new, self.values, marks.Locks(), lock=self.lock, again=True)
             found = found or new != holder[key]
             holder[key] = new
         for message in _of_chatgpt(data, "assistant"):
-            found = saved(message, self.values, lock=self.lock) or found
+            found = saved(message, self.values, lock=self.lock, said=self.said) or found
+        found = (isinstance(data, dict | list) and self._addresses(data)) or found
         return json.dumps(data) if found else text
+
+    def _addresses(self, value: Any) -> bool:
+        """Leave the placeholders in the fields that are an address, such as a source's.
+
+        Returns:
+            Whether there was one.
+        """
+        found = False
+        for k in list(value) if isinstance(value, dict) else range(len(value)):
+            v = value[k]
+            if isinstance(v, dict | list):
+                found = self._addresses(v) or found
+            elif isinstance(v, str) and _ADDRESS.match(v) and TOKEN.search(v):
+                value[k] = restore_said(v, self.values, marks.Locks(), lock=False, again=True)
+                found = True
+        return found
 
 
 def _own_messages(data: Any) -> list[tuple[Any, Any]]:

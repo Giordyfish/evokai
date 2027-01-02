@@ -466,7 +466,7 @@ class ChatGPT(Adapter):
                 parts.append(p["text"])
         model = str(body.get("model") or "")
         return Inspection(
-            text="\n".join(parts),
+            text="\n".join([*parts, *chat_formats.beside(body)]),
             model=model,
             check_model=bool(model),
             surface="chatgpt",
@@ -485,6 +485,7 @@ class ChatGPT(Adapter):
         meta = last.get("metadata")
         if isinstance(meta, dict):
             meta.pop("attachments", None)
+            chat_formats.beside(body, clear=True)
         return Rewrite(json.dumps(body, ensure_ascii=False).encode())
 
     def failed(self, req: Request, message: str) -> Answer:  # ruff: ignore[unused-method-parameter]

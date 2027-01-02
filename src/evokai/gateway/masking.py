@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from evokai.gateway import defined, marks, scan
-from evokai.gateway.actions import Action, Said, Watch
+from evokai.gateway.actions import ACTS, SAYS, Action, Said, Watch, mode_of
 from evokai.gateway.levels import THREAD_CHARS, Level
 from evokai.gateway.stages import STAGES, ResponsesStage, Stage, Whole
 from evokai.guard import pii
@@ -65,7 +65,8 @@ _SEP = b"\x00"
 MAX_VALUES = 50_000
 """Placeholders a WebSocket connection remembers (the oldest are forgotten first)."""
 MAX_JSON = 16_000_000
-"""Bytes of a JSON (not streamed) answer read to restore it; a longer one passes unrestored."""
+"""Bytes of a JSON (not streamed) answer read to restore it; a longer one passes unrestored, or not
+at all when a control has to read it."""
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,8 @@ class Masker:
         if self.values.get(tok, value) != value:
             tok = f"[{label}_{digest[:LONG_HEX]}]"
         p = self.plan
-        if kind != KIND and (tok in p.sent or (p.only is not None and tok not in p.only)):
+        left = tok in p.sent or (p.only is not None and tok not in p.only) or _runs(kind, value)
+        if kind != KIND and left:
             self._by_value[kind, value] = value
             return value
         self.values[tok] = value
@@ -142,8 +144,7 @@ class Masker:
             if hard:
                 at = scan._offsets(data, [x for a, b, _ in hard for x in (a, b)])
                 hard = [(at[a], at[b], kind) for a, b, kind in hard]
-                spans = [s for s in spans if all(s[1] <= a or s[0] >= b for a, b, _ in hard)]
-                spans = sorted([*spans, *hard])
+                spans = sorted([*_outside(spans, hard), *hard])
         return self._put(text, spans)
 
     def _put(self, text: str, spans: list[tuple[int, int, str]]) -> str:
@@ -254,6 +255,71 @@ class Masker:
         return "".join(parts)
 
 
+_FREE = frozenset(pii.EXTRA_LABELS) - {"credential", "device"}
+"""Types whose values are ordinary words: whoever wrote the file chose every character of them."""
+_FREE_LABELS = frozenset(pii.EXTRA_LABELS[t] for t in _FREE)
+_SUBSTITUTED = re.compile(r"`|\$[({]|[<>]\(")
+"""What a shell runs also between double quotes."""
+_SEPARATED = re.compile(r"[;|<>\r\n]|&(?!\s+[A-Z\u00c0-\u00de][\w.,' -]*\Z)")
+"""What ends a command outside them, but for the ``&`` of a company's name."""
+_RUNS = re.compile(
+    r"(?i)bash|shell|pwsh|terminal|console|exec|command|stdin|^run"
+    r"|(?:^|[^a-z])(?:z?sh|cmd|run|repl)(?:$|[^a-z])"
+)
+"""In the name of a tool that runs commands."""
+
+
+def _runs(kind: str, value: str) -> bool:
+    """Whether a name or an address is a command in disguise.
+
+    It is not hidden: the model, which would copy its placeholder in a command, has to see it.
+
+    Returns:
+        True for a value with a substitution of the shell in it.
+    """
+    if kind not in _FREE:
+        return False
+    value = value.strip("`")
+    return _SUBSTITUTED.search(value) is not None
+
+
+def runs_commands(tool: Any) -> bool:
+    """Whether a tool runs commands, by its name.
+
+    Returns:
+        True for a shell, a terminal and the like.
+    """
+    return isinstance(tool, str) and _RUNS.search(tool) is not None
+
+
+def _breaks_out(token: str, value: str) -> bool:
+    """Whether a value put back in a command would be more than a word of it.
+
+    Returns:
+        True for a substitution in any value, and for the end of a command in a name, an address
+        or another value of ordinary words.
+    """
+    free = token[1:].rpartition("_")[0] in _FREE_LABELS
+    return bool(_SUBSTITUTED.search(value) or (free and _SEPARATED.search(value)))
+
+
+def _outside(
+    spans: list[tuple[int, int, str]], hard: list[tuple[int, int, str]]
+) -> list[tuple[int, int, str]]:
+    """The spans that touch none of the others, which are in order and apart from each other.
+
+    Returns:
+        Them.
+    """
+    starts = [a for a, _, _ in hard]
+    out = []
+    for s in spans:
+        i = bisect.bisect_left(starts, s[1])  # the last of them that starts before its end
+        if not i or hard[i - 1][1] <= s[0]:
+            out.append(s)
+    return out
+
+
 # The request
 
 
@@ -282,6 +348,14 @@ _UNREAD = frozenset({
     "computer_screenshot",
     "input_file",
     "input_audio",
+    "input_video",
+    "document_url",
+    "audio_url",
+    "video_url",
+    "file_url",
+    "image_file",
+    "audio",
+    "video",
 })
 """Blocks and items whose content the gateway cannot read (no text in them to scan), also when
 they only say where it is."""
@@ -293,13 +367,63 @@ def _skipped(key: str) -> bool:
     return key in _SKIP_KEYS or key.endswith("_id") or key.startswith("encrypted_")
 
 
-def _binary(value: str) -> bool:
-    """Whether a string is a data URL: bytes (an image, a file), not text.
+_DATA_URL = re.compile(
+    r"data:([\w.+-]+/[\w.+-]+)?((?:;[\w.+-]+=[^;,]{0,200})*+);base64,", re.IGNORECASE
+)
+_ENCODED = re.compile(r"[A-Za-z0-9+/_\s-]*+={0,2}\s*")
+_BYTES = re.compile(r"[A-Za-z0-9+/_-]{4096,}+={0,2}")
+"""A word this long is not one: a file somebody put in a field nobody described."""
+
+
+def data_url(value: str) -> str | None:
+    """What a data URL says it holds, when it is one from its first to its last character.
 
     Returns:
-        True for a base64 data URL.
+        Its media type (empty when it has none), or None for any other text, also one that only
+        begins as a data URL does.
     """
-    return value.startswith("data:") and ";base64," in value[:200]
+    if value[:5].lower() != "data:" or (m := _DATA_URL.match(value)) is None:
+        return None
+    return (m[1] or "").lower() if _ENCODED.fullmatch(value, m.end()) else None
+
+
+def _kind_of(media: str) -> str:
+    return "image" if media.startswith("image/") else "file"
+
+
+def _whole(value: Any) -> bool:
+    """Whether a value is a number that may be somebody's: ``393331234567`` and its ``.0`` form.
+
+    Returns:
+        True for one without decimals.
+    """
+    if isinstance(value, float):
+        return value.is_integer()
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _said(value: Any) -> str:
+    return str(int(value)) if isinstance(value, float) else str(value)
+
+
+class Repeated(ValueError):
+    """JSON in which an object has the same key twice: a reader keeps one, and hides the other."""
+
+
+def _once(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise Repeated("a key is there twice")
+    return out
+
+
+def loads(text: str) -> Any:
+    """JSON of which every value is read.
+
+    Returns:
+        The value (``Repeated``, a ``ValueError``, when an object has a key twice).
+    """
+    return json.loads(text, object_pairs_hook=_once)
 
 
 class _Texts:
@@ -308,8 +432,9 @@ class _Texts:
     Every string of a request's content is found, whatever block or item holds it, except the
     signed ones (``SIGNED``), the fields that name its shape (``_skipped``) and bytes (base64 data
     and data URLs), which are recorded in ``unread`` with the content the gateway cannot read
-    (images, files). Numbers are found too (a phone number can be written as one), and so are the
-    keys of a tool call's arguments (a tool can use a value as a key).
+    (images, files). A signed block is one in what the model said, with its signature: one that only
+    calls itself so is read as any other. Numbers are found too (a phone number can be written as
+    one), and so are the keys of a tool call's arguments (a tool can use a value as a key).
     """
 
     def __init__(self) -> None:
@@ -327,25 +452,33 @@ class _Texts:
         """Content the gateway cannot read, by kind (``image``, ``document``, ``file``)."""
 
     def add(self, obj: Any, key: Any, name: str = "", *, always: bool = False) -> None:
-        """Take a string or a number. ``always``: also one that says it is a data URL."""
+        """Take a string or a number. ``always``: also one that is a data URL."""
         value = obj[key]
-        text = isinstance(value, str) and value and (always or not _binary(value))
-        if text or (isinstance(value, int) and not isinstance(value, bool)):
+        if isinstance(value, str) and (media := data_url(value)) is not None:
+            self.unread[_kind_of(media)] += 1
+            if not always:
+                return
+        if (isinstance(value, str) and value) or _whole(value):
             self.refs.append((obj, key))
             self.names.append(name)
 
-    def walk(self, value: Any, where: str = "", *, free: bool = False) -> None:
+    def walk(self, value: Any, where: str = "", *, free: bool = False, signed: bool = True) -> None:
         """Every string inside a JSON value: content blocks and items, tool call arguments.
 
         ``free``: a tool call's arguments, whose fields are the tool's own: none is skipped, and
-        their keys are found too.
+        their keys are found too. ``signed``: it is, or may be, something the model said, where a
+        block may have a signature.
         """
         if isinstance(value, dict):
             kind = None if free else value.get("type")
             if not isinstance(kind, str):
                 kind = None
-            if kind in SIGNED:
+            if kind in SIGNED and signed and _has_signature(value):
                 return
+            if not free:
+                role = value.get("role")
+                own = role in (None, "assistant", "model") or not isinstance(role, str)
+                signed = signed and own and not (kind or "").endswith(("_result", "_output"))
             if kind is not None and kind not in ("base64", "url", "text", "content", "file"):
                 where = kind
             if kind in _UNREAD:
@@ -363,25 +496,30 @@ class _Texts:
                     if k.endswith("file_id") and v and where not in _UNREAD:
                         self.unread[where or "file"] += 1
                     continue
-                sound = (
-                    where == "input_audio" and k in ("data", "input_audio") and isinstance(v, str)
-                )
-                if not free and ((kind == "base64" and k == "data") or k == "file_data" or sound):
-                    if kind == "base64" and where not in _UNREAD:
+                sound = where == "input_audio" and k in ("data", "input_audio")
+                raw = not free and isinstance(v, str)
+                packed = (kind == "base64" and k == "data") or k == "file_data" or sound
+                if raw and packed:
+                    if where not in _UNREAD:
                         self.unread[where or "file"] += 1
                     continue
+                known = where in _UNREAD or where == "image_generation_call"
+                if raw and not known and _BYTES.fullmatch(v):
+                    self.unread["file"] += 1
+                if raw and where in _UNREAD and data_url(v) is not None:
+                    continue  # counted with its block
                 if free:
                     self.keys.append((value, k))
                 if k == "arguments" and isinstance(v, str) and not free:
                     self.json_string(value, k)
                 elif isinstance(v, dict | list):
-                    self.walk(v, where, free=free or k in _ARGUMENTS)
+                    self.walk(v, where, free=free or k in _ARGUMENTS, signed=signed)
                 else:
                     self.add(value, k, k if free else "")
         elif isinstance(value, list):
             for i, v in enumerate(value):
                 if isinstance(v, dict | list):
-                    self.walk(v, where, free=free)
+                    self.walk(v, where, free=free, signed=signed)
                 else:
                     self.add(value, i)
 
@@ -391,9 +529,9 @@ class _Texts:
         if not isinstance(raw, str) or not raw:
             return
         try:
-            parsed = json.loads(raw)
-        except ValueError:
-            parsed = None
+            parsed = loads(raw)
+        except (ValueError, RecursionError):
+            parsed = None  # read as a text: also when a key is there twice
         if not isinstance(parsed, dict | list):
             self.add(obj, key)
             return
@@ -405,13 +543,22 @@ class _Texts:
 
         self.groups.append((first, len(self.refs), first_key, len(self.keys), write))
 
+    def more(self, other: _Texts) -> None:
+        """Take what was found elsewhere in the same request."""
+        n, k = len(self.refs), len(self.keys)
+        self.refs += other.refs
+        self.names += other.names
+        self.keys += other.keys
+        self.groups += [(a + n, b + n, c + k, d + k, w) for a, b, c, d, w in other.groups]
+        self.unread.update(other.unread)
+
     def texts(self) -> list[str]:
         """Every string found (values, numbers as text, then keys).
 
         Returns:
             The strings, in order.
         """
-        return [str(obj[key]) for obj, key in self.refs] + [k for _, k in self.keys]
+        return [_said(obj[key]) for obj, key in self.refs] + [k for _, k in self.keys]
 
     def labels(self) -> list[str]:
         """The argument name of each of :meth:`texts` (empty for the others).
@@ -436,36 +583,79 @@ class _Texts:
         old = self.texts()
         new = masker.texts(old, self.labels())
         n = len(self.refs)
-        changed: set[int] = set()
+        changed: list[int] = []
         for i, ((obj, key), a, b) in enumerate(zip(self.refs, old[:n], new[:n], strict=True)):
             if a != b:
                 obj[key] = b
-                changed.add(i)
-        renamed: set[int] = set()
+                changed.append(i)
+        renamed: list[int] = []
+        names: dict[int, tuple[dict[str, Any], dict[str, str]]] = {}
         for j, ((obj, key), a, b) in enumerate(zip(self.keys, old[n:], new[n:], strict=True)):
-            if a != b and key in obj and b not in obj:
-                # The key is renamed in place: the object keeps its order.
-                items = [(b if k == key else k, v) for k, v in obj.items()]
-                obj.clear()
-                obj.update(items)
-                renamed.add(j)
+            if a != b:
+                names.setdefault(id(obj), (obj, {}))[1][key] = b
+                renamed.append(j)
+        for obj, to in names.values():
+            _rename(obj, to)
         # In the order found: a JSON string inside another one is written before the outer one.
         for first, end, first_key, end_key, write in self.groups:
-            if any(first <= i < end for i in changed) or any(
-                first_key <= j < end_key for j in renamed
-            ):
+            if _any_in(changed, first, end) or _any_in(renamed, first_key, end_key):
                 write()
         return bool(changed or renamed or worded)
 
 
-def content_strings(value: Any) -> tuple[list[str], Counter[str]]:
+def _has_signature(block: dict[str, Any]) -> bool:
+    """Whether a block of the model's thoughts has what its provider checks it with.
+
+    Returns:
+        False for one without, such as Mistral's: nothing says its text may not change.
+    """
+    names = ("signature", "encrypted_content") + (
+        ("data",) if block.get("type") == "redacted_thinking" else ()
+    )
+    return any(isinstance(block.get(n), str) and block[n] for n in names)
+
+
+def _any_in(found: list[int], first: int, end: int) -> bool:
+    """Whether a sorted list has a number of a range.
+
+    Returns:
+        True when it does.
+    """
+    at = bisect.bisect_left(found, first)
+    return at < len(found) and found[at] < end
+
+
+def _rename(obj: dict[str, Any], to: dict[str, str]) -> None:
+    """Give keys of an object other names, all at once and in place: it keeps its order.
+
+    A name that is there already gets a number: the key never stays as it was.
+    """
+    taken = {k for k in obj if k not in to}
+    items = []
+    for k, v in obj.items():
+        new = k
+        if k in to:
+            new, n = to[k], 2
+            while new in taken:
+                new, n = f"{to[k]}_{n}", n + 1
+            taken.add(new)
+        items.append((new, v))
+    obj.clear()
+    obj.update(items)
+
+
+def content_strings(value: Any, *, signed: bool = True) -> tuple[list[str], Counter[str]]:
     """Every string a request's content holds, the way masking finds them, for the checks.
+
+    Args:
+        value: The content.
+        signed: Whether the model may have said it (a person's message has no signed block).
 
     Returns:
         The strings, and the content the gateway cannot read, by kind.
     """
     found = _Texts()
-    found.walk(value)
+    found.walk(value, signed=signed)
     return found.texts(), found.unread
 
 
@@ -578,6 +768,8 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
     stripped = False
     if isinstance(body.get("instructions"), str):
         found.add(body, "instructions")
+    else:
+        found.walk(body.get("instructions"))
     items = body.get("input")
     if isinstance(items, str):
         found.add(body, "input")
@@ -592,8 +784,87 @@ def _responses_texts(body: dict[str, Any]) -> tuple[_Texts, bool]:
             if new and new != it["output"]:
                 it["output"], stripped = new, True
         found.walk(it)
+    found.more(loose(body, "input", "instructions"))
     found.defined = defined.texts(body)
     return found, stripped
+
+
+_SETTINGS = frozenset({
+    "audio",
+    "background",
+    "client_metadata",
+    "context_management",
+    "conversation",
+    "function_call",
+    "functions",
+    "generate",
+    "include",
+    "logit_bias",
+    "modalities",
+    "model",
+    "moderation",
+    "parallel_tool_calls",
+    "prompt_cache_key",
+    "prompt_cache_options",
+    "prompt_cache_retention",
+    "reasoning",
+    "reasoning_effort",
+    "response_format",
+    "safe_prompt",
+    "service_tier",
+    "stream",
+    "stream_options",
+    "text",
+    "tool_choice",
+    "tools",
+    "truncation",
+    "type",
+    "verbosity",
+})
+"""Fields of a request to OpenAI's two interfaces that say how to answer, or are read on their own.
+Any other may hold a text, also one that did not exist when this was written."""
+_ABOUT = frozenset({"metadata", "safety_identifier", "user"})
+"""Fields that say who asks: what is personal in them is hidden, and refuses nothing."""
+
+
+def loose(body: dict[str, Any], *read: str, content: bool = False) -> _Texts:
+    """What a request to OpenAI's interfaces says outside its messages.
+
+    A predicted answer, the values of a stored prompt, the code around the cursor, and any field
+    nobody knows.
+
+    Args:
+        body: The request.
+        read: The fields its format reads on its own.
+        content: Only what the model reads, not who asks.
+
+    Returns:
+        The texts.
+    """
+    found = _Texts()
+    for k, v in body.items():
+        if k in _SETTINGS or k in read or _skipped(k) or (content and k in _ABOUT):
+            continue
+        if k == "prompt" and isinstance(v, dict):  # a stored one: each value under its own name
+            values = v.get("variables")
+            for name, value in values.items() if isinstance(values, dict) else ():
+                if isinstance(value, dict | list):
+                    found.walk(value, signed=False)
+                else:
+                    found.add(values, name)
+        elif k == "prompt" and isinstance(v, list):
+            for i, one in enumerate(v):
+                if isinstance(one, str):
+                    found.add(v, i)
+            if any(not isinstance(one, str) for one in v):
+                found.unread["file"] += 1  # a text as the numbers of its tokens
+        elif k == "prediction":
+            found.walk(v, signed=False)
+        elif isinstance(v, dict | list):
+            found.walk(v, free=True)
+        elif isinstance(v, str):
+            found.add(body, k)
+    return found
 
 
 @dataclass
@@ -661,7 +932,7 @@ async def mask(
         The new bytes (when changed) and the placeholders' values.
     """
     if level is None:
-        return mask_request(kind, body, plan)
+        return await asyncio.to_thread(mask_request, kind, body, plan)
     found, stripped = FORMATS[kind].texts(body)
     return await _masked(found, body, plan, level, detector, stripped=stripped)
 
@@ -719,7 +990,7 @@ async def _masked(
 # Putting the values back
 
 
-def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
+def restore(text: str, values: dict[str, str], *, escape: bool = False, runs: bool = False) -> str:
     """Put the real values back in place of known placeholders.
 
     Args:
@@ -727,6 +998,8 @@ def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
         values: Placeholder to value.
         escape: The text is inside a JSON string (tool call arguments being streamed): each
             value is escaped as JSON.
+        runs: The text is for a tool that runs commands: a value that would be a command itself
+            is not put back there.
 
     Returns:
         The text (unknown placeholders stay as they are).
@@ -739,7 +1012,7 @@ def restore(text: str, values: dict[str, str], *, escape: bool = False) -> str:
 
     def sub(m: re.Match[str]) -> str:
         value = values.get(m.group(0))
-        if value is None:
+        if value is None or (runs and _breaks_out(m.group(0), value)):
             return m.group(0)
         return json.dumps(value, ensure_ascii=False)[1:-1] if escape else value
 
@@ -756,50 +1029,93 @@ def covered(text: str) -> str:
     return marks.covered(text, dict.fromkeys(TOKEN.findall(text)))
 
 
-def restore_said(text: str, values: dict[str, str], locks: marks.Locks) -> str:
-    """:func:`restore` for what a person reads: a lock before each value, where it can be.
+def restore_said(
+    text: str,
+    values: dict[str, str],
+    locks: marks.Locks,
+    *,
+    lock: bool = True,
+    again: bool = False,
+) -> str:
+    """:func:`restore` for what a person reads.
+
+    A placeholder in the address of another site stays (``marks.Locks.sends``).
 
     Args:
         text: The next piece of the text.
         values: Placeholder to value.
         locks: What came before it.
+        lock: Whether a lock goes before each value, where it can be.
+        again: The text is read once more after this: what stays is written so that it stays then.
 
     Returns:
         The text.
     """
+    own = getattr(values, "own", None)
+    if own is not None and not lock:
+        text = own(text, escape=False)
     out, at = [], 0
     for m in TOKEN.finditer(text):
         value = values.get(m.group(0))
         if value is None:
             continue
         locks.see(text[at : m.start()])
-        out += [text[at : m.start()], locks.before(), value]
-        locks.see("\u2060")  # a value was here: the text did not begin with a bracket
+        out.append(text[at : m.start()])
         at = m.end()
+        if locks.sends():
+            out.append(f"[{marks.JOIN}{m[0][1:]}" if again else m[0])
+            locks.see(m[0])
+            continue
+        out += [locks.before() if lock else "", value]
+        locks.see(marks.JOIN)  # a value was here: the text did not begin with a bracket
     locks.see(text[at:])
     return "".join([*out, text[at:]])
 
 
-def restore_any(value: Any, values: dict[str, str], key: str = "") -> Any:
+def restore_any(
+    value: Any, values: dict[str, str], key: str = "", *, runs: bool = False, said: bool = False
+) -> Any:
     """Put the values back in every string of a JSON value (``arguments`` strings hold JSON).
 
     Reasoning items and ``encrypted_content`` are left as they are (they are signed).
+
+    Args:
+        value: The value.
+        values: Placeholder to value.
+        key: The name of the field it is in.
+        runs: As in :func:`restore`.
+        said: A person reads it: as in :func:`restore_said`, without locks.
 
     Returns:
         The value.
     """
     if isinstance(value, str):
-        return restore(value, values, escape=key == "arguments")
+        if said:
+            return restore_said(value, values, marks.Locks(), lock=False)
+        return restore(value, values, escape=key == "arguments", runs=runs)
     if isinstance(value, list):
-        return [restore_any(v, values, key) for v in value]
+        return [restore_any(v, values, key, runs=runs, said=said) for v in value]
     if isinstance(value, dict):
         if value.get("type") in ("reasoning", "thinking", "redacted_thinking"):
             return value
         return {
-            k: v if k in ("encrypted_content", "signature") else restore_any(v, values, k)
+            k: v
+            if k in ("encrypted_content", "signature")
+            else restore_any(v, values, k, runs=runs, said=said)
             for k, v in value.items()
         }
     return value
+
+
+def restore_call(call: dict[str, Any], values: dict[str, str]) -> dict[str, Any]:
+    """:func:`restore_any` for an action.
+
+    Returns:
+        The action.
+    """
+    kind = str(call.get("type") or "")
+    runs = kind in ("local_shell_call", "shell_call") or runs_commands(call.get("name"))
+    return restore_any(call, values, runs=runs)
 
 
 def held(buffer: str) -> int:
@@ -831,7 +1147,8 @@ class Channels:
         self.values = values
         self.said = said
         self.lock = lock
-        self._locks: dict[Any, marks.Locks] = {}
+        self._read: dict[Any, tuple[marks.Locks, bool]] = {}
+        """What came before in each text a person reads, and whether its values get a lock."""
         self._held: dict[Any, str] = {}
 
     def push(
@@ -842,10 +1159,12 @@ class Channels:
         escape: bool = False,
         said: bool = False,
         lock: bool = True,
+        runs: bool = False,
     ) -> str:
         """Take a delta of one text (``said``: the person reads it, it is not an action's).
 
-        ``lock`` is False for one that may be an action's all the same.
+        ``lock`` is False for one that may be an action's all the same; ``runs`` is for the
+        arguments of a tool that runs commands (:func:`restore`).
 
         Returns:
             What can go out now, with the values back.
@@ -856,10 +1175,10 @@ class Channels:
         cut = held(buf)
         if cut < len(buf):
             self._held[key] = buf[cut:]
-        if said and lock and self.lock:
-            locks = self._locks.setdefault(key, marks.Locks())
-            return restore_said(buf[:cut], self.values, locks)
-        return restore(buf[:cut], self.values, escape=escape)
+        if said:
+            locks, lock = self._read.setdefault(key, (marks.Locks(), lock and self.lock))
+            return restore_said(buf[:cut], self.values, locks, lock=lock)
+        return restore(buf[:cut], self.values, escape=escape, runs=runs)
 
     def whole(self, key: Any, text: str, *, lock: bool = True) -> str:
         """A text given from its start; what is pushed after it goes on from there.
@@ -867,13 +1186,10 @@ class Channels:
         Returns:
             It, with the values back.
         """
-        self._locks.pop(key, None)
-        if not (lock and self.lock):
-            return restore(text, self.values)
-        self._locks[key] = locks = marks.Locks()
-        return restore_said(text, self.values, locks)
+        self._read[key] = locks, lock = marks.Locks(), lock and self.lock
+        return restore_said(text, self.values, locks, lock=lock)
 
-    def flush(self, key: Any, *, escape: bool = False) -> str:
+    def flush(self, key: Any, *, escape: bool = False, runs: bool = False) -> str:
         """The end of one text: what was held back.
 
         Returns:
@@ -881,9 +1197,9 @@ class Channels:
         """
         rest = self.said.flush(key) if self.said is not None else ""
         rest = self._held.pop(key, "") + rest
-        if (locks := self._locks.pop(key, None)) is not None:
-            return restore_said(rest, self.values, locks)
-        return restore(rest, self.values, escape=escape)
+        if (read := self._read.pop(key, None)) is not None:
+            return restore_said(rest, self.values, read[0], lock=read[1])
+        return restore(rest, self.values, escape=escape, runs=runs)
 
 
 def _event_end(buf: bytes) -> tuple[int, int] | None:
@@ -975,9 +1291,7 @@ class Restore:
         Returns:
             The text.
         """
-        if self.lock:
-            return restore_said(text, self.values, marks.Locks())
-        return restore(text, self.values)
+        return restore_said(text, self.values, marks.Locks(), lock=self.lock)
 
     def take_notice(self) -> str:
         """The notice, once (an empty text after that).
@@ -1008,6 +1322,8 @@ class AnthropicEvents:
         self.r = restore
         self.ch = Channels(restore.values, restore.said, lock=restore.lock)
         self.kinds: dict[int, str] = {}
+        self._runs: set[Any] = set()
+        """The actions whose tool runs commands."""
 
     def event(self, name: str | None, payload: Any, raw: bytes) -> bytes:
         """One event.
@@ -1023,6 +1339,9 @@ class AnthropicEvents:
         if kind == "content_block_start" and isinstance(payload.get("content_block"), dict):
             block = payload["content_block"]
             self.kinds[idx] = str(block.get("type") or "")
+            self._runs.discard(idx)
+            if runs_commands(block.get("name")):
+                self._runs.add(idx)
             if block.get("type") == "text" and block.get("text"):
                 block["text"] = self.r.take_notice() + self.ch.whole(idx, block["text"])
                 return _sse(name, payload)
@@ -1042,7 +1361,8 @@ class AnthropicEvents:
             if delta.get("type") == "input_json_delta" and isinstance(
                 delta.get("partial_json"), str
             ):
-                part = self.ch.push(idx, delta["partial_json"], escape=True)
+                runs = idx in self._runs
+                part = self.ch.push(idx, delta["partial_json"], escape=True, runs=runs)
                 if part == delta["partial_json"]:
                     return raw
                 if not part:
@@ -1056,7 +1376,7 @@ class AnthropicEvents:
                 tail = self.ch.flush(idx)
                 delta = {"type": "text_delta", "text": tail}
             elif block == "tool_use":
-                tail = self.ch.flush(idx, escape=True)
+                tail = self.ch.flush(idx, escape=True, runs=idx in self._runs)
                 delta = {"type": "input_json_delta", "partial_json": tail}
             else:
                 return raw
@@ -1081,7 +1401,8 @@ def restore_message(data: Any, restore_: Restore) -> Any:
         if b.get("type") == "text" and isinstance(b.get("text"), str):
             b["text"] = restore_.take_notice() + restore_.text(b["text"], record=True)
         elif b.get("type") == "tool_use":
-            b["input"] = restore_any(b.get("input"), restore_.values)
+            runs = runs_commands(b.get("name"))
+            b["input"] = restore_any(b.get("input"), restore_.values, runs=runs)
     return data
 
 
@@ -1127,6 +1448,8 @@ class ResponsesEvents:
         self.carrier: tuple[Any, Any] | None = None
         """The (item id, content index) whose text begins with the notice."""
         self._last: dict[Any, dict[str, Any]] = {}
+        self._runs: set[Any] = set()
+        """The actions whose tool runs commands, by their item's id."""
 
     def event(self, payload: Any) -> list[dict[str, Any]] | None:
         """One event.
@@ -1143,7 +1466,8 @@ class ResponsesEvents:
             if not isinstance(value, str):
                 return None
             key = (channel, payload.get("item_id"), payload.get("content_index"))
-            text = self.ch.push(key, value, escape=escape, said=channel == "text")
+            runs = payload.get("item_id") in self._runs
+            text = self.ch.push(key, value, escape=escape, said=channel == "text", runs=runs)
             if channel == "text" and text and (notice := self.r.take_notice()):
                 text = notice + text
                 self.carrier = (payload.get("item_id"), payload.get("content_index"))
@@ -1156,7 +1480,8 @@ class ResponsesEvents:
         if kind in _DONES:
             channel, field_, escape = _DONES[kind]
             key = (channel, payload.get("item_id"), payload.get("content_index"))
-            tail = self.ch.flush(key, escape=escape)
+            runs = payload.get("item_id") in self._runs
+            tail = self.ch.flush(key, escape=escape, runs=runs)
             last = self._last.pop(key, None)
             out: list[dict[str, Any]] = []
             if tail and last is not None and self.extra:
@@ -1166,7 +1491,7 @@ class ResponsesEvents:
                 new = (
                     self.r.text(value)
                     if channel == "text"
-                    else restore(value, self.r.values, escape=escape)
+                    else restore(value, self.r.values, escape=escape, runs=runs)
                 )
                 if channel == "text" and self._carries(payload):
                     new = (self.r.notice or "") + new
@@ -1184,6 +1509,8 @@ class ResponsesEvents:
         if kind in ("response.output_item.done", "response.output_item.added"):
             item = payload.get("item")
             if isinstance(item, dict):
+                if runs_commands(item.get("name")) and len(self._runs) < MAX_VALUES:
+                    self._runs.add(item.get("id"))
                 return [{**payload, "item": self._item(item)}]
             return None
         if isinstance(payload.get("response"), dict):
@@ -1200,26 +1527,8 @@ class ResponsesEvents:
             payload.get("content_index"),
         )
 
-    def _said(self, item: dict[str, Any]) -> dict[str, Any]:
-        """A message's texts, without what the policy takes out and with their values and locks.
-
-        Returns:
-            The item.
-        """
-        content = item.get("content")
-        plain = self.r.said is None and not self.r.lock
-        if plain or item.get("type") != "message" or not isinstance(content, list):
-            return item
-        parts = [
-            {**p, "text": self.r.text(p["text"])}
-            if isinstance(p, dict) and isinstance(p.get("text"), str)
-            else p
-            for p in content
-        ]
-        return {**item, "content": parts}
-
     def _item(self, item: dict[str, Any]) -> dict[str, Any]:
-        new = restore_any(self._said(item), self.r.values)
+        new = _item_back(item, self.r)
         if self.carrier is not None and item.get("id") == self.carrier[0]:
             content = new.get("content")
             ci = self.carrier[1] or 0
@@ -1228,6 +1537,33 @@ class ResponsesEvents:
                 if isinstance(part.get("text"), str) and not marks.starts(part["text"]):
                     content[ci] = {**part, "text": (self.r.notice or "") + part["text"]}
         return new
+
+
+def _item_back(item: dict[str, Any], r: Restore, *, record: bool = False) -> dict[str, Any]:
+    """An item of an answer with its values back: what a person reads, or an action.
+
+    Args:
+        item: The item.
+        r: What the answer needs.
+        record: Whether what the policy takes out is recorded (no event of it was seen before).
+
+    Returns:
+        The item.
+    """
+    content = item.get("content")
+    if item.get("type") not in (None, "message") or not isinstance(content, str | list):
+        return restore_call(item, r.values)
+
+    def part(p: Any) -> Any:
+        if isinstance(p, str):
+            return r.text(p, record=record)
+        if not isinstance(p, dict) or not isinstance(p.get("text"), str):
+            return restore_any(p, r.values, said=True)
+        rest = restore_any({**p, "text": ""}, r.values, said=True)
+        return {**rest, "text": r.text(p["text"], record=record)}
+
+    shown = part(content) if isinstance(content, str) else [part(p) for p in content]
+    return {**restore_any({**item, "content": None}, r.values, said=True), "content": shown}
 
 
 class _ResponsesStream:
@@ -1251,11 +1587,10 @@ def restore_response(data: Any, restore_: Restore) -> Any:
     """
     if not isinstance(data, dict) or not isinstance(data.get("output"), list):
         return data
-    for item in data["output"]:
-        for part in (item.get("content") or []) if isinstance(item, dict) else []:
-            if isinstance(part, dict) and part.get("type") == "output_text":
-                part["text"] = restore_.text(str(part.get("text") or ""), record=True)
-    data = {**data, "output": restore_any(data["output"], restore_.values)}
+    output = [
+        _item_back(i, restore_, record=True) if isinstance(i, dict) else i for i in data["output"]
+    ]
+    data = {**data, "output": output}
     for item in data["output"]:
         if not isinstance(item, dict) or item.get("type") != "message":
             continue
@@ -1318,6 +1653,7 @@ class Transform:
             self._inflate = zlib.decompressobj()
         self._buf = b""
         self._too_long = False
+        self._refused = False
         self.events = FORMATS[kind].events(restore)
         self.stage: Stage | None = None
         if restore.watch is not None and restore.watch.acts and kind in STAGES:
@@ -1344,12 +1680,12 @@ class Transform:
             chunk = self._inflate.decompress(chunk)
         if not self.sse:
             if self._too_long:
-                return chunk
+                return b"" if self._refused else chunk
             self._buf += chunk
             if len(self._buf) > MAX_JSON:
                 self._too_long = True
                 out, self._buf = self._buf, b""
-                return out
+                return self._as_it_came(out, "too_long")
             return b""
         self._buf += chunk
         out: list[bytes] = []
@@ -1371,12 +1707,12 @@ class Transform:
             body, self._buf = self._buf + tail, b""
             if self._too_long or not body:
                 self.r.ended()
-                return body
+                return b"" if self._refused else body
             try:
                 data = json.loads(body)
-            except ValueError:
+            except (ValueError, RecursionError):
                 self.r.ended()
-                return body
+                return self._as_it_came(body, "not_json")
             fixed = FORMATS[self.kind].whole(data, self.r)
             self.r.ended()
             if self.stage is not None and self.r.watch is not None:
@@ -1392,6 +1728,15 @@ class Transform:
             out += self.stage.finish()
         self.r.ended()
         return out
+
+    def _as_it_came(self, body: bytes, why: str) -> bytes:
+        """An answer nobody could read: it goes on, unless a control had to read it.
+
+        Returns:
+            It, or an error in its place.
+        """
+        self._refused = _stops_unread(self.r.watch, why)
+        return _json(_not_read(self.kind)) if self._refused else body
 
     def _answered(self) -> bytes:
         if self.whole is None or self.whole.waiting is not None:
@@ -1443,6 +1788,42 @@ class Transform:
             one, out = out[: cut[1]], out[cut[1] :]
             done += self.stage.feed(*_sse_data(one), one)
         return done + out
+
+
+def _stops_unread(watch: Watch | None, why: str) -> bool:
+    """Record an answer that could not be read, if a control had to read it.
+
+    Returns:
+        Whether it may not go on.
+    """
+    if watch is None:
+        return False
+    on = [c for c in (*ACTS, *SAYS) if mode_of(watch.policy, c) != "off"]
+    stops = [c for c in on if mode_of(watch.policy, c) == "enforce"]
+    refused = bool(stops or watch.asks is not None or watch.servers)
+    watch.record(
+        (stops or on or ["tools.policy"])[0],
+        "answer_not_read",
+        "blocked" if refused else "logged",
+        {"why": why},
+    )
+    return refused
+
+
+def _not_read(kind: str) -> dict[str, Any]:
+    """The error that takes the place of an answer the gateway's controls could not read.
+
+    Returns:
+        It, in the shape of the answer's provider.
+    """
+    said = "Evokai gateway: the answer could not be read, and the controls on it are enforced."
+    if kind == "anthropic":
+        return {"type": "error", "error": {"type": "api_error", "message": said}}
+    if kind == "gemini":
+        return {"error": {"code": 502, "message": said, "status": "UNAVAILABLE"}}
+    return {
+        "error": {"message": said, "type": "api_error", "code": "answer_not_read", "param": None}
+    }
 
 
 def _json(data: Any) -> bytes:
@@ -1532,8 +1913,8 @@ class SocketRestore:
             return content
         try:
             payload = json.loads(content)
-        except (ValueError, UnicodeDecodeError):
-            return content
+        except (ValueError, RecursionError):
+            return None if _stops_unread(self.restore.watch, "not_json") else content
         events = self.events.event(payload)
         if events is not None and not events:
             return None

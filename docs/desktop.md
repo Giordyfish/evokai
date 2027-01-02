@@ -328,7 +328,9 @@ What to know:
 - the first time a message or a file goes hidden, Evokai adds a few lines in English at the end of your message, which
   tell the AI what the placeholders are: a chat has no other place for them. The page does not show them. You see them where
   Evokai is not, as on your phone or while it is closed;
-- the coding tools' controls on commands, links and answers, and the supervisor, do not act here;
+- a placeholder in the address of a link or a picture of another site stays: opening it would send the value there;
+- the coding tools' controls on commands, and the supervisor, do not act here. Those on the links and the secrets of an
+  answer act in ChatGPT, also when a conversation is opened again;
 - a proxy already set on the computer (a company's, a VPN's) is never replaced: the chats then stay as they are;
 - a program that sends all it does through Evokai, as the Claude Code inside Claude Desktop, reaches every other site
   unread; only the AI sites you block are refused;
