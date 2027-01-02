@@ -463,7 +463,7 @@ async def test_a_server_run_classifies_the_email_and_its_attachments(env: Env) -
     assert r.status_code == 200, r.text
     assert [(t, s) for t, s, _ in clf.seen] == [
         ("Buongiorno", "untrusted"),
-        ("allegato", "untrusted"),
+        ("a.txt (text/plain)\n\nallegato", "untrusted"),
     ]
 
 
